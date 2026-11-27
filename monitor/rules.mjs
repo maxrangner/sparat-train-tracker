@@ -218,13 +218,14 @@ const med = a => { const s = a.filter(x => x !== null && x !== undefined).sort((
 const max = a => { const s = a.filter(x => x !== null && x !== undefined); return s.length ? Math.max(...s) : null; };
 const sum = (rows, f) => rows.reduce((n, x) => n + (f(x) ?? 0), 0);
 const kB = b => b < 1000 ? `${Math.round(b)} B` : `${(b / 1000).toFixed(1)} kB`;
+const order = k => { const i = KIND_ORDER.indexOf(k); return i < 0 ? 99 : i; };
 const KIND_ORDER = ['live', 'passings', 'passings-add', 'planned', 'planned-add', 'disruptions', 'stats', 'arrivals', 'arrivals-add', 'stations'];
 const MB = b => `${(b / 1e6).toFixed(1)} MB`;
 
 // One day's (or the last 24 hours') numbers: for the summary mail and the day file.
 export function dayNumbers(rows) {
   const n = rows.length;
-  const kinds = [...new Set(rows.flatMap(x => Object.keys(x.sizes ?? {})))].sort((p, q) => KIND_ORDER.indexOf(p) - KIND_ORDER.indexOf(q));
+  const kinds = [...new Set(rows.flatMap(x => Object.keys(x.sizes ?? {})))].sort((p, q) => order(p) - order(q));   // (a kind not in the list after those that are: review 2026-11-28)
   return {
     from: rows[0]?.t ?? null, to: rows.at(-1)?.t ?? null, minutes: n,
     upPct: n ? Math.round(1000 * rows.filter(x => x.up).length / n) / 10 : null,

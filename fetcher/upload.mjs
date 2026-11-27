@@ -147,7 +147,7 @@ export function createUploader(cfg, log, { keep = () => false, Client = ssh2.Cli
     bytes: 0, lastError: null, lastErrorAt: null, refused: null, loginRefused: false, skipped: 0, forgotten: 0 };
   // busyOn: the connection a work loop runs on (until 2026-11-24 a flag that broken() cleared while the old loop still
   // waited in a call, so after the reconnect two loops sent the same files; the hang review, finding 2).
-  let client = null, sftp = null, busyOn = null, closing = false, tries = 0, sweepTimer = null, retryTimer = null;
+  let client = null, sftp = null, busyOn = null, closing = false, tries = 0, sweepTimer = null, retryTimer = null, sweepAgain = null;
   let sending = null;               // the job being sent now
   const again = new Map();          // name -> timer: a refused file waiting for its next try
   // What is on one.com: kind -> its files uploaded and not let go of yet, [{ name, n (the time in its name) }], oldest
@@ -305,7 +305,10 @@ export function createUploader(cfg, log, { keep = () => false, Client = ssh2.Cli
   // stays until its keep time (a day after its slot; src/live-file.js historyUntil) even when this run's shelf never had
   // it: one made by an earlier run (a restart) is still in the last day (2026-11-22).
   async function sweep() {
-    if (!sftp || busyOn === sftp) return;
+    if (!sftp) return;
+    // (the connection busy with an upload: again in 5 s, not at the next 10 minutes; the first sweep at 60 s fell in the
+    // start's burst nearly always: the code review of 2026-11-28, finding 4)
+    if (busyOn === sftp) { if (!sweepAgain && !closing) sweepAgain = setTimeout(() => { sweepAgain = null; sweep(); }, 5000); return; }
     try {
       const list = await call('readdir', dir);
       const now = Date.now();
@@ -379,7 +382,7 @@ export function createUploader(cfg, log, { keep = () => false, Client = ssh2.Cli
     breakFor(ms) { blockedUntil = Date.now() + ms; if (client) broken(new Error('test break')); },
     close() {
       closing = true;
-      clearInterval(sweepTimer); clearTimeout(retryTimer); clearTimeout(firstSweep);
+      clearInterval(sweepTimer); clearTimeout(retryTimer); clearTimeout(firstSweep); clearTimeout(sweepAgain);
       for (const t of again.values()) clearTimeout(t);
       return new Promise(res => { if (!client) return res(); client.once('close', res); client.end(); setTimeout(res, 3000); });
     },
