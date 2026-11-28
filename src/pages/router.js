@@ -35,8 +35,11 @@ export function createRouter({ home, own, train, station, picker, dis, group, he
         // (live again before it showed: the real page in its place)
         if (!day.past) { setTimeout(() => { if (stack().top() === key) stack().replace(key); }); return; }
         el.innerHTML = `<div class="only-live"><p>${esc(t('dayOnlyLive'))}</p><small class="sub">${esc(t('dayOnlyLiveSub'))}</small>` +
-          `<button type="button" class="only-live-go">${esc(t('dayBackLive'))}</button></div>`;
+          `<div class="only-live-row"><button type="button" class="only-live-go">${esc(t('dayBackLive'))}</button>` +
+          `<button type="button" class="only-live-stay">${esc(t('dayStay'))}</button></div></div>`;
         el.querySelector('.only-live-go').onclick = () => day.view.live();
+        // (Max, 2026-11-28: "no way back from this screen": the page goes, the earlier moment stays)
+        el.querySelector('.only-live-stay').onclick = () => { if (stack().top() === key) stack().back(); };
       },
     };
   };

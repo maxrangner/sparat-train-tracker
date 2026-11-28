@@ -12,7 +12,9 @@ import { label, lateClass } from './lateness.js';
 import { minutesText } from './tag.js';
 import { sunAt, altitude, HORIZON } from './sun.js';
 
-const DAY_MOVED_MS = 33;      // The day's moment moved: its trains drawn at most 30 times a second
+const DAY_MOVED_MS = 33;      // The day's moment moved: its trains drawn at most 30 times a second, and in every frame while
+                              // the camera follows a picked train (Max, 2026-11-28: "When following one train, other trains
+                              // moving are often jittery": they stood still every other frame while the camera moved on)
 const DAY_STILL_MS = 250;     // ...else as the live map's, at most 4 times a second
 const DAY_LIVE_MS = 1000;     // the live trains under The day: worked out once a second (Home, the search)
 const DAY_SUN_MS = 150;       // the sun's line with The day's moment
@@ -23,6 +25,8 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
   let dayDrawn = null, liveAllAt = 0, sunDrawnAt = 0;
   let dayById = new Map();   // The day's trains as last drawn (id -> place)
   let trailShown = null;     // the picked train's trip so far as on the map (Rewind)
+  let headShown = false;     // ... and its last piece up to the train, drawn every frame
+  let tailsShown = false;    // Rewind's trails on the map
 
   // The sun's line (Settings → Day and night): night where the sun is below the horizon; its place once a minute.
   let sunMinute = null, sunPlace = null;
@@ -53,7 +57,8 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
       all = places(now() - drawDelay).map(x => ({ ...x, brand: lateness.brand(x.id) }));
       byId = new Map(all.map(x => [x.id, x]));
     }
-    if (T !== dayDrawn ? ts - lastDraw >= DAY_MOVED_MS : ts - lastDraw >= Math.max(DAY_STILL_MS, map.trainsEvery())) {
+    const moved = T !== dayDrawn, followed = moved && view.picked && map.following;
+    if (moved ? followed || ts - lastDraw >= DAY_MOVED_MS : ts - lastDraw >= Math.max(DAY_STILL_MS, map.trainsEvery())) {
       lastDraw = ts;
       dayDrawn = T;
       const near = map.nearView(), sun = settings.dayNight ? sunFor(T) : null, features = [];
@@ -68,6 +73,17 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
       }
       map.setTrains({ type: 'FeatureCollection', features });
       if (import.meta.env.DEV) window.__last3d = drawn;
+      // Trails (Rewind only): every moving train in and near the view, but the picked one (its whole trip is drawn)
+      if (view.trails) {
+        const L = view.tailMs(), tails = [];
+        for (const x of drawn) {
+          if (x.id === view.picked || !near(x.lon, x.lat)) continue;
+          const line = view.tailOf(x.id, L);
+          if (line) tails.push({ type: 'Feature', properties: { late: lateClass(x.late) }, geometry: { type: 'LineString', coordinates: line } });
+        }
+        map.setTails({ type: 'FeatureCollection', features: tails });
+        tailsShown = true;
+      } else if (tailsShown) { tailsShown = false; map.setTails(null); }
     }
     // The picked train (src/day.js): its place in every frame, so the camera following it glides (as the open train live)
     const pk = view.picked, old = pk && dayById.get(pk), one = pk && view.placeOf(pk);
@@ -81,15 +97,25 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
     map.setSelectedPlace(one || null, one ? pastProps(one) : null);
     if (one) map.drawIfMoved(one);
     view.placeBubble((...a) => map.labelAt(...a));
-    const trail = view.trail();
-    if (trail !== trailShown) { trailShown = trail; map.setTrail(trail); }
+    // (its last piece up to the train every frame, joined to the rest as one line: no seam where they meet)
+    const trail = view.trail(), head = trail ? view.trailHead() : null;
+    if (trail !== trailShown || head || headShown) {
+      trailShown = trail; headShown = Boolean(head);
+      let lines = trail;
+      if (head) {
+        const last = trail.at(-1)?.at(-1), joins = last && last[0] === head[0][0] && last[1] === head[0][1];
+        lines = joins ? [...trail.slice(0, -1), trail.at(-1).concat(head.slice(1))] : [...trail, head];
+      }
+      map.setTrail(lines);
+    }
     if (ts - sunDrawnAt > DAY_SUN_MS) { sunDrawnAt = ts; map.sunUpdate(); }   // (it draws itself again only a minute on)
   }
 
   function frame(ts) {
     const view = day();
     if (view?.past) { dayFrame(ts, view); requestAnimationFrame(frame); return; }
-    if (trailShown) { trailShown = null; map.setTrail(null); }   // (back to live: the Rewind train's line goes)
+    if (trailShown || headShown) { trailShown = null; headShown = false; map.setTrail(null); }   // (back to live: the Rewind train's line goes)
+    if (tailsShown) { tailsShown = false; map.setTails(null); }   // (and the trails)
     const t = now() - drawDelay;
     const openId = panel.openId;
     const due = ts - lastDraw >= map.trainsEvery(Boolean(openId && map.following));

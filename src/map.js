@@ -152,7 +152,10 @@ const LABEL_GROUP_PX = 22;
 
 // A train further out (with Settings → Trains → Symbol, at every zoom) is a triangle pointing the way it goes, or
 // (Settings → Debug → Train symbol, Max 2026-11-13) a circle, in the same colours. Drawn once per colour, white-edged, sharp on a phone's screen (4 pixels per screen pixel).
-const dotColours = dark => lateSet(dark, settings.colourBlind);   // src/colours.js (Settings → Colour-blind mode)
+const dotColours = dark => lateSet(dark, settings.colourBlind);
+// Rewind's trails (setTails): one layer per lateness, each a gradient to its colour.
+const TAIL_KINDS = ['ontime', 'some', 'late', 'unknown'];
+const rgba = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${a})`; };   // src/colours.js (Settings → Colour-blind mode)
 // The arrow's shape in a 64 x 64 picture, pointing up (north); middle (32, 32). Max, 2026-11-15, from four sketches
 // ("Change to A, but put a toggle under debug to toggle to C"): 'triangle' wider than before (base 44, was 34: hard
 // to read), 'dart' (Settings → Debug → Train symbol → Dart) wide with a notch at the back.
@@ -1184,6 +1187,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   // dy, dx: how far below/beside the point it starts (clear of the ring). onScreen: a side that would leave the screen
   // isn't free either (under or over it, the owner slides it along the screen; beside it, it can't: Rewind's bubble
   // ran off the right edge, 2026-11-27).
+  let tailsLook = null;   // (the look Rewind's trails were made in: setTails)
   function placeBy(hold, p, w, h, dy, dx, onScreen = false) {
     const now = performance.now();
     const { clientWidth: W, clientHeight: H } = box;
@@ -2241,15 +2245,40 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     // whole ring as drawn (tilted with the map): a bubble taller than the label would cover a 3D train from 16 px
     // (Max, 2026-11-27: "Following label covers the train"). hold is that label's { side, sideAt, held }, kept by its
     // owner (Rewind's bubble, src/day-view.js). -> hold
-    labelAt(hold, lon, lat, w, h) {
+    // ring false: not by the picked train (a station's bubble, src/day-view.js): no room for its ring.
+    labelAt(hold, lon, lat, w, h, ring = true) {
       const p = map.project([lon, lat]);
       let { dy, dx } = labelGap();
-      if (selShown) { const r = selEl.getBoundingClientRect(); dy = Math.max(dy, r.height / 2 + 6); dx = Math.max(dx, r.width / 2 + 6); }
+      if (ring && selShown) { const r = selEl.getBoundingClientRect(); dy = Math.max(dy, r.height / 2 + 6); dx = Math.max(dx, r.width / 2 + 6); }
       return placeBy(hold, p, w, h, dy, dx, true);
     },
     // Rewind: the picked train's trip so far (src/day-view.js trail): lines [[lon, lat], ...] in the accent with a soft
     // edge, under the trains; null takes it away. Its layers come with the first line (and again after the map's style
     // was swapped, light/dark).
+    // Rewind's trails (src/frame.js): a FeatureCollection of lines, each from its tail to its train, properties.late its
+    // lateness ('ontime', 'some', 'late', 'unknown'); null takes them away. Each fades from clear at its tail to its
+    // lateness's colour at the train (one layer per colour: a gradient can't read a line's own properties), under the
+    // picked train's line and the trains. Made with the first trails, again after light/dark or colour-blind changed.
+    setTails(fc) {
+      if (!isReady) return;
+      const look = `${dark}|${settings.colourBlind}`;
+      if (map.getSource('day-tails') && tailsLook !== look) {
+        for (const k of TAIL_KINDS) if (map.getLayer(`day-tails-${k}`)) map.removeLayer(`day-tails-${k}`);
+        map.removeSource('day-tails');
+      }
+      if (map.getSource('day-tails')) { map.getSource('day-tails').setData(fc ?? empty()); return; }
+      if (!fc?.features.length) return;
+      tailsLook = look;
+      map.addSource('day-tails', { type: 'geojson', data: fc, lineMetrics: true });
+      const before = ['day-trail-edge', 'train-glow', 'train-dots', 'trains-3d'].find(l => map.getLayer(l));
+      const cols = dotColours(dark);
+      for (const k of TAIL_KINDS) {
+        map.addLayer({ id: `day-tails-${k}`, type: 'line', source: 'day-tails', filter: ['==', ['get', 'late'], k],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: { 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 2.5, 10, 3.5, 14, 5],
+            'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, rgba(cols[k], 0), 0.5, rgba(cols[k], 0.45), 1, rgba(cols[k], 1)] } }, before);
+      }
+    },
     setTrail(lines) {
       if (!isReady) return;
       const data = lines?.length ? { type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: lines } } : empty();
