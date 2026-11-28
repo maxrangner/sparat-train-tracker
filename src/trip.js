@@ -109,3 +109,47 @@ export function joinPieces(rows, operational) {
     to: joined.map(p => p.to).findLast(Boolean) ?? null,
   };
 }
+
+// Where the trip no longer runs as planned (TODO 77, 2026-11-28): a stop Trafikverket took out of it, a row marked
+// Deleted (asked with includedeletedobjects). VR 2021 and 2023 Stockholm C -> Alingsås lost Skövde the day before (27 Nov
+// 12:51 UTC) and ran via Nässjö and Falköping, which Trafikverket listed only on the morning itself; until then the
+// line ahead was the usual way, drawn with confidence. Trafikverket keeps a deleted row only about 25 hours (measured
+// 2026-11-28, deletions an hour at a time back 34 hours: none older), so this says it only of changes made that late;
+// src/route-overlay.js also marks a stretch where the train itself left the line.
+// rows: the number's rows, Deleted ones too; trip: joinPieces' answer for them.
+// -> [{ from, to, gone }]: the trip's places before and after the stops taken out (signatures, both still in the trip),
+// gone: those stops. A stop taken from the start or the end (a trip cut short) is no stretch: no way to doubt.
+// A deleted row is the trip's when it has one of its internal numbers or none (Skövde's rows had none), is planned
+// within TRIP_SLACK_MS of its times and has its company; at a place the trip still has, it is only a time changed.
+const TRIP_SLACK_MS = 3 * HOUR;
+export function changedStretches(rows, trip) {
+  if (!trip?.rows.length) return [];
+  const t = a => Date.parse(a.AdvertisedTimeAtLocation);
+  const live = trip.rows.filter(a => Number.isFinite(t(a)));
+  if (!live.length) return [];
+  const here = new Set(live.map(a => a.LocationSignature));
+  const t0 = Math.min(...live.map(t)) - TRIP_SLACK_MS, t1 = Math.max(...live.map(t)) + TRIP_SLACK_MS;
+  const ops = new Set(trip.ops), product = live.find(a => a.ProductInformation?.[0])?.ProductInformation[0].Description ?? null;
+  const ofTrip = rows.filter(a => a.Deleted && a.Advertised && Number.isFinite(t(a)) && t(a) >= t0 && t(a) <= t1
+    && (a.OperationalTrainNumber == null || ops.has(String(a.OperationalTrainNumber)))
+    && (!product || !a.ProductInformation?.[0] || a.ProductInformation[0].Description === product));
+  // The places before and after each removed stop: the latest and the earliest stop (as planned before or now) at a
+  // place the trip still has. Stops only: a passing's time is today's (a passed one, ahead none are listed), and on a
+  // detour today's times run hours after the old plan's (2023: Strångsjö 09:20 against Skövde's 10:05).
+  const known = [...live, ...ofTrip].filter(a => a.Advertised && here.has(a.LocationSignature));
+  const out = new Map();
+  for (const g of ofTrip) {
+    if (here.has(g.LocationSignature)) continue;
+    let p = null, q = null;
+    for (const a of known) {
+      if (t(a) < t(g) && (!p || t(a) > t(p))) p = a;
+      if (t(a) > t(g) && (!q || t(a) < t(q))) q = a;
+    }
+    if (!p || !q || p.LocationSignature === q.LocationSignature) continue;
+    const k = `${p.LocationSignature}>${q.LocationSignature}`;
+    if (!out.has(k)) out.set(k, { from: p.LocationSignature, to: q.LocationSignature, gone: [] });
+    const s = out.get(k);
+    if (!s.gone.includes(g.LocationSignature)) s.gone.push(g.LocationSignature);
+  }
+  return [...out.values()];
+}

@@ -32,7 +32,11 @@ const tripOf = x => `${x.r[1] || x.r[0]}|${x.day}`;   // a train's trip: its pub
 const BOARD_ROWS = 80;
 const CHANGES_BACK_MS = 15 * MIN;     // the changes stream starts from changes in the last 15 minutes
 const FIELDS = TAP_FIELDS.map(f => `<INCLUDE>${f}</INCLUDE>`).join('');
-const Q = filter => `<QUERY objecttype="TrainAnnouncement" namespace="rail.trafficinfo" schemaversion="1.9"><FILTER>${filter}</FILTER>${FIELDS}</QUERY>`;
+// Deleted rows too (includedeletedobjects, 2026-11-28, TODO 77): a stop taken out of a train's plan says it runs another
+// way (src/trip.js changedStretches); without it Trafikverket leaves them out, and a deletion during the day never
+// reached the files. Deleted passings are not kept (put): Trafikverket clears every passed passing about a day after
+// (measured 2026-11-28: ~2,500 an hour, all with an actual time), and the cards keep showing them.
+const Q = filter => `<QUERY objecttype="TrainAnnouncement" namespace="rail.trafficinfo" schemaversion="1.9" includedeletedobjects="true"><FILTER>${filter}</FILTER>${FIELDS}</QUERY>`;
 const wait = ms => new Promise(r => setTimeout(r, ms));
 // A moment's Swedish day, remembered per hour (Sweden's offset from UTC is whole hours, so the day turns on an hour):
 // a full round of tap files asked it for every row, 4.6 of its 6 s (measured 2026-11-22 on the saved day of 17 Nov).
@@ -66,6 +70,7 @@ export function createTimetable({ log, onChange = () => {}, onLoaded = () => {},
   function put(a) {
     const day = (a.ScheduledDepartureDateTime ?? '').slice(0, 10);
     if (!a.LocationSignature || !a.AdvertisedTimeAtLocation || !(days.has(day) || loadingDays.has(day))) return false;
+    if (a.Deleted && !a.Advertised) return false;   // (a passing cleared: kept as it was, see Q)
     const r = encodeRow(a, w, 0), k = rowKey(r), mod = Date.parse(a.ModifiedTime ?? '') || Date.now();
     const had = rows.get(k);
     if (had && had.mod > mod) return false;
@@ -100,7 +105,8 @@ export function createTimetable({ log, onChange = () => {}, onLoaded = () => {},
     const got = new Set();
     for (const a of all) { if (put(a)) n++; got.add(rowKey(encodeRow(a, w, 0))); }
     // A clean copy: rows of the day no longer in Trafikverket's answer go, unless changed since the load began.
-    for (const [k, x] of rows) if (x.day === day && (from === null || x.r[6] * 1000 >= from) && !got.has(k) && x.mod < t0) rows.delete(k);
+    // (a deleted stop stays: Trafikverket forgets it about 25 hours after, and it still says the trip changed)
+    for (const [k, x] of rows) if (x.day === day && (from === null || x.r[6] * 1000 >= from) && !got.has(k) && x.mod < t0 && !(x.r[5] & 4)) rows.delete(k);
     counts.loads++;
     log(`timetable: ${day} loaded, ${n} rows (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
     onLoaded(day);   // every card and board file made again (a loaded day's rows are older than the changes file)
@@ -138,7 +144,7 @@ export function createTimetable({ log, onChange = () => {}, onLoaded = () => {},
   if (seed) for (const a of seed.rows) put(a);
   if (seed?.messages) { messages = seed.messages; messagesAt = Date.now(); }
   const stream = seed ? () => {} : follow({
-    makeQuery: ({ changeId, stream: s }) => `<QUERY objecttype="TrainAnnouncement" namespace="rail.trafficinfo" schemaversion="1.9" ${s ? 'sseurl="true" ' : ''}changeid="${changeId ?? 0}">` +
+    makeQuery: ({ changeId, stream: s }) => `<QUERY objecttype="TrainAnnouncement" namespace="rail.trafficinfo" schemaversion="1.9" includedeletedobjects="true" ${s ? 'sseurl="true" ' : ''}changeid="${changeId ?? 0}">` +
       `<FILTER><GT name="ModifiedTime" value="${new Date(Date.now() - CHANGES_BACK_MS).toISOString()}"/></FILTER>${FIELDS}</QUERY>`,
     // Any answer after a gap of nearly the 15 minutes the question reaches back: today again (until 2026-11-19 only when
     // the gap came at the start, so a later break lost the changes before its last 15 minutes until 03:30; TODO 31,
@@ -254,7 +260,7 @@ export function createTimetable({ log, onChange = () => {}, onLoaded = () => {},
     // Rows as they come (a replay's later rows, fetcher/replay.mjs): put in like the changes stream's.
     add(list) { let n = 0; for (const a of list) if (put(a)) n++; if (n) onChange(); return n; },
     changes: (since, t) => out(all().filter(x => x.mod >= since), { kind: 'taps-add', t, since }),
-    index: t => { const ops = {}; for (const x of rows.values()) if (x.r[1]) ops[x.r[0]] = x.r[1]; return { kind: 'taps-index', t, groups: GROUPS, ops }; },
+    index: t => { const ops = {}; for (const x of rows.values()) if (x.r[1] && x.r[0]) ops[x.r[0]] = x.r[1]; return { kind: 'taps-index', t, groups: GROUPS, ops }; },
     messages: t => ({ kind: 'messages', t, at: messagesAt, messages: messages.map(m => [m.LocationCode, m.FreeText, m.StartDateTime ?? null, m.EndDateTime ?? null, m.Status ?? null]) }),
     stats: () => ({ ...counts, rows: rows.size, days: [...days], words: w.list.length, messages: messages.length, lastChangeAgo: Math.round((Date.now() - lastChange) / 1000) }),
     stop() { stopped = true; clearInterval(dayTimer); clearInterval(msgTimer); stream(); },
