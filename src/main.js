@@ -131,7 +131,7 @@ const map = createMap('map', {
   // A plain tap on the map: ☰'s menu closes in the same tap, and the tap goes on to what is under it (src/stack.js R1, R2).
   onMapTap() {
     if (peek?.ate()) return true;   // (the finger lifted after a peek)
-    nav.close();
+    nav.close({ forget: true });
     return false;
   },
   railData: { trv: () => netReady.then((n) => { if (!n) throw new Error('no rail network'); return n.toGeoJSON(); }) },

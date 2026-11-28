@@ -112,7 +112,10 @@ export function createNavMenu({ stack, mapEl, onDay, onState = () => {} }) {
     navEl.querySelector('.nav-row:not([hidden])')?.focus({ preventScroll: true });
   }
   // (also when a page comes up from the menu or over it: the card slides back, the page comes meanwhile)
-  function close() {
+  // forget: also not opened again on Home (a tap on the map leaves the page for Home at rest, R1: the menu came back
+  // out; the code review of 2026-11-28)
+  function close({ forget = false } = {}) {
+    if (forget) backHome = false;
     if (state === 'closed' || state === 'closing') return;
     if (state === 'parked') { ++turn; enter('closed'); return; }   // (under a page: gone at once)
     const mine = ++turn;

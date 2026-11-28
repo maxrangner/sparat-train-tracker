@@ -911,6 +911,7 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   }
   // Open the page with this key (a page already on the stack: back to it).
   function open(key, opts = {}) {
+    const wasSearching = Boolean(srch);
     if (srch) closeSearch();
     const at = stack.findIndex(p => p.key === key);
     if (at >= 0 && at === stack.length - 1) {   // it is open: up to half, shown again
@@ -923,7 +924,9 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     // collapsed came back collapsed. Esc and the phone's back keep the height: back())
     if (at >= 0) { backTo(at, opts.level ?? startOf(stack[at])); return true; }
     const def = define(key);
-    if (!def) return false;
+    // (gone meanwhile, a train left the map: Home back where it was before the search, not at the search's full height,
+    // empty; the code review of 2026-11-28)
+    if (!def) { if (wasSearching) setIndex(preSearch); return false; }
     const prev = top(), pg = make(key, def);
     pg.fromMap = Boolean(opts.fromMap);   // (opened by a tap on the map: no ‹, syncBar)
     if (isRoot(pg)) { openRoot(pg, prev, opts); return true; }
