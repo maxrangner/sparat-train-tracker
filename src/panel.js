@@ -512,6 +512,12 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
         run.forEach((p, k) => {
           const r = p.row, m = r?.actual && r.planned ? Math.round((r.actual - r.planned) / 60000) : null;
           const edge = (k === 0 ? ' first' : '') + (k === run.length - 1 ? ' last' : '');
+          // (a way not known: no places worked out from the guessed line, one quiet row instead; src/places-ahead.js)
+          if (p.unknown) {
+            parts.push(`<div class="tl-row place ahead way-places${edge}"><span class="tl-time"></span><span class="tl-node"><span class="tl-dot"></span></span>` +
+              `<span class="tl-pbox"><span>${esc(t('wayPlaces'))}</span></span></div>`);
+            return;
+          }
           parts.push(`<div class="tl-row place ${p.passed ? 'passed' : 'ahead'}${edge}"><span class="tl-time"></span>` +
             `<span class="tl-node"><span class="tl-dot"></span></span><span class="tl-pbox">` +
             (p.passed ? `<b>${r?.actual ? time(r.planned) : ''}</b>` : '') + `<span>${esc(stationName(p.sig))}</span>` +

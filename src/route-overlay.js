@@ -198,6 +198,7 @@ export function createRouteOverlay({ map, panel, trains, stations, net, netReady
       if (shown.legs.some(s => prog[r.path.at[s.i]] < slide.b && prog[r.path.at[s.j]] > slide.a)) slide = null;
     }
     map.setPath(r.path, slide);
+    if (last?.id === shown.id) last.coords = r.path.coords;   // (the camera's ride: the line as it is now)
     const f = place ? progressAt(r.path, place) : 0;
     if (place) map.setPathProgress(f);
     drawUnknown(place, f, true);
@@ -314,7 +315,8 @@ export function createRouteOverlay({ map, panel, trains, stations, net, netReady
       else if (kind !== 'train' && kind !== 'station') clear();
     },
     ride(trainId, sig, to) {
-      if (!to || last?.id !== trainId || !last.sigs.has(sig)) return null;
+      // (not along a leg not known: the camera would glide along the hidden guess; the plain glide then, TODO 77)
+      if (!to || last?.id !== trainId || !last.sigs.has(sig) || (shown?.id === trainId && shown.legs?.length)) return null;
       const cam = map.camera();
       return map.ride(along(last.coords, cam, to), rideZoom(cam.z));
     },
@@ -333,7 +335,10 @@ export function createRouteOverlay({ map, panel, trains, stations, net, netReady
     placesAhead(id, route, stops) {
       const sp = shown?.id === id && shown.base ? shown : null;
       const here = sp ? placeNow(id) : null;
-      return tripPlaces(route, stops, sp?.base ?? null, sp?.places ?? null, stations.all, here ? progressAt(sp.base, here) : null);
+      // (the legs not known, on the timetable's line: no places worked out there; TODO 77)
+      const prog = sp ? progressAlong(sp.base) : null;
+      const unknown = sp ? (sp.legs ?? []).map(s => [prog[sp.base.at[s.i]], prog[sp.base.at[s.j]]]) : [];
+      return tripPlaces(route, stops, sp?.base ?? null, sp?.places ?? null, stations.all, here ? progressAt(sp.base, here) : null, undefined, unknown);
     },
   };
 }
