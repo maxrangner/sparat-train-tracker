@@ -52,7 +52,9 @@ export function createStartChips({ stack, counts, held, has = () => true }) {
   let shown = null, room = 0;   // room: the row's height and the 10 px over it, as last measured shown (a phone)
   function sync() {
     draw();
-    const st = stack(), on = st.top() === 'home' && !st.searching && !held();
+    // (☰'s menu open: on a computer they stay where they are and the menu lies over them, Max, 2026-11-28: "The three
+    // permanent pills disappear, and then reappear when menu is gone"; a phone's step aside as before)
+    const st = stack(), on = st.top() === 'home' && !st.searching && !(held() && !isWide());
     if (on !== shown) {
       shown = on;
       root.classList.toggle('chips-off', !on);

@@ -100,8 +100,15 @@ try {
   //    first among its choices; opened over a chip's card, the card closes first and the menu comes under the box.
   await openChip(page, 'stats');
   await page.evaluate(() => document.getElementById('nav-button')?.click()); await sleep(1300);
-  const overCard = await page.evaluate(() => ({ top: window.__stack.top(), open: !document.getElementById('nav').hidden, chips: getComputedStyle(document.getElementById('chips')).visibility }));
-  ok(overCard.top === 'home' && overCard.open && overCard.chips === 'hidden', `☰ over Statistik's card: the card closed (${overCard.top}), the menu open (${overCard.open}), the chips stepped aside (${overCard.chips})`);
+  // (the chips stay, the menu lies over them where they meet: Max, 2026-11-28, "The three permanent pills disappear,
+  // and then reappear when menu is gone")
+  const overCard = await page.evaluate(() => {
+    const n = document.getElementById('nav').getBoundingClientRect();
+    const hit = [...document.querySelectorAll('#chips .sc')].map(c => c.getBoundingClientRect()).find(c => c.right > n.left + 4 && c.bottom > n.top + 4 && c.top < n.bottom);
+    const onTop = hit ? document.elementFromPoint(Math.max(hit.left, n.left) + 3, (Math.max(hit.top, n.top) + Math.min(hit.bottom, n.bottom)) / 2)?.closest('#nav, #chips')?.id : 'nav';
+    return { top: window.__stack.top(), open: !document.getElementById('nav').hidden, chips: getComputedStyle(document.getElementById('chips')).visibility, onTop };
+  });
+  ok(overCard.top === 'home' && overCard.open && overCard.chips === 'visible' && overCard.onTop === 'nav', `☰ over Statistik's card: the card closed (${overCard.top}), the menu open (${overCard.open}), the chips stay (${overCard.chips}), the menu over them (${overCard.onTop})`);
   const menu = await page.evaluate(() => { const n = document.getElementById('nav'), b = document.getElementById('nav-button').getBoundingClientRect(), s = document.getElementById('sheet').getBoundingClientRect(); if (!n || n.hidden) return null;
     const r = n.getBoundingClientRect(); return { at: Math.round(r.right), right: Math.round(r.right - s.right), gap: Math.round(r.top - s.bottom), icons: n.querySelectorAll('.nav-row .nav-ic svg').length,
       field: Boolean(document.querySelector('#sheet .sh-field').offsetParent), rows: n.querySelectorAll('.nav-row').length }; });
