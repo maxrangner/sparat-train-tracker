@@ -82,7 +82,8 @@ const handoverSetup = async (p) => {
   await toRest(p);
   const key = await openTrainByNumber(p, '2021');
   p.__from = key;
-  await until(p, k => window.__trains.reports().some(r => String(r.number) === '2021' && `train:${r.id}` !== k), 400000, key);
+  if (!await until(p, k => window.__trains.reports().some(r => String(r.number) === '2021' && `train:${r.id}` !== k), 400000, key))
+    throw new Error('train number change: no report of the next number came (the fixture: tools/handover-fixture.mjs)');
 };
 const handoverAct = p => until(p, k => window.__stack.top() !== k, 4000, p.__from);
 

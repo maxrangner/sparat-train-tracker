@@ -57,7 +57,8 @@ export function createRouteOverlay({ map, panel, trains, stations, net, netReady
   const clear = () => { map.setPath(null); map.setAbroad(null); map.setRouteStations(null); };
   async function cachedPath(places) {
     if (!net()) return straightPath(places, net());   // (no network yet: straight lines, not kept)
-    const key = placesKey(places);
+    // (with the last passed place: the turn rule there (path.js PASS_TURN_M) makes another way of the same places)
+    const key = `${placesKey(places)}|${places.findLastIndex(p => p.actual)}`;
     let path = cache.get(key);
     if (path) cache.delete(key);
     else path = await searchPath(places, { reversals: stations.reversals() });
@@ -72,7 +73,8 @@ export function createRouteOverlay({ map, panel, trains, stations, net, netReady
   }
 
   return {
-    // The trip goes on under another internal number (VR 2023 at Nässjö, 23007 -> 23006, 2026-11-28; src/pages/train.js
+    // The trip goes on under another internal number (VR 2023 at Nässjö, 23007 -> 23006, 2026-11-28; the film's fixture:
+    // 2021 at Nässjö, 23001 -> 23002, tools/handover-fixture.mjs; src/pages/train.js
     // handover): the line is the same trip's, so it stays as drawn while the card closes and reopens for the new number
     // and follows the new number (before, tools/film.mjs 'train number change': the whole line showed as not yet travelled
     // until the new card's route came, and it was drawn again).

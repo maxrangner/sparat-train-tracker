@@ -171,7 +171,9 @@ function viaReversal(net, reversals, a, b, p, q, costed, dir = 0) {
   }
   if (!best) return null;
   const { one, two } = best, end = realLen(one);
-  const poly = { lon: [...one.lon], lat: [...one.lat], cum: [...one.cum], target: two.target, cost: (one.cost ?? 0) + (two.cost ?? 0) };
+  // (leave and arrive: the way's directions at its ends, as one piece's, for the turn rule at the next place: cameAlong)
+  const poly = { lon: [...one.lon], lat: [...one.lat], cum: [...one.cum], target: two.target, cost: (one.cost ?? 0) + (two.cost ?? 0),
+    leave: one.leave, arrive: two.arrive };
   for (let k = 1; k < two.lon.length; k++) { poly.lon.push(two.lon[k]); poly.lat.push(two.lat[k]); poly.cum.push(end + two.cum[k]); }
   return poly;
 }
@@ -238,7 +240,8 @@ function choose(places, net, C, { costed = false, maxW = 1 } = {}) {
         // Leaving the last passed place against the way the train came: the turn costs; onward may win.
         const along = came === null ? 0 : cameAlong(p, best[i - 1][k].poly, came);
         if (poly && along && poly.leave && poly.leave !== along) {
-          cost += turnCost;
+          // (never dearer than a straight piece: a real way with a turn beats a straight line; len is always below it)
+          cost = Math.max(cost, Math.min(cost + turnCost, straightCost - 1));
           const on = way(along);
           if (on.poly && on.cost <= cost) ({ poly, cost } = on);
         }

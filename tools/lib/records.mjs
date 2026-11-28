@@ -3,6 +3,14 @@
 import { readFileSync } from 'node:fs';
 import { reportTime } from '../../src/report-time.js';
 
+// A whole recording's file in data/ (tools/collect.mjs: <kind>-<start, ISO with dashes>.jsonl), not a fixture cut from one
+// (a name going on after the time: tools/handover-fixture.mjs's -handover, a scratch cut's -0920; 2026-11-28, the code
+// review of TODO 77: places-check's last two files were a fixture and its own recording).
+export const isRecording = (f, kind = null) => {
+  const m = /^(positions|routes|timetable)-\d{4}-\d\d-\d\dT[\d-]+Z\.jsonl$/.exec(f);
+  return Boolean(m) && (kind === null || m[1] === kind);
+};
+
 export function readPositions(file, keep = () => true) {
   const recs = [];
   for (const line of readFileSync(file, 'utf8').split('\n')) {
