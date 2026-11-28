@@ -26,6 +26,7 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
   let dayById = new Map();   // The day's trains as last drawn (id -> place)
   let trailShown = null;     // the picked train's trip so far as on the map (Rewind)
   let headShown = false;     // ... and its last piece up to the train, drawn every frame
+  let tailsShown = false;    // Rewind's trails on the map
 
   // The sun's line (Settings → Day and night): night where the sun is below the horizon; its place once a minute.
   let sunMinute = null, sunPlace = null;
@@ -72,6 +73,17 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
       }
       map.setTrains({ type: 'FeatureCollection', features });
       if (import.meta.env.DEV) window.__last3d = drawn;
+      // Trails (Rewind only): every moving train in and near the view, but the picked one (its whole trip is drawn)
+      if (view.trails) {
+        const L = view.tailMs(), tails = [];
+        for (const x of drawn) {
+          if (x.id === view.picked || !near(x.lon, x.lat)) continue;
+          const line = view.tailOf(x.id, L);
+          if (line) tails.push({ type: 'Feature', properties: { late: lateClass(x.late) }, geometry: { type: 'LineString', coordinates: line } });
+        }
+        map.setTails({ type: 'FeatureCollection', features: tails });
+        tailsShown = true;
+      } else if (tailsShown) { tailsShown = false; map.setTails(null); }
     }
     // The picked train (src/day.js): its place in every frame, so the camera following it glides (as the open train live)
     const pk = view.picked, old = pk && dayById.get(pk), one = pk && view.placeOf(pk);
@@ -103,6 +115,7 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
     const view = day();
     if (view?.past) { dayFrame(ts, view); requestAnimationFrame(frame); return; }
     if (trailShown || headShown) { trailShown = null; headShown = false; map.setTrail(null); }   // (back to live: the Rewind train's line goes)
+    if (tailsShown) { tailsShown = false; map.setTails(null); }   // (and the trails)
     const t = now() - drawDelay;
     const openId = panel.openId;
     const due = ts - lastDraw >= map.trainsEvery(Boolean(openId && map.following));
