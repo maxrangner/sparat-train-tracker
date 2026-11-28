@@ -176,7 +176,8 @@ export function followPath(base, places, net, options = {}) {
           const ahead = near.slice(0, n);
           let piece;
           if (ahead.length) {
-            piece = pathOf([{ lon: end[0], lat: end[1], stop: false, snap: own }, ...ahead.map(i => places[i])], net, { ...options, reversals: null, wide: false });
+            // (actual and going: from the train's place onward, not back the way it came; path.js PASS_TURN_M)
+            piece = pathOf([{ lon: end[0], lat: end[1], stop: false, snap: own, actual: true, going: hdEnd }, ...ahead.map(i => places[i])], net, { ...options, reversals: null, wide: false });
             if (piece.straight) continue;
           } else {
             const nx = aheadAll[0], toward = nx === undefined ? [] : net.snapsNear(places[nx], 150);

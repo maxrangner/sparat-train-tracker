@@ -191,9 +191,12 @@ const bearing = (a, b) => (Math.atan2((b.lon - a.lon) * Math.cos(a.lat * R), b.l
 const angleOf = (x, y) => { const d = Math.abs(x - y) % 360; return d > 180 ? 360 - d : d; };
 // The heading the train came to place i - 1 with (from a place WAY_REF_M back), when leaving it for place i must keep
 // the way it came (see PASS_TURN_M): a number; Infinity: must keep it, heading not known; null: free to turn.
+// A place may carry going: the train's own heading there (src/path-follow.js: the way on from where the train is).
 function cameHeading(places, i) {
   const a = places[i - 1];
-  if (i < 2 || a.stop || !a.actual || places[i].actual) return null;
+  if (a.stop || !a.actual || places[i].actual) return null;
+  if (Number.isFinite(a.going)) return a.going;
+  if (i < 2) return null;
   for (let j = i - 2; j >= 0; j--) if (metres(places[j], a) >= WAY_REF_M) return bearing(places[j], a);
   return Infinity;
 }
