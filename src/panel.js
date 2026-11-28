@@ -527,8 +527,10 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
           at.get(text).add(i);
         }
       });
-      const problem = kind === 'problems';
       for (const [text, set] of at) {
+        // (which doors open, "Dörr 2-13": Trafikverket files it among the problems, but it is a note: grey, not red,
+        // no red "!" by "More" (Max, 2026-11-28, UI review fix 3: red is for late and for real problems))
+        const problem = kind === 'problems' && !/^dörr/i.test(text);
         // ("Inställt" itself is said by the cancelled stops' names: Max, 2026-11-15, VR 2047)
         if (problem && cancelled.length && /^inställ/i.test(text)) continue;
         const idx = [...set].sort((a, b) => a - b);
