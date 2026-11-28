@@ -74,7 +74,8 @@ export function createRouteOverlay({ map, panel, trains, stations, net, netReady
   return {
     // The trip goes on under another internal number (VR 2023 at Nässjö, 23007 -> 23006, 2026-11-28; src/pages/train.js
     // handover): the line is the same trip's, so it stays as drawn while the card closes and reopens for the new number
-    // (it went and came back at each change) and follows the new number.
+    // and follows the new number (before, tools/film.mjs 'train number change': the whole line ahead showed as travelled
+    // until the new card's route came, and it was drawn again).
     handover(from, to) {
       if (shown?.id === from) { shown.id = to; handedTo = to; }
       if (last?.id === from) last.id = to;
