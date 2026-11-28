@@ -158,6 +158,7 @@ const follow = id => map.follow(() => frame.placeNow(id), () => panel.setFollowi
 const panel = createPanel(panelEl, {
   stationName: stations.name,
   onMore: full => stack.setLevel(full ? 2 : 1),   // ("All stops" raises the sheet)
+  settled: () => stack?.whenSettled() ?? Promise.resolve(),   // (the sheet has stopped gliding)
   onFold: (open, box) => (open ? stack.reveal(box) : stack.unreveal()),   // (its messages shown at once)
   onStop: sig => stationPages.open(sig),
   extra: id => trainPages.extras(id),

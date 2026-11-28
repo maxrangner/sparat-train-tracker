@@ -96,7 +96,7 @@ const tripShape = route => JSON.stringify([route?.from, route?.to, route?.pieces
 // In the one sheet (2026-11-22, src/stack.js; its ‹, star and Follow are the sheet's): onMore(full) is what "All
 // stops" / "Fewer" ask for (the sheet to full or half; the page then sets .full); onStop(sig): a stop in the timeline
 // tapped (its station's page); onFold(open, box): its messages opened or shut (box: their part).
-export function createPanel(el, { stationName, station = () => undefined, onSelect, onFollow, onRoute, lateOf, info, places, statusOf, onMore, onStop, onFold, extra = null, onHead }) {
+export function createPanel(el, { stationName, station = () => undefined, onSelect, onFollow, onRoute, lateOf, info, places, statusOf, onMore, onStop, onFold, extra = null, onHead, settled = () => Promise.resolve() }) {
   let openId = null;
   let following = false;
   let canFollow = true;   // false for a train that isn't on the map
@@ -607,7 +607,7 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
     if (scrolled !== undefined) { const box = el.querySelector('.panel-table'); if (box) box.scrollTop = scrolled; } else toNext();
   }
   // Scroll the timeline (only it) so the train's place is in view; it shows only on the full card.
-  function toNext() {
+  function toNext(glide = false) {
     const box = el.querySelector('.panel-table'), next = el.querySelector('.tl-now') ?? el.querySelector('.tl-row.next');
     if (!box || !next) return;
     // In the sheet the page scrolls, not the timeline (src/stack.js): the page, so the train's place is in its middle.
@@ -615,7 +615,7 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
     // (only when the train's place is below the fold: the card's head and tiles stay in view when they can)
     if (page) {
       const at = next.getBoundingClientRect().top - page.getBoundingClientRect().top;
-      if (page.clientHeight && el.classList.contains('full') && at > page.clientHeight - 60) page.scrollTop += at - page.clientHeight * 0.6;
+      if (page.clientHeight && el.classList.contains('full') && at > page.clientHeight - 60) page.scrollTo({ top: page.scrollTop + at - page.clientHeight * 0.6, behavior: glide && !reduceMotion() ? 'smooth' : 'auto' });
       return;
     }
     if (box.clientHeight) box.scrollTop = next.offsetTop - box.clientHeight / 2;
@@ -628,6 +628,10 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
     // or arrives (Max, 2026-11-25: "Expanding a train card redraws the portion that is already visible. Only the new
     // part should be revealed through the expanding card, not all of it slide in. Same in reverse")
     if (full && !wasFull && infoOn) requestAnimationFrame(drawInfo);
+    // compact → full: once the sheet stands at its full height, the page glides down to the train's place when it is
+    // below the shown edge (Max, 2026-11-28: "intended behavior as I said before is to focus on where the train is!
+    // Not first station"). The grow itself stays as 2026-11-25 asked; the glide comes after it.
+    if (full && !wasFull && !infoOn) settled().then(() => { if (el.classList.contains('full') && !infoOn) toNext(true); });
     wasFull = full;
   }).observe(el, { attributes: true, attributeFilter: ['class'] });
 
