@@ -99,7 +99,10 @@ export function pathOf(places, net, { costed = Boolean(net?.costed), passFast = 
     if (i === 0 || !ch.poly) return;
     const a = places[i - 1], b = places[i], dist = metres(a, b);
     if (dist <= REV_MIN_M || realLen(ch.poly) <= REV_RATIO * dist) return;
-    const rev = viaReversal(net, reversals, a, b, C[i - 1][chosen[i - 1].j], C[i][ch.j], costed);
+    // (leaving the last passed place the way the train came, as in choose: else it turned there again, Kimstad 28 Nov)
+    const p = C[i - 1][chosen[i - 1].j], came = cameHeading(places, i);
+    const along = came === null ? 0 : cameAlong(p, chosen[i - 1].poly, came);
+    const rev = viaReversal(net, reversals, a, b, p, C[i][ch.j], costed, along);
     if (rev && realLen(rev) < REV_KEEP * realLen(ch.poly)) ch.poly = rev;
   });
 
@@ -151,7 +154,7 @@ function nearestOn(coords, m, lo, hi) {
 // The way from track p to track q turning round at a station near the straight line between places a and b (the
 // shortest of REV_TRY tries, in real metres), or null.
 const realLen = w => w.cum[w.cum.length - 1];
-function viaReversal(net, reversals, a, b, p, q, costed) {
+function viaReversal(net, reversals, a, b, p, q, costed, dir = 0) {
   const dist = metres(a, b), maxM = dist * 3 + 3000;
   const mids = reversals.map(s => ({ s, d: metres(a, s) + metres(s, b) }))
     .filter(x => x.d < REV_NEAR * dist && metres(a, x.s) > 1000 && metres(x.s, b) > 1000)
@@ -160,7 +163,7 @@ function viaReversal(net, reversals, a, b, p, q, costed) {
   for (const { s } of mids) {
     const turn = net.snapsNear(s, 150);
     if (!turn.length) continue;
-    const one = net.route(p, turn, maxM, 0, undefined, costed);
+    const one = net.route(p, turn, maxM, dir, undefined, costed);
     const two = one && net.route(one.target, q, maxM, 0, undefined, costed);
     if (!two) continue;
     const m = realLen(one) + realLen(two);
@@ -173,6 +176,36 @@ function viaReversal(net, reversals, a, b, p, q, costed) {
   return poly;
 }
 
+// Turning round at the train's last passed place, when that is a place it only passes (not a stop), costs this much in
+// metres of way, at most 0.9 of a straight piece (2026-11-28, TODO 77, docs: detours-plan.md). Each piece is searched
+// leaving its place either way, so a train on a detour (VR 2023 past Strångsjö, Kimstad, Mjölby) was drawn turning
+// round there and going back the usual way to its next stop. A cost, not a ban: a real turn at a passing place happens
+// (Herrljunga). Only at the boundary between passed and not yet passed (places' `actual`): behind the train the
+// timetable is all there is. The way the train came: the way its piece arrived, when that piece is at least WAY_REF_M
+// long; after a shorter one, the heading from a place at least WAY_REF_M back, where the track lies within 60 degrees of
+// it (else nothing is known). Passings with equal times often come out of order (Huddinge, Björnkulla, Flemingsberg:
+// 94 turns of a few hundred metres in 153 trips, 19 Nov evening): a short last piece then points backwards. And a track
+// across that heading (Katrineholm, reached from Strångsjö in the south on the east-west main line) says nothing.
+const PASS_TURN_M = 1000000, WAY_REF_M = 5000;
+const bearing = (a, b) => (Math.atan2((b.lon - a.lon) * Math.cos(a.lat * R), b.lat - a.lat) / R + 360) % 360;
+const angleOf = (x, y) => { const d = Math.abs(x - y) % 360; return d > 180 ? 360 - d : d; };
+// The heading the train came to place i - 1 with (from a place WAY_REF_M back), when leaving it for place i must keep
+// the way it came (see PASS_TURN_M): a number; Infinity: must keep it, heading not known; null: free to turn.
+function cameHeading(places, i) {
+  const a = places[i - 1];
+  if (i < 2 || a.stop || !a.actual || places[i].actual) return null;
+  for (let j = i - 2; j >= 0; j--) if (metres(places[j], a) >= WAY_REF_M) return bearing(places[j], a);
+  return Infinity;
+}
+// Along track p, the way the train came (+1 towards its line's end, -1 towards its start, 0 not known): from the piece
+// that arrived there (arrived) when long, else from heading came.
+function cameAlong(p, arrived, came) {
+  if (arrived?.arrive && arrived.cum[arrived.cum.length - 1] >= WAY_REF_M) return arrived.arrive;
+  if (!p || !Number.isFinite(came)) return 0;
+  const d = angleOf(p.heading, came);
+  return d <= 60 ? 1 : d >= 120 ? -1 : 0;
+}
+
 function choose(places, net, C, { costed = false, maxW = 1 } = {}) {
   // best[i][j]: the cheapest way to reach candidate j of place i: { cost, prev, poly }. A straight piece costs a
   // lot more than its length, so a way along the rails is always preferred.
@@ -182,17 +215,29 @@ function choose(places, net, C, { costed = false, maxW = 1 } = {}) {
   for (let i = 1; i < places.length; i++) {
     const a = places[i - 1], b = places[i], dist = metres(a, b);
     const maxM = dist * 3 + 3000, straightCost = (dist * 4 + 5000) * maxW;   // dearer than any way on rails
+    const came = cameHeading(places, i), turnCost = Math.min(PASS_TURN_M, 0.9 * straightCost);
     best.push(C[i].map((q) => {
       let pick = { cost: Infinity, prev: 0, poly: null };
       C[i - 1].forEach((p, k) => {
         const before = best[i - 1][k].cost;
         if (before + Math.min(dist, straightCost) >= pick.cost) return;
         const len = w => (costed ? w.cost : w.cum[w.cum.length - 1]);
-        let poly = p && q ? net.route(p, q, maxM, 0, undefined, costed) : null;
-        let cost = poly ? len(poly) : Infinity;
-        if (!poly && p && q) {
-          poly = net.route(p, q, maxM, 0, SHARP_TURN, costed);
-          if (poly) cost = len(poly) * 1.5;   // allowed, but a normal way wins
+        const way = (dir) => {
+          let poly = p && q ? net.route(p, q, maxM, dir, undefined, costed) : null;
+          let cost = poly ? len(poly) : Infinity;
+          if (!poly && p && q) {
+            poly = net.route(p, q, maxM, dir, SHARP_TURN, costed);
+            if (poly) cost = len(poly) * 1.5;   // allowed, but a normal way wins
+          }
+          return { poly, cost };
+        };
+        let { poly, cost } = way(0);
+        // Leaving the last passed place against the way the train came: the turn costs; onward may win.
+        const along = came === null ? 0 : cameAlong(p, best[i - 1][k].poly, came);
+        if (poly && along && poly.leave && poly.leave !== along) {
+          cost += turnCost;
+          const on = way(along);
+          if (on.poly && on.cost <= cost) ({ poly, cost } = on);
         }
         if (!poly) cost = straightCost;
         if (before + cost < pick.cost) pick = { cost: before + cost, prev: k, poly };
