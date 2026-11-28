@@ -272,8 +272,8 @@ function filterPage(d) {
     // (only "I tid" has words; the yellow and red only their count: Max, 2026-11-28, "too much visual noise and I dont
     // want any wrap. The info is visible on the pill when filter is activated": the line's pill, src/filter-pills.js)
     // (no line of words over it since 2026-11-24, Max: 'Remove the "just nu tryck..." line'; a lit colour shows as its pill)
-    return `<div class="lg"${on ? ' data-on' : ''}>${LG.filter(k => c[k] > 0).map(k => `<button type="button" class="lg-p t-${k}${on === k ? ' on' : ''}" ` +
-      `style="flex-grow:${c[k]}" data-legend="${k}" aria-pressed="${on === k}" aria-label="${esc(`${c[k]} · ${words[k]}`)}"><i></i>` +
+    return `<div class="lg"${on.length ? ' data-on' : ''}>${LG.filter(k => c[k] > 0).map(k => `<button type="button" class="lg-p t-${k}${on.includes(k) ? ' on' : ''}" ` +
+      `style="flex-grow:${c[k]}" data-legend="${k}" aria-pressed="${on.includes(k)}" aria-label="${esc(`${c[k]} · ${words[k]}`)}"><i></i>` +
       `${k === 'ontime' ? `<span>${esc(words.ontime)}</span>` : ''}<b>${c[k]}</b></button>`).join('')}</div>`;
   }
   function filterHtml(frame) {
