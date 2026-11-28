@@ -52,11 +52,14 @@ export function createScaleSlider(map, { around, label, reduce = () => false }) 
   }
   // Move the camera to bar place g (now, or gliding over ms).
   function go(g, ms = 0) {
+    const wasTilting = f > TILT_FROM;
     f = Math.max(0, Math.min(1, g));
     const { zoom, pitch } = cameraAt(f, minZoom());
-    // Below the tilt part the user's own tilt is kept; in it, the bar sets the tilt.
+    // Below the tilt part the user's own tilt is kept (it was flattened by any move there); in it, the bar sets the tilt;
+    // out of it downwards the bar's own tilt goes (Max, 2026-11-28, "Fix all" on the code review's questions (TODO 78)).
     const opts = { zoom, around: map.unproject(around()), duration: ms, essential: true };
-    if (f > TILT_FROM || map.getPitch() > 0.5) opts.pitch = f > TILT_FROM ? pitch : Math.min(map.getPitch(), pitch || 0);
+    if (f > TILT_FROM) opts.pitch = pitch;
+    else if (wasTilting) opts.pitch = 0;
     map.easeTo(opts);
     show();
   }
