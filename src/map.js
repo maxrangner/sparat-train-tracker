@@ -1749,7 +1749,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
         duration: 1000, maxZoom: 13 });
   }
 
-  let swapAgain = 0, swapping = false;   // (applySettings: the other base map asked for, not come yet)
+  let swapAgain = 0;   // (applySettings: the other base map asked again while it doesn't come)
   // Rewind's line (setTrail), kept so it is put back after a look change: it wasn't one of our layers, so it stayed under
   // the sea's cover and the rails, in its old colour; the code review of 2026-11-28.
   let trailNow = null;
@@ -2229,23 +2229,20 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       }
       dark = want;
       isReady = false;
+      map.once('style.load', () => {
+        restyleBase(map, dark);
+        removeLayers();
+        addSources();
+        addLayers();
+        isReady = true;
+        putTrail();
+      });
+      map.setStyle(styleUrl(dark), { diff: false });
       // (a base map that doesn't come (no signal as Look on Auto turns dark at sunset) left the map without trains until
-      // a reload: asked again every 15 s until it comes; one waiting handler, whatever the look is by then; the code review of 2026-11-28)
+      // a reload: asked again every 15 s until it comes; the code review of 2026-11-28)
       clearTimeout(swapAgain);
-      if (!swapping) {
-        swapping = true;
-        map.once('style.load', () => {
-          swapping = false; clearTimeout(swapAgain);
-          restyleBase(map, dark);
-          removeLayers();
-          addSources();
-          addLayers();
-          isReady = true;
-          putTrail();
-        });
-      }
-      const ask = () => { map.setStyle(styleUrl(dark), { diff: false }); swapAgain = setTimeout(() => { if (swapping) ask(); }, 15000); };
-      ask();
+      const again = () => { if (isReady) return; map.setStyle(styleUrl(dark), { diff: false }); swapAgain = setTimeout(again, 15000); };
+      swapAgain = setTimeout(again, 15000);
     },
   };
 }
