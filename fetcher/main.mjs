@@ -1,11 +1,12 @@
 // Spårat's fetcher: the one program that talks to Trafikverket for the public version. It follows the two live
 // streams (positions, passings), asks the slower lists itself (planned routes, disruptions, stats, stations) once for
 // everyone, keeps it all in memory, and every 5 s makes a small file for the pages (fetcher/files.mjs). The files go to
-// one.com (--upload, fetcher/upload.mjs) and/or are handed out on this computer (--serve). Nothing is written to disk.
+// one.com (--upload, fetcher/upload.mjs) and/or are handed out on this computer (--serve). Nothing is written to disk
+// but the stops taken out of trains' plans, with --state-dir (below).
 // It uses the page's own Trafikverket code (src/trafikverket.js, src/trains-source.js), so both ask the same things.
 //
 // Run (Node 22 or newer, Windows or Linux):
-//   node fetcher/main.mjs --env <settings file> [--serve 8090] [--status 8091] [--upload] [--minutes N] [--replay <recording>]
+//   node fetcher/main.mjs --env <settings file> [--serve 8090] [--status 8091] [--upload] [--minutes N] [--replay <recording>] [--state-dir <folder>]
 // --replay: plays a recording from data/ instead of the two streams, times moved to now (fetcher/replay.mjs), for
 // checking the page that reads the files; no key needed (with one, stations, disruptions and stats are still asked).
 // Settings file (KEY=value lines, never in git; fetcher/example.env shows them): TRV_KEY (or VITE_TRV_KEY), and for
@@ -22,6 +23,7 @@ import { createShelf, buildLive, buildPassings, buildPlanned, buildArrivals, bui
 import { serve, serveStatus } from './serve.mjs';
 import { startReplay } from './replay.mjs';
 import { createTimetable } from './timetable.mjs';
+import { createDeleted } from './deleted.mjs';
 import { askRoutes as askRoutesOnce, MAX_BACK_MS } from './ask-routes.mjs';
 import { createTapRound } from './tap-round.mjs';
 import { FORMAT, HISTORY_MS, HISTORY_EVERY_MS, historySlot, historyUntil, historyCounts } from '../src/live-file.js';
@@ -258,9 +260,13 @@ if (KEY) every('arrivals', 5 * MIN, 6000, async () => {
 // its recording's timetable (seeded, nothing asked; since 2026-11-19, TODO 37: the format check on this computer then
 // sees the tap files of the code about to be released; no station messages).
 let tapRound = null;
+// --state-dir <folder>: the one thing written to disk, the stops taken out of trains' plans (fetcher/deleted.mjs,
+// TODO 77; Max 2026-11-28: "Ja, på disk"), so a restart keeps those older than Trafikverket's 25 hours. The Linux
+// service: /var/lib/sparat (StateDirectory). Without it: memory only.
+const stateDir = arg('--state-dir');
 const timetable = replayName
   ? createTimetable({ log, seed: { days: replayDays ?? [], rows: replayTimetable ?? [] } })
-  : KEY ? createTimetable({ log, onLoaded: () => tapRound?.loaded() }) : null;
+  : KEY ? createTimetable({ log, onLoaded: () => tapRound?.loaded(), deleted: createDeleted({ log, file: stateDir ? `${stateDir}/deleted.json` : null }) }) : null;
 if (timetable) {
   endsOf = id => timetable.ends(id);
   stops.push(() => timetable.stop());

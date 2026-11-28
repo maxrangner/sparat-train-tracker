@@ -5,12 +5,13 @@
 // station up north counts as bigger. Writes src/big-stations.json (read by src/map.js). Run again after new recordings:
 //   node tools/station-sizes.mjs [--show Cst,Sci,...]   (--show prints those stations' counts and nearest busier one)
 import { readFileSync, writeFileSync, readdirSync } from 'node:fs';
+import { isRecording } from './lib/records.mjs';   // (whole recordings, not fixtures cut from them)
 
 // A station where at least OTHER regional or long-distance trains stop (summed over the recordings) is a place to
 // change trains and always bigger (Sundbyberg's Mälartåg; weighting those trains instead made Stockholm C outweigh
 // City, Odenplan and Stockholms S).
 const RADIUS_KM = 5, RATIO = 1.5, OTHER = 15;
-const files = readdirSync('data').filter(f => /^timetable-.*\.jsonl$/.test(f)).sort();
+const files = readdirSync('data').filter(f => isRecording(f, 'timetable')).sort();
 const count = new Map();   // station -> trains stopping, summed over the recordings
 const other = new Map();   // station -> of those, the regional and long-distance ones (not commuter trains)
 for (const f of files) {

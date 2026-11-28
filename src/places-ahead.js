@@ -67,7 +67,9 @@ export function placesAlong(path, stations, nearM = NEAR_M) {
 // or null: worked out from the route), passed }. Passed: it has a time, or lies before the train (or before the last
 // place with a time): Trafikverket reports only some places (docs/data.md), so a place behind the train may have none.
 // listed: the places a worked-out one must be among (REPORTED; null: every station, for tools/places-check.mjs --all).
-export function tripPlaces(route, stops, path, pathPlaces, stations, trainF = null, listed = REPORTED) {
+// unknown: [[from, to]] shares of the path whose way is not known (src/way-unknown.js; TODO 77): no places worked out
+// there, Trafikverket's own passed only by their times, and one entry { unknown: true } saying so.
+export function tripPlaces(route, stops, path, pathPlaces, stations, trainF = null, listed = REPORTED, unknown = []) {
   const between = stops.map(() => []);
   if (!stops.length) return between;
   const stopSigs = new Set(stops.map(s => s.station));
@@ -99,14 +101,17 @@ export function tripPlaces(route, stops, path, pathPlaces, stations, trainF = nu
     if (p.row.actual && f !== null) passedF = Math.max(passedF, f);
     all.push({ sig: p.sig, row: p.row, f, after: p.after });
   }
+  const inUnknown = f => f !== null && unknown.some(([a, b]) => f > a && f < b);
   for (const p of placesAlong(path, stations)) {
-    if ((listed && !listed.has(p.sig)) || stopSigs.has(p.sig) || known.has(p.sig) || p.f < (stopF[0] ?? 0)) continue;
+    if ((listed && !listed.has(p.sig)) || stopSigs.has(p.sig) || known.has(p.sig) || p.f < (stopF[0] ?? 0) || inUnknown(p.f)) continue;
     all.push({ sig: p.sig, row: null, f: p.f, after: null });
   }
+  for (const [a] of unknown) all.push({ sig: null, row: null, f: a + 1e-9, after: null, unknown: true });
   for (const p of all) {
     let gap = p.after ?? 0;
     if (p.f !== null) { gap = 0; for (let i = 0; i < stopF.length; i++) if (stopF[i] !== null && stopF[i] <= p.f) gap = i; }
-    between[gap].push({ sig: p.sig, row: p.row, passed: Boolean(p.row?.actual) || (p.f !== null && p.f <= passedF), f: p.f ?? stopF[gap] ?? 0 });
+    const passed = !p.unknown && (Boolean(p.row?.actual) || (!inUnknown(p.f) && p.f !== null && p.f <= passedF));
+    between[gap].push({ sig: p.sig, row: p.row, passed, f: p.f ?? stopF[gap] ?? 0, ...(p.unknown ? { unknown: true } : {}) });
   }
   for (const g of between) g.sort((a, b) => a.f - b.f);
   return between;

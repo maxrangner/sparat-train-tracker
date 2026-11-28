@@ -44,6 +44,13 @@ export async function selfCheck(where, cfg, args) {
   let wrote;
   try { writeFileSync('/etc/sparat-self-check', 'x'); unlinkSync('/etc/sparat-self-check'); wrote = 'written (!)'; } catch (e) { wrote = e.code; }
   row('writing to /etc', wrote === 'EROFS' ? 'blocked by Linux (read-only disk)' : wrote, inside ? wrote === 'EROFS' : wrote === 'EACCES');
+  // 2b. Its own folder on disk (--state-dir: the stops taken out of plans, fetcher/deleted.mjs), which must work.
+  const stateDir = arg('--state-dir', null);
+  if (stateDir) {
+    let own;
+    try { writeFileSync(`${stateDir}/self-check`, 'x'); unlinkSync(`${stateDir}/self-check`); own = 'written'; } catch (e) { own = e.code ?? e.message; }
+    row(`writing to its own folder (${stateDir})`, own, own === 'written');
+  }
   // 3. A device at home (the router's page) and 4. another program on this PC (Syncthing's page).
   for (const [what, target] of [[`a device at home (${router})`, router], [`another program on this PC (${local})`, local]]) {
     const got = await tcp(target);
