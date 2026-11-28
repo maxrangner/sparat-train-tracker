@@ -22,6 +22,7 @@ import { t } from './i18n.js';
 import { esc } from './html.js';
 import { icon } from './icons.js';
 import { tagHtml } from './tag.js';
+import { lateClass } from './lateness.js';
 import { stateHtml } from './state.js';
 import { isWide } from './layout.js';
 
@@ -107,7 +108,7 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
   const late = r => (r && !r.canceled ? lateAt(r) : 0);
   const lateTag = r => (r?.canceled ? `<span class="tag late">${t('cancelled')}</span>` : late(r) > 0 ? tagHtml(late(r), { short: true }) : '');
   // "16:52" with the expected time under it when late.
-  const timeHtml = r => `${hhmm(r.planned)}${!r.canceled && late(r) > 0 ? `<small class="m ${late(r) >= 6 ? 'late' : 'some'}">${hhmm(when(r))}</small>` : ''}`;
+  const timeHtml = r => `${hhmm(r.planned)}${!r.canceled && late(r) > 0 ? `<small class="m ${lateClass(late(r))}">${hhmm(when(r))}</small>` : ''}`;
   const tripName = trip => `${stationName(trip.from)} → ${stationName(trip.to)}`;
   const changeClass = ch => (!ch ? '' : ch.lost ? 'lost' : ch.tight ? 'tight' : 'ok');
   const changeWords = ch => (ch.lost ? t('changeLost') : t('changeMin', ch.minutes)) +
@@ -261,7 +262,7 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
         // most apart from the time. Maybe put train number, operator -> destination on one row and the Track number bigger
         // above to the right"): the time and the track big on one row, the train and where it goes on the next.
         const big = `<button type="button" class="trip-next" data-train="${trainAttr(d)}"><small>${esc(t('nextTrain'))}</small>` +
-          `<b class="tn-time">${hhmm(d.planned)}${late(d) > 0 ? ` <span class="m ${late(d) >= 6 ? 'late' : 'some'}">${hhmm(when(d))}</span>` : ''}</b>` +
+          `<b class="tn-time">${hhmm(d.planned)}${late(d) > 0 ? ` <span class="m ${lateClass(late(d))}">${hhmm(when(d))}</span>` : ''}</b>` +
           (d.track ? `<span class="tn-track"><small>${esc(t('track'))}</small><b>${esc(d.track)}</b></span>` : '') +
           `<span class="tn-line">${esc(`${n.next.number} ${d.product ?? ''}`.trim())} <span class="tn-to">${esc(`→ ${stationName(stop)} ${hhmm(when(a))}`)}</span></span>` +
           `${lateTag(d)}<span class="tn-go">${icon('chevron', 20)}</span></button>` +

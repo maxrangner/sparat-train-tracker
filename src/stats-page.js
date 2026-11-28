@@ -153,6 +153,7 @@ export function createStatsPage(root, { openTrain, openStation, describe, filter
     builtLang = lang();
     builtFor = company;
     hourOn = null;
+    for (const p of parts ?? []) p.destroy?.();   // (the old Sweden map let go)
     root.innerHTML = '';
     const make = { sweden, duo, punctuality, fastest, kinds, companies, busiest, fun, data, companyHead };
     parts = want ? want.map(p => (typeof p === 'string' ? make[p]() : p))
@@ -195,6 +196,7 @@ export function createStatsPage(root, { openTrain, openStation, describe, filter
       `<div class="seg st-seg st-heatseg" role="group" aria-label="${esc(t('stHeatWhat'))}"><button type="button" data-v="trains">${t('stHeatTrains')}</button><button type="button" data-v="lateness">${t('stHeatLate')}</button></div>` +
       `<div class="st-heatkey"></div></div></section>`);
     el.prepend(map.el);
+    el.destroy = () => map.destroy();
     const key = $(el, '.st-heatkey'), segs = el.querySelectorAll('.st-heatseg button');
     const showMode = () => {
       const m = heatMode();
