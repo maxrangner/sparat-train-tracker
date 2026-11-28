@@ -224,7 +224,9 @@ export function netFromJSON(json) {
   // dir: +1 / -1 to leave a only towards its line's end / start; 0 either. Null if none within maxM metres.
   // maxTurn: the sharpest turn allowed where lines meet (a drawn path may allow more where the data is odd).
   // b: one snapped place, or several (e.g. a station's tracks, snapsNear): the way ends at the nearest one reached,
-  // and poly.target says which.
+  // and poly.target says which. poly.leave / poly.arrive: the way's direction along a's line where it leaves and along
+  // the target's line where it arrives (+1 towards the line's end, -1 towards its start, 0 not moved; src/path.js uses
+  // them to see a train turn round at a place).
   // costed: the cheapest way by the lines' costs (above) instead of the shortest, still at most maxM real metres; when
   // none is found that way, the shortest. poly.cost: the way's cost (its metres, each times its line's cost).
   function route(a, b, maxM, dir = 0, maxTurn = MAX_TURN, costed = false) {
@@ -246,6 +248,7 @@ export function netFromJSON(json) {
       addPiece(poly, a.li, a.along, own.along);
       poly.target = own;
       poly.cost = ownCost * W(a.li, own.along >= a.along ? 1 : -1);
+      poly.leave = poly.arrive = ownCost < 1 ? 0 : Math.sign(own.along - a.along);
       return poly;
     }
     // Dijkstra over "line li run in direction d, now at its far end", by cost; `real` counts the real metres.
@@ -312,6 +315,7 @@ export function netFromJSON(json) {
     cost += (done.lastDir > 0 ? done.t.along : len[done.last] - done.t.along) * W(done.last, done.lastDir);
     poly.target = done.t;
     poly.cost = cost;
+    poly.leave = chain[0][1]; poly.arrive = done.lastDir;
     return poly;
   }
 

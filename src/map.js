@@ -7,10 +7,10 @@ import { splitLabel, minutesText } from './tag.js';
 import { lateClass } from './lateness.js';
 import { modelZoom, modelsAt as modelsAtZoom, symbolOnly, isToy } from './model-zoom.js';
 import { settings, isDark } from './settings.js';
-import { t } from './i18n.js';
+import { t, lang } from './i18n.js';
 import { progressAlong } from './path.js';
 import { drawFlag, hasFlag, isAbroad } from './abroad.js';
-import { restyleBase } from './map-look.js';
+import { restyleBase, placeNames } from './map-look.js';
 import { reduceMotion } from './motion.js';
 import { isWide, sheetGeometry } from './layout.js';
 import { lateSet, tagSet, ACCENTS, DEFAULT_ACCENT, DISRUPTION, MAP, PAGE, STATION_SMALL } from './colours.js';
@@ -870,6 +870,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
 
   const ready = new Promise(resolve => map.on('load', () => {
     restyleBase(map, dark);
+    placeNames(map, lang() === 'sv');
     addSources();
     addLayers();
     map.on('zoom', switchModels);   // drops, far-out labels and names switch with the camera's zoom (switchModels)
@@ -2176,6 +2177,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       await ready;
       relabelControls();
       nameCompass();
+      placeNames(map, lang() === 'sv');
       slider.relabel();
       map.triggerRepaint();
     },
@@ -2231,6 +2233,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       isReady = false;
       map.once('style.load', () => {
         restyleBase(map, dark);
+        placeNames(map, lang() === 'sv');
         removeLayers();
         addSources();
         addLayers();

@@ -26,6 +26,18 @@ export const LOOK = {
 // The base map's city and town names close in (zoom 11 and in): this strong (1 = as further out).
 const PLACES_CLOSE = 0.35;
 
+// The base map's place and water names in the page's language: Swedish names in Swedish ("Sverige", "Göteborg"; the
+// map's own choice was the English ones, "Sweden", "Gothenburg"), the map's own in English (Max, 2026-11-28, UI review
+// fix 7). After the style has loaded and after a change of language.
+const ownNames = new Map();   // layer id -> its own text-field
+export function placeNames(map, sv) {
+  for (const l of map.getStyle().layers) {
+    if (l.type !== 'symbol' || l.source !== 'openmaptiles' || (l['source-layer'] !== 'place' && l['source-layer'] !== 'water_name')) continue;
+    if (!ownNames.has(l.id)) ownNames.set(l.id, map.getLayoutProperty(l.id, 'text-field'));
+    try { map.setLayoutProperty(l.id, 'text-field', sv ? ['coalesce', ['get', 'name:sv'], ['get', 'name']] : ownNames.get(l.id)); } catch { /* */ }
+  }
+}
+
 // Recolour the base map's layers for the light or dark look. Called after the base style has loaded, before our own
 // layers are added (the sea-coloured cover outside Sweden takes the water colour from here).
 export function restyleBase(map, dark) {
