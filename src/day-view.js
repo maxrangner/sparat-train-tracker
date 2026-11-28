@@ -29,6 +29,7 @@
 //   day.at(T, near) the trains at T (src/day-trains.js at; near(lon, lat): only those are routed along the rails)
 //   day.trail(): the picked train's trip so far as lines [[lon, lat], ...] (the same array while unchanged), or null;
 //   day.trailHead(): its last piece up to the train, new each frame ([[lon, lat], ...] or null)
+//   day.station(st) / day.hideStation() / day.stationShown: a station's bubble (its name, its board live only)
 //   day.bubble(ids, picked) / day.hideBubble() / day.placeBubble(place) / day.picked: the small bubble by a tapped
 //   train (picked: that train is ringed and its bubble has Follow); place(hold, lon, lat, w, h): src/map.js labelAt
 import { createDayTrains } from './day-trains.js';
@@ -84,8 +85,9 @@ export function createDayView({ history, overview = async () => null, stationNam
   const clock = Object.assign(document.createElement('div'), { id: 'day-clock', hidden: true });
   clock.setAttribute('aria-live', 'polite');
   const frameEl = Object.assign(document.createElement('div'), { id: 'day-frame', hidden: true });
-  const bubbleEl = Object.assign(document.createElement('div'), { id: 'day-bubble', hidden: true });
-  document.body.append(frameEl, clock, el, bubbleEl);
+  const bubbleEl = Object.assign(document.createElement('div'), { id: 'day-bubble', className: 'day-bubble', hidden: true });
+  const stationEl = Object.assign(document.createElement('div'), { id: 'day-station', className: 'day-bubble', hidden: true });
+  document.body.append(frameEl, clock, el, bubbleEl, stationEl);
 
   // ---------- the time line ----------
   const edge = () => now() - delay;                                     // the live map's moment
@@ -172,7 +174,7 @@ export function createDayView({ history, overview = async () => null, stationNam
     frameEl.hidden = !past;
     clock.hidden = !past;
     const pick = picked;   // (back to live: the train picked then, src/day.js follows it on live if it is there)
-    if (!past) hideBubble();
+    if (!past) { hideBubble(); hideStation(); }
     if (was !== past) onMode(past, pick);
   }
   function seek(at, { keep = false } = {}) {
@@ -444,25 +446,49 @@ export function createDayView({ history, overview = async () => null, stationNam
   let lastPlace = null;
   function placeBubble(place = lastPlace) {
     lastPlace = place;
+    if (station && T !== null && place) {
+      place(stationHold, station.lon, station.lat, station.w, station.h, false);
+      put(stationEl, stationHold, station.w);
+    }
     if (!bubbleIds || T === null || !place) return;
     const p = day.placeOf(bubbleIds[0], T);
     if (!p) { const was = picked; hideBubble(); if (was) onGone(); return; }
     if (bubbleFor !== Math.floor(T / 60000)) bubble(bubbleAll, picked);
     if (bubbleW === null) { bubbleW = bubbleEl.offsetWidth; bubbleH = bubbleEl.offsetHeight; }
-    const was = hold.side;
     place(hold, p.lon, p.lat, bubbleW, bubbleH);
-    if (hold.side !== was || !bubbleEl.classList.contains(`s-${hold.side}`)) {
-      bubbleEl.classList.remove('s-down', 's-up', 's-right', 's-left');
-      bubbleEl.classList.add(`s-${hold.side}`);
-    }
-    const { x, y } = hold.held, across = hold.side === 'down' || hold.side === 'up';
-    const left = across ? Math.max(8, Math.min(innerWidth - bubbleW - 8, x)) : x;
-    bubbleEl.style.transform = `translate(${left}px, ${y}px)`;
-    // its arrow at the train: across, where the train is along it; beside, at its middle
-    const ax = across ? Math.round(Math.max(14, Math.min(bubbleW - 14, x + bubbleW / 2 - left))) : null;
-    const axText = ax === null ? '' : `${ax}px`;
-    if (bubbleEl.style.getPropertyValue('--ax') !== axText) { if (ax === null) bubbleEl.style.removeProperty('--ax'); else bubbleEl.style.setProperty('--ax', axText); }
+    put(bubbleEl, hold, bubbleW);
   }
+  // A bubble (el, w wide) where its hold says, its arrow on that side.
+  function put(bel, h, w) {
+    if (!bel.classList.contains(`s-${h.side}`)) {
+      bel.classList.remove('s-down', 's-up', 's-right', 's-left');
+      bel.classList.add(`s-${h.side}`);
+    }
+    const { x, y } = h.held, across = h.side === 'down' || h.side === 'up';
+    const left = across ? Math.max(8, Math.min(innerWidth - w - 8, x)) : x;
+    bel.style.transform = `translate(${left}px, ${y}px)`;
+    // its arrow at the train: across, where the train is along it; beside, at its middle
+    const ax = across ? Math.round(Math.max(14, Math.min(w - 14, x + w / 2 - left))) : null;
+    const axText = ax === null ? '' : `${ax}px`;
+    if (bel.style.getPropertyValue('--ax') !== axText) { if (ax === null) bel.style.removeProperty('--ax'); else bel.style.setProperty('--ax', axText); }
+  }
+
+  // ---------- a station tapped at an earlier moment ----------
+  // Its name and that its board is for live only, in a bubble by it like a train's, instead of its page (Max,
+  // 2026-11-28: the "Only live" page had "no way back from this screen except dismissing the train you have"). The
+  // picked train, its bubble and the following stay. st: { name, lon, lat } (where its ring is drawn) or null.
+  let station = null;
+  const stationHold = { side: 'down', sideAt: 0, held: null };
+  function showStation(st) {
+    if (!day || T === null || !st || st.lon === null || st.lon === undefined) { hideStation(); return; }
+    stationEl.innerHTML = `<div class="db-ends">${esc(st.name ?? '')}</div><small>${esc(t('dayBoardLive'))}</small>`;
+    stationEl.hidden = false;
+    station = { sig: st.sig, lon: st.lon, lat: st.lat, w: stationEl.offsetWidth, h: stationEl.offsetHeight };
+    stationHold.held = null;
+    placeBubble();
+  }
+  function hideStation() { station = null; stationEl.hidden = true; stationHold.held = null; }
+  for (const type of ['pointerdown', 'wheel', 'touchstart']) stationEl.addEventListener(type, e => e.stopPropagation(), { passive: true });
 
   // ---------- open and close ----------
   function open() {
@@ -491,6 +517,8 @@ export function createDayView({ history, overview = async () => null, stationNam
 
   return {
     el, open, close, live, seek, play, setSpeed, tick, relabel, draw, bubble, hideBubble, placeBubble, trail, trailHead,
+    station: showStation, hideStation,
+    get stationShown() { return Boolean(station); },
     at: (at, near) => (day ? day.at(at, { near, budgetMs: 6 }) : []),   // (6 ms a frame for new ways along the rails)
     placeOf: id => (day && T !== null ? day.placeOf(id, T) : null),     // (one train at the moment shown)
     get isOpen() { return shown; },

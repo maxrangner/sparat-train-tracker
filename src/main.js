@@ -146,7 +146,7 @@ const map = createMap('map', {
     if (trainPages.open(id, { fromMap: true })) return;
     stack.mapTap();
   },
-  onStationTap(sig) { stationPages.open(sig, { fromMap: true }); },
+  onStationTap(sig) { if (!day.station(sig)) stationPages.open(sig, { fromMap: true }); },   // (at an earlier moment: a bubble, src/day.js)
   onDisruptionTap(id) { disPages.open(id, { fromMap: true }); },
   onGroupTap(list) { if (day.past) day.bubble(list.map(x => x.id)); else picker.show(list, { fromMap: true }); },
 });
@@ -202,7 +202,8 @@ const about = createAbout({ map, panel, trains, lateness, mode: modeName, debugA
 
 // ---- ☰'s menu, The day, the way back ----
 const day = createDay({ map, panel, panelEl, stack: () => stack, frame, feeds: () => feeds, net: () => net, fromFiles, now, drawDelay: DRAW_DELAY_MS,
-  buzz, openTrain: id => trainPages.open(id), stationName: sig => stations.name(sig) });
+  buzz, openTrain: id => trainPages.open(id), stationName: sig => stations.name(sig),
+  stationAt: (sig) => { const st = stations.get(sig); return st ? stations.shownAt(st) : null; } });
 const nav = createNavMenu({ stack: () => stack, mapEl, onDay: () => day.toggle(), onState: () => chips?.sync() });
 const back = createBack({ nav, day, stack: () => stack });
 
