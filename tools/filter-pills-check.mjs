@@ -27,18 +27,32 @@ for (const pc of [false, true]) {
   await sleep(1200);
   await S.toRest(page); await sleep(1200);
   const both = await pills(), nBoth = await drawn();
-  ok(both.length === 2 && both[0].startsWith('filter=') && both[0].includes(co) && both[1].startsWith('filter-late=') && /sena 6\+/.test(both[1]), `${pc ? 'PC' : 'phone'}: two pills ${JSON.stringify(both)}`);
+  ok(both.length === 2 && both[0].startsWith('filter=') && both[0].includes(co) && both[1].startsWith('filter-late-late=') && /sena 6\+/.test(both[1]), `${pc ? 'PC' : 'phone'}: two pills ${JSON.stringify(both)}`);
   // × on the lateness: the company stays
-  await page.evaluate(() => document.querySelector('#line [data-ln="filter-late"] .line-x').click()); await sleep(1200);
+  await page.evaluate(() => document.querySelector('#line [data-ln^="filter-late"] .line-x').click()); await sleep(1200);
   const coOnly = await pills(), nCo = await drawn();
   ok(coOnly.length === 1 && coOnly[0].startsWith('filter=') && nCo >= nBoth && nCo < all, `× on the lateness: ${JSON.stringify(coOnly)}, drawn ${nBoth} -> ${nCo} (all ${all})`);
   // late again, × on the company: the lateness stays
   await lateOn();
   await page.evaluate(() => document.querySelector('#line [data-ln="filter"] .line-x').click()); await sleep(1200);
   const lateOnly = await pills(), nLate = await drawn();
-  ok(lateOnly.length === 1 && lateOnly[0].startsWith('filter-late=') && nLate < all, `× on the company: ${JSON.stringify(lateOnly)}, drawn ${nLate} (all ${all})`);
-  await page.evaluate(() => document.querySelector('#line [data-ln="filter-late"] .line-x').click()); await sleep(800);
+  ok(lateOnly.length === 1 && lateOnly[0].startsWith('filter-late-late=') && nLate < all, `× on the company: ${JSON.stringify(lateOnly)}, drawn ${nLate} (all ${all})`);
+  await page.evaluate(() => document.querySelector('#line [data-ln^="filter-late"] .line-x').click()); await sleep(800);
   ok((await pills()).length === 0 && (await drawn()) >= all - 5, 'both off: no pill, every train');
+  // The lateness colours stack (Max, 2026-11-28: "All filters can stack, like yellow and red"): red and yellow lit, both
+  // ringed, a pill each in its colour; more trains than red alone; × on the yellow leaves the red
+  await lateOn();
+  const nRed = await drawn();
+  await S.openFromMenu(page, 'filter');
+  await page.evaluate(() => document.querySelector('#sheet .pg[data-key="filter"] .lg-p.t-some')?.click()); await sleep(600);
+  const ringed = await page.evaluate(() => [...document.querySelectorAll('#sheet .pg[data-key="filter"] .lg-p.on')].map(b => b.dataset.legend).join());
+  await S.toRest(page); await sleep(1200);
+  const two = await page.evaluate(() => [...document.querySelectorAll('#line .ln-pill')].map(p => `${p.dataset.ln}:${p.dataset.tone}`)), nTwo = await drawn();
+  ok(ringed === 'some,late' && two.join() === 'filter-late-some:some,filter-late-late:late' && nTwo > nRed && nTwo < all, `yellow and red stack: ringed ${ringed}, pills ${JSON.stringify(two)}, drawn ${nRed} -> ${nTwo} (all ${all})`);
+  await page.evaluate(() => document.querySelector('#line [data-ln="filter-late-some"] .line-x').click()); await sleep(1200);
+  const redOnly = await page.evaluate(() => [...document.querySelectorAll('#line .ln-pill')].map(p => p.dataset.ln));
+  ok(redOnly.join() === 'filter-late-late' && Math.abs((await drawn()) - nRed) <= 3, `× on the yellow: ${JSON.stringify(redOnly)}, drawn ${await drawn()} (red alone ${nRed})`);
+  await page.evaluate(() => document.querySelector('#line [data-ln^="filter-late"] .line-x').click()); await sleep(800);
   // The Filter page (☰; Home's filter card until 2026-11-25; Max, 2026-11-24: "Sektions titel: Filter. Ett sätt att
   // expandera"): the companies under the lateness bar, five and "N till ⌄"; one from the rest tapped: ringed, its pill,
   // the page stays, and still in sight once folded again; × lets go of it and its ring

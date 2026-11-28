@@ -222,7 +222,7 @@ const pageData = {
   snapshot, filter, still: STAND_SPEED,
   reveal: el => stack.reveal(el), unreveal: () => stack.unreveal(),
   // the lateness bar's colour: a filter with its pill, held on every page
-  legend: { get: () => filter.late, set: (k) => { filter.setLate(filter.late === k ? null : k); start.redraw(); } },
+  legend: { get: () => filter.lates, set: (k) => { filter.toggle('late', k); start.redraw(); } },
   statsActions: {
     openTrain: id => trainPages.open(id, { go: true }),
     openStation: sig => stationPages.open(sig, { go: true }),
