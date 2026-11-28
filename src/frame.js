@@ -23,6 +23,7 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
   let dayDrawn = null, liveAllAt = 0, sunDrawnAt = 0;
   let dayById = new Map();   // The day's trains as last drawn (id -> place)
   let trailShown = null;     // the picked train's trip so far as on the map (Rewind)
+  let headShown = false;     // ... and its last piece up to the train, drawn every frame
 
   // The sun's line (Settings → Day and night): night where the sun is below the horizon; its place once a minute.
   let sunMinute = null, sunPlace = null;
@@ -81,15 +82,24 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
     map.setSelectedPlace(one || null, one ? pastProps(one) : null);
     if (one) map.drawIfMoved(one);
     view.placeBubble((...a) => map.labelAt(...a));
-    const trail = view.trail();
-    if (trail !== trailShown) { trailShown = trail; map.setTrail(trail); }
+    // (its last piece up to the train every frame, joined to the rest as one line: no seam where they meet)
+    const trail = view.trail(), head = trail ? view.trailHead() : null;
+    if (trail !== trailShown || head || headShown) {
+      trailShown = trail; headShown = Boolean(head);
+      let lines = trail;
+      if (head) {
+        const last = trail.at(-1)?.at(-1), joins = last && last[0] === head[0][0] && last[1] === head[0][1];
+        lines = joins ? [...trail.slice(0, -1), trail.at(-1).concat(head.slice(1))] : [...trail, head];
+      }
+      map.setTrail(lines);
+    }
     if (ts - sunDrawnAt > DAY_SUN_MS) { sunDrawnAt = ts; map.sunUpdate(); }   // (it draws itself again only a minute on)
   }
 
   function frame(ts) {
     const view = day();
     if (view?.past) { dayFrame(ts, view); requestAnimationFrame(frame); return; }
-    if (trailShown) { trailShown = null; map.setTrail(null); }   // (back to live: the Rewind train's line goes)
+    if (trailShown || headShown) { trailShown = null; headShown = false; map.setTrail(null); }   // (back to live: the Rewind train's line goes)
     const t = now() - drawDelay;
     const openId = panel.openId;
     const due = ts - lastDraw >= map.trainsEvery(Boolean(openId && map.following));
