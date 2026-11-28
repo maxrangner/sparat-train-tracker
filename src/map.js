@@ -2177,10 +2177,11 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     // whole ring as drawn (tilted with the map): a bubble taller than the label would cover a 3D train from 16 px
     // (Max, 2026-11-27: "Following label covers the train"). hold is that label's { side, sideAt, held }, kept by its
     // owner (Rewind's bubble, src/day-view.js). -> hold
-    labelAt(hold, lon, lat, w, h) {
+    // ring false: not by the picked train (a station's bubble, src/day-view.js): no room for its ring.
+    labelAt(hold, lon, lat, w, h, ring = true) {
       const p = map.project([lon, lat]);
       let { dy, dx } = labelGap();
-      if (selShown) { const r = selEl.getBoundingClientRect(); dy = Math.max(dy, r.height / 2 + 6); dx = Math.max(dx, r.width / 2 + 6); }
+      if (ring && selShown) { const r = selEl.getBoundingClientRect(); dy = Math.max(dy, r.height / 2 + 6); dx = Math.max(dx, r.width / 2 + 6); }
       return placeBy(hold, p, w, h, dy, dx, true);
     },
     // Rewind: the picked train's trip so far (src/day-view.js trail): lines [[lon, lat], ...] in the accent with a soft
