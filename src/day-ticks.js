@@ -10,18 +10,27 @@ const HOUR = 3600000;
 const MIN_GAP = 34;       // px between two hour labels
 const END_ROOM = 34;      // px kept clear of "now" at the right end
 const START_ROOM = 40;    // px kept clear of "Yesterday" at the left end
+const CHAR_PX = 7;        // about a letter's width in the labels (11 px, bold): two day words never on top of each other
+const WORD_GAP = 6;       // px at least between "Yesterday" and "Today", and "Today" and "now"
 
 export function ticksFor(t0, t1, width, words) {
   const span = Math.max(1, t1 - t0), x = at => ((at - t0) / span) * width;
   const hours = span / HOUR, step = [1, 2, 3, 4, 6].find(k => (width / hours) * k >= MIN_GAP) ?? 6;
   const mid = midnightOf(swedishDay(t1)), crosses = mid > t0 && mid < t1;
   const ticks = [];
-  if (crosses) ticks.push({ x: 0, text: words.yesterday, kind: 'yesterday' });
+  // (Max, 2026-11-28, his picture: midnight just after the start printed "Igår" and "Idag" on top of each other. Then
+  // "Yesterday" goes, the line and "Today" say it; "Today" close to "now" loses its word, the line stays.)
+  const xm = crosses ? x(mid) : null, half = String(words.today).length * CHAR_PX / 2;
+  const todayLeft = xm !== null && xm < 10 ? xm : (xm ?? 0) - half;   // (under 10 px it starts at the line: src/day-view.js)
+  const todayRight = xm !== null && xm < 10 ? xm + 2 * half : (xm ?? 0) + half;
+  const yesterday = crosses && todayLeft >= String(words.yesterday).length * CHAR_PX + WORD_GAP;
+  const today = crosses && todayRight <= width - String(words.now).length * CHAR_PX - WORD_GAP;
+  if (yesterday) ticks.push({ x: 0, text: words.yesterday, kind: 'yesterday' });
   for (let at = Math.ceil(t0 / HOUR) * HOUR; at < t1; at += HOUR) {
     const xa = x(at), hh = Number(hhmm(at).slice(0, 2));
-    if (crosses && at === mid) { ticks.push({ x: xa, text: words.today, kind: 'today' }); continue; }
+    if (crosses && at === mid) { if (today) ticks.push({ x: xa, text: words.today, kind: 'today' }); continue; }
     if (hh % step) continue;
-    if (xa > width - END_ROOM || (crosses && xa < START_ROOM)) continue;
+    if (xa > width - END_ROOM || (yesterday && xa < START_ROOM)) continue;
     if (crosses && Math.abs(xa - x(mid)) < MIN_GAP) continue;   // (clear of "Today")
     ticks.push({ x: xa, text: hhmm(at).slice(0, 2), kind: 'hour' });
   }
