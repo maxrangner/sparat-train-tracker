@@ -61,7 +61,9 @@ export function createScaleSlider(map, { around, label, reduce = () => false }) 
     show();
   }
   // A finger or mouse on the track: the place under it (top = 1).
-  const placeAt = y => { const r = track.getBoundingClientRect(); return 1 - (y - r.top) / r.height; };
+  // (over the thumb's travel, its middle 17 px from either end (src/css/scale.css): over the whole height a plain press
+  // on the thumb moved it, zooming the map ~1 level; the code review of 2026-11-28)
+  const placeAt = y => { const r = track.getBoundingClientRect(); return (r.bottom - y - 17) / Math.max(1, r.height - 34); };
   track.addEventListener('pointerdown', (e) => {
     e.preventDefault(); e.stopPropagation();
     track.setPointerCapture(e.pointerId);

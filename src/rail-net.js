@@ -150,7 +150,10 @@ export function netFromJSON(json) {
     const cx = Math.floor(place.lon / CELL), cy = Math.floor(place.lat / CELL);
     const kx = Math.cos(place.lat * R), m = R * 6371000;
     let best = null, bestScore = Infinity;
-    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+    // (as many cells each way as maxM needs: a cell is ~210-315 m east-west in Sweden, and 300-500 m was asked for, so
+    // a track 350 m east was found or not by where the place sat in its cell; the code review of 2026-11-28)
+    const rx = Math.max(1, Math.ceil(maxM / (CELL * kx * m))), ry = Math.max(1, Math.ceil(maxM / (CELL * m)));
+    for (let dx = -rx; dx <= rx; dx++) for (let dy = -ry; dy <= ry; dy++) {
       for (const i of grid.get(`${cx + dx}:${cy + dy}`) ?? []) {
         const ax = (lon[i] - place.lon) * kx * m, ay = (lat[i] - place.lat) * m;
         const vx = (lon[i + 1] - lon[i]) * kx * m, vy = (lat[i + 1] - lat[i]) * m, LL = vx * vx + vy * vy;
@@ -179,7 +182,10 @@ export function netFromJSON(json) {
   function snapsNear(place, maxM = 150) {
     const cx = Math.floor(place.lon / CELL), cy = Math.floor(place.lat / CELL);
     const kx = Math.cos(place.lat * R), m = R * 6371000, best = new Map();
-    for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
+    // (as many cells each way as maxM needs: a cell is ~210-315 m east-west in Sweden, and 300-500 m was asked for, so
+    // a track 350 m east was found or not by where the place sat in its cell; the code review of 2026-11-28)
+    const rx = Math.max(1, Math.ceil(maxM / (CELL * kx * m))), ry = Math.max(1, Math.ceil(maxM / (CELL * m)));
+    for (let dx = -rx; dx <= rx; dx++) for (let dy = -ry; dy <= ry; dy++) {
       for (const i of grid.get(`${cx + dx}:${cy + dy}`) ?? []) {
         const ax = (lon[i] - place.lon) * kx * m, ay = (lat[i] - place.lat) * m;
         const vx = (lon[i + 1] - lon[i]) * kx * m, vy = (lat[i + 1] - lat[i]) * m, LL = vx * vx + vy * vy;
