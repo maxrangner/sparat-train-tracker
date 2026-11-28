@@ -13,6 +13,10 @@
   #nav-window.over { z-index: 8; }
   #nav-window.over:has(> #nav.under) { z-index: 5; }
   #nav.pop { position: absolute; animation: none; min-width: 220px; padding: 8px; pointer-events: auto; }
+  /* (the chips' close shadow too, so it stands out over them: Max, 2026-11-28, "soft shadow like the other elements, so it
+     pops more above the pills"; the wide one alone hardly shows on the dark map) */
+  #nav.pop { box-shadow: 0 2px 6px rgba(80, 60, 30, .16), 0 8px 24px rgba(80, 60, 30, .2), 0 0 0 1px var(--line); }
+  :root[data-theme="dark"] #nav.pop { box-shadow: 0 2px 6px rgba(0, 0, 0, .5), 0 8px 24px rgba(0, 0, 0, .55), 0 0 0 1px var(--line); }
   /* parked under the sheet while a page it opened slides over it (src/nav-menu.js) */
   #nav.under { pointer-events: none; }
   .nav-row { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 48px; padding: 6px 14px 6px 8px; border: 0; border-radius: 12px; background: transparent;
