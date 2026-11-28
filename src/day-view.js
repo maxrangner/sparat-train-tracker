@@ -13,8 +13,8 @@
 // Only the slots shown are fetched (the handle's slot and its neighbours, the slots a play is heading into; Max,
 // 2026-11-27: load only what is needed, with feedback): the bars come from the day's overview (src/live-file.js
 // daySumOf, ~2 kB), and while the moment shown waits for its file the clock says "Loading…" and its slot on the
-// ribbon shimmers. Without an overview (an older fetcher) the whole day follows in the background as before (a day is
-// about 3 MB packed, docs/data.md "The day"). Each file once per session (files-source.js keeps them in a store of
+// ribbon shimmers. Without an overview yet, the bars come as their slots
+// are fetched (a day is about 3 MB packed, docs/data.md "The day"). Each file once per session (files-source.js keeps them in a store of
 // their own).
 //   const day = createDayView({ history, overview, stationName, now, delay, net, onMode, onClose, onPick, onGone })
 //     history(from, to): src/files-source.js history(); overview(): the newest daysum file or null; stationName(sig);
@@ -52,7 +52,7 @@ const FRESH_MS = 8 * 60000;           // ... for this long after its end (the fe
 const AHEAD_S = 25;                   // a play fetches the slots it reaches within this many seconds
 const TRAIL_MS = 200;                 // the picked train's line worked out again at most this often
 
-export function createDayView({ history, overview = async () => null, stationName = sig => sig, now, delay, net, onMode = () => {}, onClose = () => {}, onPick = () => {}, onGone = () => {}, onCompact = () => {} }) {
+export function createDayView({ history, overview = async () => null, stationName = sig => sig, now, delay, net, onMode = () => {}, onClose = () => {}, onPick = () => {}, onGone = () => {}, onCompact = () => {}, canCompact = () => true }) {
   const root = document.documentElement;
   let day = null;                     // src/day-trains.js, made at the first open (the rail network is there by then)
   let shown = false, T = null, rate = 0, speed = FIRST_SPEED, lastTs = null, waiting = false, timer = null;
@@ -134,13 +134,13 @@ export function createDayView({ history, overview = async () => null, stationNam
     return { n, c: { ontime, some, late, unknown } };
   }
   // The day's overview: the newest the fetcher has made (its name comes with the live file, so this is cheap to ask);
-  // with none, the whole day is fetched as before (fillDay). The slot before its first is asked once (startT).
-  let sumAsking = false, sumMisses = 0;   // (answers without one: after 3, an older fetcher, the whole day as before)
+  // the slot before its first is asked once (startT).
+  let sumAsking = false;
   function takeOverview() {
     if (sumAsking) return;
     sumAsking = true;
     overview().then((f) => {
-      if (!f?.slots) { sumMisses++; return; }
+      if (!f?.slots) return;
       const m = daySumOf(f);
       if (!m.size) return;
       const had = sumFirst;
@@ -158,9 +158,11 @@ export function createDayView({ history, overview = async () => null, stationNam
     want(s, true);
   }
   const ready = at => { const st = slots.get(historySlot(at))?.state; return st === 'ok' || st === 'gap'; };
-  function fillDay() { for (let s = lastDone(); s >= firstSlot(); s--) want(s); }
   // Each second while open: the overview's newest; with none, the whole day as before.
-  function keepUp() { takeOverview(); if (!sum && sumMisses >= 3) fillDay(); }
+  // (no whole day fetched when there is no overview yet: every fetcher makes one since 0.9.0, and right after a page's
+  // start or a fetcher's restart three misses fetched ~3 MB; the code review of 2026-11-28. Without one the bars come as
+  // their slots are fetched.)
+  function keepUp() { takeOverview(); }
 
   // ---------- the moment ----------
   let wasPast = false;
@@ -214,7 +216,8 @@ export function createDayView({ history, overview = async () => null, stationNam
     const at = Math.max(startT(), T ?? edge() - BACK_FROM_LIVE);
     rate = SPEEDS[speed]; lastTs = null;
     seek(at, { keep: true });
-    if (!isWide()) setCompact(true);
+    // (only at Home at rest: over an open page Play hid it; the code review of 2026-11-28)
+    if (!isWide() && canCompact()) setCompact(true);
   }
   // A new speed: at once while playing.
   function setSpeed(i) {
@@ -224,7 +227,7 @@ export function createDayView({ history, overview = async () => null, stationNam
   }
   function tick(ts) {
     if (T === null || !rate) { lastTs = null; return false; }
-    const dt = lastTs === null ? 0 : Math.min(100, ts - lastTs);
+    const dt = lastTs === null ? 0 : Math.min(1000, ts - lastTs);   // (a tab back after a while: no leap)
     lastTs = ts;
     // Waiting for the file the moment is in: the clock holds (the map would be empty otherwise).
     if (!ready(T)) { need(T); return false; }
@@ -398,10 +401,25 @@ export function createDayView({ history, overview = async () => null, stationNam
   // The picked train's whole trip so far (Max, 2026-11-27: "Either all or nothing"): its earlier slots are fetched, newest
   // first, one at a time, until one it isn't in (or no file, or the oldest kept); meanwhile the clock says Loading and
   // no line shows. ~40 kB a slot packed (a 3-hour trip ~0.5 MB), each once a session.
-  let walk = null;   // { id, s (the next slot to look at), done }
-  function startWalk(id) { walk = { id, s: (T === null ? historySlot(upTo()) : historySlot(T)) - 1, done: false }; stepWalk(); }
+  // After a seek past where it was picked, the slots between are fetched too (else the line broke there; the code
+  // review of 2026-11-28).
+  let walk = null;   // { id, s (the next slot to look at), done, top (the slot it was picked in) }
+  function startWalk(id) { const at = T === null ? historySlot(upTo()) : historySlot(T); walk = { id, s: at - 1, done: false, top: at }; stepWalk(); }
+  const noFileAt = s => slots.get(s)?.state === 'gap' || (sum && s >= sumFirst && !sum.has(s) && (s + 1) * HISTORY_MS <= sumAt);
+  // the first slot between the picked one and the moment not fetched yet (asked for), or null
+  function forwardGap() {
+    if (!walk || T === null) return null;
+    for (let s = walk.top + 1; s < historySlot(T); s++) {
+      const st = slots.get(s)?.state;
+      if (st === 'ok' || noFileAt(s)) continue;
+      if (st !== 'loading') want(s, true);
+      return s;
+    }
+    return null;
+  }
   function stepWalk() {
-    if (!walk || walk.done || !day) return;
+    if (!walk || !day) return;
+    if (walk.done) { if (forwardGap() === null && shown) draw(); return; }
     for (;;) {
       const s = walk.s, st = slots.get(s)?.state;
       const noFile = st === 'gap' || (sum && s >= sumFirst && !sum.has(s) && (s + 1) * HISTORY_MS <= sumAt);
@@ -410,17 +428,23 @@ export function createDayView({ history, overview = async () => null, stationNam
       walk.s--;
     }
   }
-  const walking = () => Boolean(picked && walk && !walk.done);
+  const walking = () => Boolean(picked && walk && (!walk.done || forwardGap() !== null));
   // The line for the map: worked out again when its files change, else at most every TRAIL_MS (the line's end follows
   // the train); null while its earlier slots come, or when no train is picked.
   let trailKey = null, trailLines = null, trailAt = 0;
   function trail() {
     if (!picked || T === null || !day || walking()) { trailKey = null; trailLines = null; return null; }
-    const key = `${picked}|${day.slots.length}`, now = performance.now();
-    if (key === trailKey && now - trailAt < TRAIL_MS) return trailLines;
+    // (worked out again only when the train, its files or the moment changed, at most every TRAIL_MS; paused, the same
+    // line, not a new one 5 times a second; shown only with every piece along the rails, not straight first: the code
+    // review of 2026-11-28)
+    const key = `${picked}|${day.slots.length}|${T}`, now = performance.now();
+    if (key === trailKey && trailLines?.complete !== false) return trailLines;
+    if (trailKey !== null && now - trailAt < TRAIL_MS) return trailLines?.complete === false ? null : trailLines;
     trailKey = key; trailAt = now;
-    trailLines = day.trailOf(picked, T, { budgetMs: 6 });
-    return trailLines;
+    const lines = day.trailOf(picked, T, { budgetMs: 6 });
+    if (lines.complete === false && !(trailLines?.complete)) { trailLines = lines; return null; }
+    trailLines = lines;
+    return lines.complete === false ? null : lines;
   }
   function hideBubble() { bubbleIds = null; picked = null; walk = null; bubbleEl.hidden = true; hold.held = null; }
   bubbleEl.addEventListener('click', (e) => {

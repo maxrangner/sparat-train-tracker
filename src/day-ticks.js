@@ -19,7 +19,12 @@ export function ticksFor(t0, t1, width, words) {
   if (crosses) ticks.push({ x: 0, text: words.yesterday, kind: 'yesterday' });
   for (let at = Math.ceil(t0 / HOUR) * HOUR; at < t1; at += HOUR) {
     const xa = x(at), hh = Number(hhmm(at).slice(0, 2));
-    if (crosses && at === mid) { ticks.push({ x: xa, text: words.today, kind: 'today' }); continue; }
+    // (its word only with room: by "now" it goes, the line stays; by the start "Yesterday" goes instead; the code review
+    // of 2026-11-28: they overlapped for hours a day)
+    if (crosses && at === mid) {
+      if (xa <= width - END_ROOM) { if (xa < START_ROOM && ticks[0]?.kind === 'yesterday') ticks.shift(); ticks.push({ x: xa, text: words.today, kind: 'today' }); }
+      continue;
+    }
     if (hh % step) continue;
     if (xa > width - END_ROOM || (crosses && xa < START_ROOM)) continue;
     if (crosses && Math.abs(xa - x(mid)) < MIN_GAP) continue;   // (clear of "Today")

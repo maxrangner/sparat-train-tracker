@@ -134,6 +134,11 @@ for (const tz of [null, 'UTC', 'America/New_York']) {
   ok(show(day) === 'Igår 18 21 Idag 03 06 09 nu' && Math.abs(day.midnight - mid) < 0.01, `24 h on a phone: ${show(day)}, midnight at ${day.midnight?.toFixed(1)} px`);
   const short = ticksFor(Z('2026-11-27T10:15:00Z'), Z('2026-11-27T11:40:00Z'), 300, words);
   ok(short.midnight === null && !show(short).includes('Igår') && show(short).startsWith('12') && show(short).endsWith('nu'), `a morning's hour and a half: ${show(short)}, no midnight`);
+  // (midnight by "now": "Today" gives way, its line stays; by the start: "Yesterday" gives way; review 2026-11-28)
+  const late = ticksFor(Z('2026-11-26T23:30:00Z'), Z('2026-11-27T23:30:00Z'), 300, words);   // 00:30 Swedish
+  const early = ticksFor(Z('2026-11-26T20:00:00Z'), Z('2026-11-27T20:00:00Z'), 300, words);  // 21:00 Swedish
+  ok(!show(late).includes('Idag') && late.midnight !== null && show(late).endsWith('nu') && !show(early).includes('Igår') && show(early).startsWith('Idag'),
+    `midnight near an end: ${show(late)} | ${show(early)}`);
   const summer = ticksFor(Z('2026-07-01T10:00:00Z'), Z('2026-07-02T10:00:00Z'), 300, words);
   const at = summer.ticks.find(t => t.kind === 'today');
   ok(at && Math.abs(at.x - (Z('2026-07-01T22:00:00Z') - Z('2026-07-01T10:00:00Z')) / 864e5 * 300) < 0.01, `summer time: "Idag" at Swedish midnight (${at?.x.toFixed(1)} px)`);

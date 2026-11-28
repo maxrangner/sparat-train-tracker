@@ -312,6 +312,9 @@ try {
   const small = await page.evaluate(() => { const d = document.getElementById('day').getBoundingClientRect(), v = s => getComputedStyle(document.querySelector(s)).visibility;
     return { compact: window.__day.state().compact, h: Math.round(d.height), sheet: v('#sheet'), chips: v('#chips') }; });
   expect(small.compact && small.h <= 80 && small.sheet === 'hidden' && small.chips === 'hidden', `playing, compact: ${JSON.stringify(small)}`);
+  // (measured once the moment's file is there: waiting for it the clock holds, and on a busy PC that read as slow;
+  // the code review of 2026-11-28)
+  await until(page, () => !window.__day.state().waiting, 8000);
   const a = (await day()).T; await sleep(2000); const b = (await day()).T;
   expect(b - a > 1000 && b - a < 4000, `×1 moved ${Math.round((b - a) / 100) / 10} s in 2 s`);
   await clickPlay();
