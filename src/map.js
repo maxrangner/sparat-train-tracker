@@ -292,8 +292,8 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   // animated?"), the line leaves it out (see-through from slideGap.a to .b, in line progress) and path-slide draws it.
   let slideGap = null;
   // The stretches whose way is not known (setUnknown; TODO 77, Max's pick 2026-11-28: "E, with C as a debug toggle"):
-  // [{ a, b }] in line progress; the line is left out from the train (or a, if the train is before it) to b, and
-  // path-unknown draws a dashed line there instead.
+  // [{ a, b }] in line progress; the line is left out from a (src/route-overlay.js: the last place known passed) to b,
+  // and path-unknown draws a dashed line there instead.
   let unknownGaps = [];
   const CLEAR = 'rgba(0,0,0,0)';
   // A line-gradient: colourAt(x) for x in 0..1, changing only at the cuts.
@@ -341,8 +341,9 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   }
   const pathColours = () => {
     const C = colours(dark), g = slideGap;
-    const gaps = unknownGaps.map(u => ({ a: Math.max(u.a, pathProgress), b: u.b })).filter(u => u.b > u.a);
-    const inGap = x => (g && x >= g.a && x < g.b) || gaps.some(u => x >= u.a && x < u.b);
+    const gaps = unknownGaps.filter(u => u.b > u.a);
+    // (x below 0 is the ramp's first colour: a gap from the line's very start covers it too; Codex, 2026-11-28)
+    const inGap = x => (g && x >= g.a && x < g.b) || gaps.some(u => Math.max(x, 0) >= u.a && x < u.b);
     const cuts = [pathProgress, ...(g ? [g.a, g.b] : []), ...gaps.flatMap(u => [u.a, u.b])];
     // The sliding stretch's own colours: its line progress runs 0..1 over a..b of the route's.
     const p = g && g.b > g.a ? (pathProgress - g.a) / (g.b - g.a) : 0;
@@ -2068,7 +2069,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     },
     // The open train's stretches whose way is not known (src/route-overlay.js; TODO 77): [{ a, b, coords }] (a, b: where
     // it lies on the shown path, in line progress; coords: the dashed line to draw, [[lon, lat]]), or null: none.
-    // The path is left out from max(a, the train's progress) to b.
+    // The path is left out from a to b.
     async setUnknown(list) {
       unknownGaps = (list ?? []).map(u => ({ a: u.a, b: u.b }));
       data.unknown = { type: 'FeatureCollection', features: (list ?? []).filter(u => u.coords?.length > 1)

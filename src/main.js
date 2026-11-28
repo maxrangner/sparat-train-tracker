@@ -167,13 +167,14 @@ const panel = createPanel(panelEl, {
   lateOf: id => (trains.get(id) ? minutesOf(id) : undefined),
   info: (box, c) => trainPages.info(box, c),
   places: (id, r, stops) => route.placesAhead(id, r, stops),
-  wayOf: id => route.wayUnknown(id),   // (the way ahead not known: the card's box)
+  wayOf: (id, r) => route.wayUnknown(id, r),   // (the way not known: the card's row and box)
   onSelect(id) {
     map.select(id);
     if (!id) map.unfollow();   // (the map stays exactly as it is)
     route.onSelect(id);
   },
   onRoute: (id, r) => route.onRoute(id, r),
+  onTimes: (id, r) => route.onTimes(id, r),
   onFollow(id, on) {
     buzz();
     if (on) follow(id); else map.unfollow();

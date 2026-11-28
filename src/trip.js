@@ -117,39 +117,40 @@ export function joinPieces(rows, operational) {
 // 2026-11-28, deletions an hour at a time back 34 hours: none older), so this says it only of changes made that late;
 // src/route-overlay.js also marks a stretch where the train itself left the line.
 // rows: the number's rows, Deleted ones too; trip: joinPieces' answer for them.
-// -> [{ from, to, gone }]: the trip's places before and after the stops taken out (signatures, both still in the trip),
-// gone: those stops. A stop taken from the start or the end (a trip cut short) is no stretch: no way to doubt.
+// -> { gone: [{ sig, t }], old: [{ sig, t }], retimed } (null: no deleted stop of the trip):
+//   gone: stops taken out that the trip no longer has (t: their old planned time, ms);
+//   old: a stop it still has but at another time (its old planned time, from the place's deleted row);
+//   retimed: some stop moved RETIMED_MS or more (VR 2021: Alingsås +99 min, 2023: Herrljunga +120): the trip runs
+//   another way, not the same way past a stop it no longer calls at (Codex, 2026-11-28: a skipped stop and a detour
+//   look the same otherwise).
+// src/route-overlay.js puts each gone stop in the leg (between two stops the trip has now) its old time falls in.
 // A deleted row is the trip's when it has one of its internal numbers or none (Skövde's rows had none), is planned
-// within TRIP_SLACK_MS of its times and has its company; at a place the trip still has, it is only a time changed.
-const TRIP_SLACK_MS = 3 * HOUR;
-export function changedStretches(rows, trip) {
-  if (!trip?.rows.length) return [];
+// within TRIP_SLACK_MS of its times, and has its company and its ends where it names them (two trains with one public
+// number, 384: Vy Göteborg -> Oslo and SJ Malmö -> Stockholm, stay apart; the code review of 2026-11-28).
+const TRIP_SLACK_MS = 3 * HOUR, RETIMED_MS = 10 * 60000;
+export function planChanges(rows, trip) {
+  if (!trip?.rows.length) return null;
   const t = a => Date.parse(a.AdvertisedTimeAtLocation);
   const live = trip.rows.filter(a => Number.isFinite(t(a)));
-  if (!live.length) return [];
+  if (!live.length) return null;
   const here = new Set(live.map(a => a.LocationSignature));
   const t0 = Math.min(...live.map(t)) - TRIP_SLACK_MS, t1 = Math.max(...live.map(t)) + TRIP_SLACK_MS;
   const ops = new Set(trip.ops), product = live.find(a => a.ProductInformation?.[0])?.ProductInformation[0].Description ?? null;
+  const same = (list, v) => !v || !list?.[0]?.LocationName || list[0].LocationName === v;
   const ofTrip = rows.filter(a => a.Deleted && a.Advertised && Number.isFinite(t(a)) && t(a) >= t0 && t(a) <= t1
     && (a.OperationalTrainNumber == null || ops.has(String(a.OperationalTrainNumber)))
-    && (!product || !a.ProductInformation?.[0] || a.ProductInformation[0].Description === product));
-  // The places before and after each removed stop: the latest and the earliest stop (as planned before or now) at a
-  // place the trip still has. Stops only: a passing's time is today's (a passed one, ahead none are listed), and on a
-  // detour today's times run hours after the old plan's (2023: Strångsjö 09:20 against Skövde's 10:05).
-  const known = [...live, ...ofTrip].filter(a => a.Advertised && here.has(a.LocationSignature));
-  const out = new Map();
-  for (const g of ofTrip) {
-    if (here.has(g.LocationSignature)) continue;
-    let p = null, q = null;
-    for (const a of known) {
-      if (t(a) < t(g) && (!p || t(a) > t(p))) p = a;
-      if (t(a) > t(g) && (!q || t(a) < t(q))) q = a;
-    }
-    if (!p || !q || p.LocationSignature === q.LocationSignature) continue;
-    const k = `${p.LocationSignature}>${q.LocationSignature}`;
-    if (!out.has(k)) out.set(k, { from: p.LocationSignature, to: q.LocationSignature, gone: [] });
-    const s = out.get(k);
-    if (!s.gone.includes(g.LocationSignature)) s.gone.push(g.LocationSignature);
+    && (!product || !a.ProductInformation?.[0] || a.ProductInformation[0].Description === product)
+    && same(a.FromLocation, trip.from) && same(a.ToLocation, trip.to));
+  if (!ofTrip.length) return null;
+  const gone = [], old = [];
+  let retimed = false;
+  for (const a of ofTrip) {
+    const sig = a.LocationSignature;
+    if (!here.has(sig)) { if (!gone.some(g => g.sig === sig)) gone.push({ sig, t: t(a) }); continue; }
+    old.push({ sig, t: t(a) });
+    // (moved: the same place and event today, planned at another time)
+    const now = live.find(b => b.LocationSignature === sig && b.ActivityType === a.ActivityType && b.Advertised);
+    if (now && Math.abs(t(now) - t(a)) >= RETIMED_MS) retimed = true;
   }
-  return [...out.values()];
+  return { gone, old, retimed };
 }
