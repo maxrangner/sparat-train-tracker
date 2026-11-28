@@ -42,6 +42,25 @@ async function trainWithStatus(p, open) {
   return false;
 }
 
+// A train's card well into its trip (its place below the shown edge at full: More then glides down to it, Max, 2026-11-28):
+// the train in view with the most stops behind it
+async function trainMidTrip(p) {
+  // (from the train list, not the map's dots: close in the trains are 3D models, no dots to ask)
+  const nums = await p.evaluate(() => [...new Set(window.__trains.reports().map(x => String(x?.number ?? '')).filter(Boolean))].slice(0, 12));
+  let best = null;
+  for (const n of nums) {
+    await toRest(p);
+    if (!(await openTrainByNumber(p, n))) continue;
+    await sleep(800 * SLOW);
+    const behind = await p.evaluate(() => { const rows = [...document.querySelectorAll('#panel .tl-row, #panel .tl-now')], i = rows.findIndex(r => r.matches('.tl-now, .next')); return i; });
+    if (!best || behind > best.behind) best = { n, behind };
+    if (behind >= 8) return true;
+  }
+  if (!best) return false;
+  await toRest(p);
+  return openTrainByNumber(p, best.n);
+}
+
 // Rewind (☰ → Rewind; Max, 2026-11-27): open, at an earlier moment (30 min back, paused), a train picked there
 const dayOpen = async (p) => {
   await toRest(p);
@@ -108,7 +127,7 @@ const SCENES = [
   // (full to compact by "Mindre ⌃"; Max, 2026-11-26: "after the contration the small card jumps a few pixels up and down")
   { name: 'train less', setup: p => trainWithStatus(p, false), act: p => p.evaluate(() => document.querySelector('#panel .panel-more')?.click()), ms: 1600 },
   // (compact → full by "Mer": 2026-11-28)
-  { name: 'train more', setup: p => trainWithStatus(p, false).then(async () => { await p.evaluate(() => window.__stack.setLevel(1)); await sleep(1200 * SLOW); }), act: p => p.evaluate(() => document.querySelector('#panel .panel-more')?.click()), ms: 1600 },
+  { name: 'train more', setup: p => trainMidTrip(p).then(async () => { await p.evaluate(() => window.__stack.setLevel(1)); await sleep(1200 * SLOW); }), act: p => p.evaluate(() => document.querySelector('#panel .panel-more')?.click()), ms: 1600 },
   { name: 'search open', setup: toRest, act: p => p.evaluate(() => document.querySelector('#sheet .sh-field input, #sheet .sh-field')?.click()) },
   // (Rewind: the bar in its place at once, the chips with it; Max, 2026-11-27: "after a short moment the störningar,
   // sparade and statistik pills reappear and push it down")
