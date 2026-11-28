@@ -133,7 +133,7 @@ const EN = {
   lookingTimetable: 'Looking in today\'s timetable…',
   timetableFailed: m => `Couldn't search the timetable: ${m}`,
   noTrainToday: q => `No train ${q} today.`,
-  favouritesHint: 'Star a train or a station to keep it here.',
+  favouritesHint: 'Star a train or a station to keep it here.', savedEmptyHint: 'No saved trains or stations yet. Open a train or a station and tap ☆.',
   favourites: 'Favourites',
   // Station board
   depOrArr: 'Departures or arrivals',
@@ -448,7 +448,7 @@ const SV = {
   lookingTimetable: 'Letar i dagens tidtabell…',
   timetableFailed: m => `Kunde inte söka i tidtabellen: ${m}`,
   noTrainToday: q => `Inget tåg ${q} i dag.`,
-  favouritesHint: 'Spara tåg och stationer här med stjärnan.',
+  favouritesHint: 'Spara tåg och stationer här med stjärnan.', savedEmptyHint: 'Inga sparade tåg eller stationer än. Öppna ett tåg eller en station och tryck på ☆.',
   favourites: 'Favoriter',
   depOrArr: 'Avgångar eller ankomster',
   departures: 'Avgångar',

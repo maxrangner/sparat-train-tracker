@@ -81,6 +81,8 @@
   .pg #settings { padding: 8px 14px; }
   .pg #board > .panel-table, .pg .bd.trip-list, .pg .trip-pair { padding: 4px 12px; }
   .pg > .sec:first-child { margin-top: 0; }
+  /* (Sparade plain like Störningar: no box; its rows keep the page's edge (Max, 2026-11-28, UI review fix 6)) */
+  .pg > .sec.plain:not([hidden]) { background: none; border-radius: 0; padding: 0 4px; }
   /* (Statistik's numbers: their right side too, which the pages' no-own-scrolling rule set to 0: sheet.css) */
   #sheet .pg[data-key="stats"] > .sec.home-stats.stats-body:not([hidden]) { padding: 12px 14px 14px; }
   .home-stats > .big { margin: 2px 2px 10px; }

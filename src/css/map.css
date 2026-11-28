@@ -26,6 +26,12 @@
     transition: bottom calc(var(--t-glide) * var(--mk, 1)) var(--ez), opacity .18s; font: 600 14px/1.2 var(--font); -webkit-user-select: none; user-select: none; }
   #line .ln-pill { max-width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 2px; padding: 0 4px 0 0; border-radius: 18px;
     background: var(--card); color: var(--ink); box-shadow: var(--shadow-s); pointer-events: auto; }
+  /* (the lateness filter's pill in its colour, as its pill on the Filter page: Max, 2026-11-28) */
+  #line .ln-pill[data-tone="ontime"] { background: var(--t-ontime-bg); color: var(--t-ontime); }
+  #line .ln-pill[data-tone="some"] { background: var(--t-some-bg); color: var(--t-some); }
+  #line .ln-pill[data-tone="late"] { background: var(--t-late-bg); color: var(--t-late); }
+  #line .ln-pill[data-tone="unknown"] { background: var(--t-unknown-bg); color: var(--t-unknown); }
+  #line .ln-pill[data-tone] .line-x { background: color-mix(in srgb, currentColor 14%, transparent); color: inherit; }
   .sheet-high #line { opacity: 0; pointer-events: none; }
   #line .line-main { min-width: 0; display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 6px 0 14px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; }
   #line .line-main > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

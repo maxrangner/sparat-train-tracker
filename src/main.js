@@ -131,7 +131,7 @@ const map = createMap('map', {
   // A plain tap on the map: ☰'s menu closes in the same tap, and the tap goes on to what is under it (src/stack.js R1, R2).
   onMapTap() {
     if (peek?.ate()) return true;   // (the finger lifted after a peek)
-    nav.close();
+    nav.dismiss();
     return false;
   },
   railData: { trv: () => netReady.then((n) => { if (!n) throw new Error('no rail network'); return n.toGeoJSON(); }) },
@@ -158,6 +158,7 @@ const follow = id => map.follow(() => frame.placeNow(id), () => panel.setFollowi
 const panel = createPanel(panelEl, {
   stationName: stations.name,
   onMore: full => stack.setLevel(full ? 2 : 1),   // ("All stops" raises the sheet)
+  settled: () => stack?.whenSettled() ?? Promise.resolve(),   // (the sheet has stopped gliding)
   onFold: (open, box) => (open ? stack.reveal(box) : stack.unreveal()),   // (its messages shown at once)
   onStop: sig => stationPages.open(sig),
   extra: id => trainPages.extras(id),
@@ -224,7 +225,7 @@ const pageData = {
   snapshot, filter, still: STAND_SPEED,
   reveal: el => stack.reveal(el), unreveal: () => stack.unreveal(),
   // the lateness bar's colour: a filter with its pill, held on every page
-  legend: { get: () => filter.late, set: (k) => { filter.setLate(filter.late === k ? null : k); start.redraw(); } },
+  legend: { get: () => filter.lates, set: (k) => { filter.toggle('late', k); start.redraw(); } },
   statsActions: {
     openTrain: id => trainPages.open(id, { go: true }),
     openStation: sig => stationPages.open(sig, { go: true }),
@@ -298,7 +299,7 @@ stack.onSearch((on) => {
   pageBar.follow(on ? document.getElementById('search-results') : stack.pageEl(stack.top()));
   chips.sync();
 });
-chips = createStartChips({ stack: () => stack, held: () => nav.shown, has: key => key !== 'dislist' || live,
+chips = createStartChips({ stack: () => stack, held: () => nav.shown, returning: () => nav.returning, has: key => key !== 'dislist' || live,
   counts: { dis: () => (live && disruptions.loaded ? start.disChip() : null), saved: () => start.savedCount() } });
 chips.sync();
 // Every row in the sheet is a door (data-go: the key it opens); a few do something else (data-act).

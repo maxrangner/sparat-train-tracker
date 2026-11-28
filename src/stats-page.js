@@ -269,7 +269,8 @@ export function createStatsPage(root, { openTrain, openStation, describe, filter
   function dayGraph(box, s) {
     const day = s.day;
     if (!day || day.state !== 'ok') {
-      put(box, `<p class="st-sub">${!day ? t('stNotInReplay') : day.state === 'loading' ? t('stLoadingDay') : day.state === 'unknown' ? t('stNoneYet') : t('stCouldNotAsk5')}</p>`);
+      // (loading: the heading's "Laddar…" says it, once (Max, 2026-11-28, UI review fix 5: it said it twice))
+      put(box, day?.state === 'loading' ? '' : `<p class="st-sub">${!day ? t('stNotInReplay') : day.state === 'unknown' ? t('stNoneYet') : t('stCouldNotAsk5')}</p>`);
       box._key = null;
       return;
     }

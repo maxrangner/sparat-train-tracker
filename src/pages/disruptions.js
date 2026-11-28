@@ -25,7 +25,8 @@ export function createDisruptionPages(ctx) {
       const all = disruptions.list, problems = all.filter(d => !isWork(d));
       const works = all.filter(isWork).sort((a, b) => (a.until ?? Infinity) - (b.until ?? Infinity));
       const row = d => rowHtml(d, stationName, now());
-      el.innerHTML = `<div class="panel-head"><strong>${t('disruptions')}</strong></div><div class="dis-body">` + (!disruptions.loaded ? stateHtml('loading', t('loading'))
+      // (no title: the lit chip above says it; Max, 2026-11-28, "Remove disruptions title, its double information")
+      el.innerHTML = `<div class="dis-body">` +(!disruptions.loaded ? stateHtml('loading', t('loading'))
         : !all.length ? stateHtml('empty', t('noDisruptions'))
         : `<p class="panel-note">${t(problems.length ? 'disruptionsNote' : 'noProblemsNow')}</p>`) +
         problems.map(row).join('') +
