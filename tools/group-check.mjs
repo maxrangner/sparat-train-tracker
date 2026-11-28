@@ -141,7 +141,12 @@ try {
    }
   }
   expect(onEach === 0, `close in (rush 07:01, Stockholm C at zoom 14, then 32 views of four cities): bubbles on top of each other ${onEach} of ${pairs} pairs looked at`);
-  expect(!rushErrors.length, `page errors (rush): ${rushErrors.slice(0, 3).join(' | ') || 'none'}`);
+  // (two trains side by side at Stockholm City with room for both bubbles: each its own, no "2 trains"; Max, 2026-11-28:
+  // "A lot of times it looks like there is plenty of room to show all labels")
+  await rush.evaluate(() => window.__map.jumpTo({ zoom: 15, center: [18.0585, 59.3308] })); await sleep(1500);
+  const city = await rush.evaluate(() => { const ls = [...document.querySelectorAll('.near-label:not(.out)')]; return { groups: ls.filter(l => l.classList.contains('group')).length, own: ls.filter(l => !l.classList.contains('group')).length }; });
+  expect(city.groups === 0 && city.own >= 2, `close in at Stockholm City (rush 07:01, zoom 15): ${city.own} bubbles of their own, ${city.groups} "N trains" (want 2+ and 0: room for both)`);
+  expect(!rushErrors.length, `page errors (rush):${rushErrors.slice(0, 3).join(' | ') || 'none'}`);
 } finally { await browser.close(); }
 
 for (const n of notes) console.log(`  ok   ${n}`);
