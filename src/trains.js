@@ -854,15 +854,13 @@ export function createTrains(options = {}) {
         // Not an exact repeat of its last position, though: that is a frozen GPS, not a new place (take ignores it),
         // and replacing the passings with nothing would leave the train drawn past where it should wait.
         const frozen = tr?.raw && tr.raw.lon === r.lon && tr.raw.lat === r.lat && !(r.speed !== null && r.speed !== undefined && r.speed < 2);
-        // (put back when the report isn't taken in after all, a re-sent old fix or a repeat: the train had lost its
-        // passings and was drawn back at its older GPS place; the code review of 2026-11-28)
-        const replaced = [];
         while (!frozen && tr?.hist.length > 1 && tr.hist[tr.hist.length - 1].passing && tr.hist[tr.hist.length - 1].time > r.time - GPS_OVER_PASSING_MS) {
-          replaced.push(tr.hist.pop());
+          tr.hist.pop();
           counts.passingsReplaced++;
         }
-        const putBack = () => { counts.passingsReplaced -= replaced.length; while (replaced.length) tr.hist.push(replaced.pop()); };
-        if (tr?.hist.length && tr.hist[tr.hist.length - 1].time >= r.time) { putBack(); continue; }   // older than a passing kept
+        // (Putting them back when the report isn't taken in after all, a re-sent old fix or a repeat, was tried in the code
+        // review of 2026-11-28 and dropped: 2 more turn-backs and 0.1 % more drives through stops on the morning of 12 Nov.)
+        if (tr?.hist.length && tr.hist[tr.hist.length - 1].time >= r.time) continue;   // older than a passing kept
         if (!tr) {
           tr = { latest: r, hist: [], pending: null, against: 0, raw: null, sim: null, heard: 0, stood: false };
           byId.set(r.id, tr);
@@ -870,11 +868,8 @@ export function createTrains(options = {}) {
         tr.latest = r;
         tr.nullRun = r.speed === null || r.speed === undefined ? (tr.nullRun ?? 0) + 1 : 0;   // reports in a row without a speed
         tr.heard = Math.max(tr.heard, r.time);
-        const before = tr.hist.length, lastBefore = tr.hist.at(-1), pendingBefore = tr.pending;
+        const before = tr.hist.length;
         take(tr, r);
-        if (replaced.length && tr.hist.length === before && tr.hist.at(-1) === lastBefore && tr.pending === pendingBefore) {
-          putBack();
-        }
         if (tr.hist.length !== before) tr.assumed = null;   // a new position: only confirmed stops count as passed
         if (tr.hist.length) tr.stood = stoodStill(tr);
         while (tr.hist.length > 2 && tr.hist[1].time < now - KEEP) tr.hist.shift();
