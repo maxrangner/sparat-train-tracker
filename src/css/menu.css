@@ -9,6 +9,9 @@
 
   /* Its window (src/nav-menu.js): the screen past the line it comes out of, under the sheet; it slides inside it */
   #nav-window { position: fixed; left: 0; right: 0; top: 0; bottom: 0; z-index: 5; overflow: hidden; pointer-events: none; }
+  /* (a computer at rest: over the start chips, which stay (src/nav-menu.js place); parked, under the page again) */
+  #nav-window.over { z-index: 8; }
+  #nav-window.over:has(> #nav.under) { z-index: 5; }
   #nav.pop { position: absolute; animation: none; min-width: 220px; padding: 8px; pointer-events: auto; }
   /* parked under the sheet while a page it opened slides over it (src/nav-menu.js) */
   #nav.under { pointer-events: none; }

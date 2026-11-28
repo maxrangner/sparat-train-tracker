@@ -70,11 +70,16 @@ export function createNavMenu({ stack, mapEl, onDay, onState = () => {} }) {
     // in the window.
     if (under + g + h <= innerHeight - 10) {
       side = 'below';
-      const line = Math.round(isWide() ? s.top + (parseFloat(getComputedStyle(sheetEl).borderBottomRightRadius) || 0) : under);
+      // (a computer at rest: the window from the box's bottom and over the sheet's layer, so the menu lies over the start
+      // chips that stay under the box (Max, 2026-11-28); still cut at the box, it comes out from under its bottom edge)
+      const over = isWide() && st.level === 0;
+      winEl.classList.toggle('over', over);
+      const line = Math.round(over ? under : isWide() ? s.top + (parseFloat(getComputedStyle(sheetEl).borderBottomRightRadius) || 0) : under);
       Object.assign(winEl.style, { top: `${line}px`, bottom: '0px', height: '' });
       navEl.style.top = `${Math.round(under + g - line)}px`;
     } else {
       side = 'above';
+      winEl.classList.remove('over');
       Object.assign(winEl.style, { top: '0px', bottom: '', height: `${Math.round(s.top)}px` });
       navEl.style.top = `${Math.round(Math.max(10, s.top - g - h))}px`;
     }
