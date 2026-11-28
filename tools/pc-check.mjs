@@ -149,8 +149,18 @@ try {
   //    back from Settings: the menu open again, placed where the sheet came to rest (src/nav-menu.js reopenOnHome; until
   //    2026-11-25 it was placed while the sheet still had Settings' size, somewhere else): its right edge where it was
   //    before Settings, under the box
-  await page.keyboard.press('Escape'); await sleep(1600);
-  const again = await page.evaluate(() => { const n = document.getElementById('nav'), s = document.getElementById('sheet').getBoundingClientRect(); if (!n || n.hidden) return null;
+  await page.keyboard.press('Escape'); await sleep(250);
+  // (mid-way back the chips never lie over the menu: they wait, then come in under it; Max, 2026-11-28: "The pills show
+  // on top of menu but then pops below")
+  const midBack = await page.evaluate(() => {
+    const n = document.getElementById('nav'), r = n.getBoundingClientRect();
+    if (n.hidden || getComputedStyle(document.getElementById('chips')).visibility !== 'visible') return 'chips away';
+    const hit = [...document.querySelectorAll('#chips .sc')].map(c => c.getBoundingClientRect()).find(c => c.right > r.left + 2 && c.left < r.right - 2 && c.bottom > r.top + 2 && c.top < r.bottom - 2);
+    return hit ? (document.elementFromPoint(Math.max(hit.left, r.left) + 2, (Math.max(hit.top, r.top) + Math.min(hit.bottom, r.bottom)) / 2)?.closest('#nav, #chips')?.id ?? 'neither') : 'apart';
+  });
+  ok(midBack === 'chips away' || midBack === 'nav', `back from Settings, mid-way: the chips wait while the menu does, or lie under it (${midBack})`);
+  await sleep(1350);
+  const again =await page.evaluate(() => { const n = document.getElementById('nav'), s = document.getElementById('sheet').getBoundingClientRect(); if (!n || n.hidden) return null;
     const r = n.getBoundingClientRect(), w = document.getElementById('nav-window').getBoundingClientRect(); return { top: window.__stack.top(), at: Math.round(r.right), gap: Math.round(r.top - s.bottom), moving: n.getAnimations().length, where: `menu ${Math.round(r.top)}-${Math.round(r.bottom)}, its window from ${Math.round(w.top)}, the box ${Math.round(s.top)}-${Math.round(s.bottom)}, level ${window.__stack.level}` }; });
   ok(again && again.top === 'home' && Math.abs(again.at - menu?.at) <= 1 && again.gap >= 6 && again.gap <= 16 && !again.moving,
     `back from Settings: the menu ${again ? 'open again' : 'NOT open'} on ${again?.top}, its right edge at ${again?.at} px (before Settings ${menu?.at}), ${again?.gap} px under the box (want 6 to 16; ${again?.where})`);
@@ -413,6 +423,18 @@ try {
     await page.mouse.click(q.x, q.y); await sleep(900);
     const r = await page.evaluate(() => ({ top: window.__stack.top(), level: window.__stack.level }));
     ok(r.top === 'home' && r.level === 0, `${what}, one click on the map: ${r.top} at level ${r.level} (want Home at rest)`);
+  }
+  // 22b. Settings opened from ☰, one click on the map: everything goes, the menu too; it doesn't open again on Home (only
+  //      ‹ goes back to it; Max, 2026-11-28: "all should be dismissed, including menu. Onyl back button should go back to
+  //      the open menu")
+  await toRest(page); await openFromMenu(page, 'settings'); await sleep(1200);
+  const q2 = await page.evaluate(() => { for (const [x, y] of [[innerWidth - 160, 140], [innerWidth - 260, 220], [innerWidth / 2, 120]]) {
+    if (document.elementFromPoint(x, y)?.tagName === 'CANVAS' && !window.__map.queryRenderedFeatures([[x - 20, y - 20], [x + 20, y + 20]]).some(f => f.layer.type === 'symbol' || /train|station/.test(f.layer.id))) return { x, y }; } return null; });
+  if (!q2) console.log('note 22b: no empty map point to click');
+  else {
+    await page.mouse.click(q2.x, q2.y); await sleep(1800);
+    const r2 = await page.evaluate(() => ({ top: window.__stack.top(), menu: !document.getElementById('nav').hidden }));
+    ok(r2.top === 'home' && !r2.menu, `Settings from ☰, one click on the map: ${r2.top}, the menu ${r2.menu ? 'open again' : 'gone'} (want Home, gone)`);
   }
 } finally {
   await browser.close();

@@ -128,7 +128,9 @@ export function createNavMenu({ stack, mapEl, onDay, onState = () => {} }) {
     navEl.querySelector('.nav-row:not([hidden])')?.focus({ preventScroll: true });
   }
   // (also when a page comes up from the menu or over it: the card slides back, the page comes meanwhile)
-  function close() {
+  // (now: gone at once, where the box under it is changing: Rewind's × pressed while it was open)
+  function close({ now = false } = {}) {
+    if (now) return goNow();
     if (state === 'closed' || state === 'closing') return;
     if (state === 'parked') { ++turn; enter('closed'); return; }   // (under a page: gone at once)
     const mine = ++turn;
@@ -210,7 +212,15 @@ export function createNavMenu({ stack, mapEl, onDay, onState = () => {} }) {
     // (parked under a page: not shown; parked and shown again on Home while the sheet goes down, reopenOnHome: shown, so
     // the start's chips stay aside and don't flash in until it is open; ui-sweep 'settings → back', 2026-11-26)
     get shown() { return state !== 'closed' && !(state === 'parked' && navEl.hidden); },
+    // (parked and shown again on Home, waiting for the sheet to stand: a computer's chips wait too, then come in under
+    // it; they came over it and then went under it at once: Max, 2026-11-28, "When clicking back from 'om spårat' or
+    // settings or filter ... The pills show on top of menu but then pops below")
+    get returning() { return state === 'parked' && !navEl.hidden; },
     open, close, toggle, reopenOnHome,
+    // A map tap: everything goes, the menu too, and Home doesn't open it again (only ‹ goes back to it; Max, 2026-11-28:
+    // "When filter or settings or about is open and you click the map, all should be dismissed, including menu. Only
+    // back button should go back to the open menu")
+    dismiss() { backHome = false; return close(); },
     // A page came on top: the menu is Home's, any other page shuts it (the status pill, the map); Home may reopen it.
     pageOnTop(key) { if (key === 'home') reopenOnHome(); else if (state !== 'parked') close(); },
   };
