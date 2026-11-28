@@ -32,6 +32,8 @@ const MANIFEST = 'dist-linux/sparat/MANIFEST.json';
 if (has('--linux-done')) {
   if (!existsSync(MANIFEST)) { console.log(`release: no ${MANIFEST} (make the package first: node tools/pack-linux.mjs)`); process.exit(1); }
   const m = JSON.parse(readFileSync(MANIFEST, 'utf8'));
+  // (the package of the release just made, not one made since: the code review of 2026-11-28)
+  if (m.version !== pkgVersion()) { console.log(`release: ${MANIFEST} is ${m.version}, not the released ${pkgVersion()}: nothing recorded`); process.exit(1); }
   writeFileSync(RECORD, JSON.stringify({ version: m.version, commit: m.commit, made: m.made, at: new Date().toISOString(), files: m.files }, null, 1) + '\n');
   console.log(`release: the Linux PC recorded as running ${m.version} (${m.commit}, packed ${m.made}; ${Object.keys(m.files).length} files)`);
   process.exit(0);
@@ -57,7 +59,7 @@ const [a, b, c] = pkgVersion().split('.').map(Number);
 const next = kind === 'feature' ? `${a}.${b + 1}.0` : `${a}.${b}.${c + 1}`;
 if (dry) {
   console.log(`\n(dry) would: run the check, make ${next} (${kind}), put the page on ${SITE}${app ? ', build the app' : ''}, push, and look at the Linux PC (its package made now, as it is in main today):`);
-  linuxReport();
+  linuxReport('dist-linux-dry');   // (made beside, not over, the package handed out)
   process.exit(0);
 }
 
@@ -120,10 +122,10 @@ console.log(`\nrelease ${next} done. Left for the session: the ${next} section i
 // libraries, service files, the sparat command) compared with the one recorded for what runs there
 // (data/site/linux.json, written by --linux-done). Exact: a library-only change or a removed file counts too (until
 // 2026-11-19 only git changes to the code files were compared). Then his commands: copy, sparat update.
-function linuxReport() {
+function linuxReport(out = 'dist-linux') {
   const rec = existsSync(RECORD) ? JSON.parse(readFileSync(RECORD, 'utf8')) : null;
-  if (node('tools/pack-linux.mjs') !== 0) stop('the Linux package could not be made');
-  const man = JSON.parse(readFileSync(MANIFEST, 'utf8'));
+  if (node('tools/pack-linux.mjs', '--out', out) !== 0) stop('the Linux package could not be made');
+  const man = JSON.parse(readFileSync(`${out}/sparat/MANIFEST.json`, 'utf8'));
   const old = rec?.files ?? null;
   const changed = old ? [...new Set([...Object.keys(man.files), ...Object.keys(old)])].filter(f => man.files[f] !== old[f]).sort() : null;
   if (changed && !changed.length) { console.log(`Linux PC: nothing to do (it runs ${rec.version}, ${rec.commit}; every file of the package the same)`); return; }

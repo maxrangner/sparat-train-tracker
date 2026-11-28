@@ -21,7 +21,7 @@ if (shotDir) mkdirSync(shotDir, { recursive: true });
 let failed = 0;
 const ok = (good, what) => { console.log(`${good ? 'ok  ' : 'FAIL'} ${what}`); if (!good) failed++; };
 const shot = async (page, name) => { if (shotDir) await page.screenshot({ path: `${shotDir}/${theme}-${name}.png` }); };
-if (!existsSync(`data/routes-${CARD_HOUR}.jsonl`)) { console.log(`ideas-check: no data/routes-${CARD_HOUR}.jsonl, nothing checked`); process.exit(0); }
+if (!existsSync(`data/routes-${CARD_HOUR}.jsonl`)) { console.log(`ideas-check: no data/routes-${CARD_HOUR}.jsonl, nothing checked`); process.exit(3); }   // (3: not checked; tools/check.mjs)
 
 const origin = new URL(PAGE).origin;
 const browser = await launch();
