@@ -157,7 +157,7 @@ const EN = {
   following: 'Following',
   loadingRoute: 'Loading the route…',
   routeFailed: m => `Couldn't load the route: ${m}`,
-  cancelledStop: 'cancelled', stopsCancelled: names => `${names.join(', ')} cancelled`,
+  cancelledStop: 'cancelled', tripEndsHere: 'Trip ends here', stopsCancelled: names => `${names.join(', ')} cancelled`,
   arr: 'Arr.',
   noStops: 'No passenger stops today – likely a freight or service train.',
   // Status line
@@ -461,7 +461,7 @@ const SV = {
   following: 'Följer',
   loadingRoute: 'Laddar tidtabellen…',
   routeFailed: m => `Kunde inte ladda tidtabellen: ${m}`,
-  cancelledStop: 'inställt', stopsCancelled: names => `${names.join(', ')} ${names.length > 1 ? 'inställda' : 'inställt'}`,
+  cancelledStop: 'inställt', tripEndsHere: 'Resan slutar här', stopsCancelled: names => `${names.join(', ')} ${names.length > 1 ? 'inställda' : 'inställt'}`,
   arr: 'Ank.',
   noStops: 'Inga resandeuppehåll i dag – troligen ett gods- eller tjänstetåg.',
   trainsCount: n => `${n} tåg`,

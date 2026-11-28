@@ -570,7 +570,9 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
       // (showGlance; Max, 2026-11-15: "Nu · nästa station X" said nothing new).
       const now = i === nextIdx && i > 0 && !between ? nowLine : '';
       // (a note of Trafikverket's about particular stops also under each of them: "Ingen påstigning" at Mora C)
-      const said = (atStop.get(i) ?? []).map(n => `<small class="tl-note${n.problem ? ' problem' : ''}">${esc(n.text)}</small>`).join('');
+      // (a train cut short: its departure here cancelled, its arrival not: "Trip ends here" under the name, in red; Max, 2026-11-28, "Fix all" on the code review's questions (TODO 78))
+      const endsHere = d?.canceled && !main.canceled ? `<small class="tl-note problem">${t('tripEndsHere')}</small>` : '';
+      const said = endsHere + (atStop.get(i) ?? []).map(n => `<small class="tl-note${n.problem ? ' problem' : ''}">${esc(n.text)}</small>`).join('');
       return now + `<div class="tl-row ${state}" data-sig="${esc(s.station)}"><span class="tl-time">${time(main.planned)}${offText}</span>` +
         `<span class="tl-node">${dot}</span><span class="tl-name">${esc(stationName(s.station))}${dwell}${said}</span>` +
         `<span class="tl-trk">${esc(d?.track || a?.track || '')}</span></div>` +
