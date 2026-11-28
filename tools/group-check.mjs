@@ -104,17 +104,43 @@ try {
     if (await rush.evaluate(() => (window.__trains?.count ?? 0) > 0 && Boolean(window.__map?.getLayer('trains-3d'))).catch(() => false)) break;
   }
   await sleep(2000);
-  let looks = 0, over = 0, beside = 0;
+  // (and no bubble on another: Max, 2026-11-28, UI review picture 2, "3900 7919 2 tåg" on top of each other; trains
+  // 40-100 px apart each had a bubble that avoided the names but not the other bubbles)
+  let looks = 0, over = 0, beside = 0, onEach = 0, pairs = 0;
   for (let i = 0; i < 20; i++, await sleep(500)) {
     const r = await rush.evaluate(() => {
       const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
       const names = [...document.querySelectorAll('.station-name')].map(n => n.getBoundingClientRect());
-      return [...document.querySelectorAll('.near-label:not(.out)')].map(b => ({ over: names.some(n => hit(b.getBoundingClientRect(), n)),
-        beside: b.classList.contains('right') || b.classList.contains('left') }));
+      const bubbles = [...document.querySelectorAll('.near-label:not(.out)')].filter(b => !b.classList.contains('hover'));
+      const boxes = bubbles.map(b => b.getBoundingClientRect()).filter(b => b.width > 0);
+      let on = 0, n = 0;
+      for (let a = 0; a < boxes.length; a++) for (let c = a + 1; c < boxes.length; c++) { n++; if (hit(boxes[a], boxes[c])) on++; }
+      return { list: bubbles.map(b => ({ over: names.some(n => hit(b.getBoundingClientRect(), n)), beside: b.classList.contains('right') || b.classList.contains('left') })), on, n };
     });
-    for (const b of r) { looks++; over += b.over; beside += b.beside; }
+    for (const b of r.list) { looks++; over += b.over; beside += b.beside; }
+    onEach += r.on; pairs += r.n;
   }
   expect(looks > 0 && over === 0, `close in at Stockholm C (rush 07:01): bubbles over a station's name ${over} of ${looks} looks (${beside} beside their trains)`);
+  // (the overlaps come and go as the trains move: 32 views of the rush, Stockholm, Malmö, Göteborg and Uppsala at four
+  // zooms, three looks each; before the fix a scan found them at zoom 13.2 by Stockholm C)
+  const views = [];
+  for (const [lat, lon] of [[59.3308, 18.0585], [59.32, 18.06], [59.345, 18.04], [59.37, 18.01], [59.30, 18.05], [55.609, 13.0], [57.709, 11.973], [59.858, 17.646]])
+    for (const z of [12.6, 13.2, 13.8, 14.4]) views.push([z, lat, lon]);
+  for (const [z, lat, lon] of views) {
+   await rush.evaluate((v) => window.__map.jumpTo({ zoom: v[0], center: [v[2], v[1]] }), [z, lat, lon]);
+   await sleep(400);
+   for (let i = 0; i < 3; i++, await sleep(400)) {
+    const r = await rush.evaluate(() => {
+      const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+      const boxes = [...document.querySelectorAll('.near-label:not(.out)')].filter(b => !b.classList.contains('hover')).map(b => b.getBoundingClientRect()).filter(b => b.width > 0);
+      let on = 0, n = 0;
+      for (let a = 0; a < boxes.length; a++) for (let c = a + 1; c < boxes.length; c++) { n++; if (hit(boxes[a], boxes[c])) on++; }
+      return { on, n };
+    });
+    onEach += r.on; pairs += r.n;
+   }
+  }
+  expect(onEach === 0, `close in (rush 07:01, Stockholm C at zoom 14, then 32 views of four cities): bubbles on top of each other ${onEach} of ${pairs} pairs looked at`);
   expect(!rushErrors.length, `page errors (rush): ${rushErrors.slice(0, 3).join(' | ') || 'none'}`);
 } finally { await browser.close(); }
 

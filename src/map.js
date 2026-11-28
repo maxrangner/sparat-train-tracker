@@ -1352,12 +1352,22 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     const l = side === 'right' ? x + SIDE_DX - BUBBLE_MARGIN : x - SIDE_DX - bw - BUBBLE_MARGIN;
     return { l, r: l + bw + 2 * BUBBLE_MARGIN, t, b: t + h };
   }
-  // How much of the stations' names a bubble at a side would cover (square pixels; pad: grown by that much).
+  // The bubbles already placed in this frame (their boxes without the margin): a bubble steps aside from them as from
+  // the names (Max, 2026-11-28, UI review picture 2: trains 40-100 px apart each had a bubble, and those lay on top of
+  // each other, "3900 7919 2 tåg").
+  let bubbleBoxes = [];
+  // How much of the stations' names and the bubbles placed before a bubble at a side would cover (square pixels; pad:
+  // grown by that much).
   function coveredAt(side, x, y, w, h, pad = 0) {
     const b = bubbleBox(side, x, y, w, h);
     let a = 0;
     for (const o of nameBoxes) {
       const dx = Math.min(b.r + pad, o.r) - Math.max(b.l - pad, o.l), dy = Math.min(b.b + pad, o.bt) - Math.max(b.t - pad, o.t);
+      if (dx > 0 && dy > 0) a += dx * dy;
+    }
+    const l = b.l + BUBBLE_MARGIN, r = b.r - BUBBLE_MARGIN;
+    for (const o of bubbleBoxes) {
+      const dx = Math.min(r + pad, o.r) - Math.max(l - pad, o.l), dy = Math.min(b.b + pad, o.b) - Math.max(b.t - pad, o.t);
       if (dx > 0 && dy > 0) a += dx * dy;
     }
     return a;
@@ -1389,6 +1399,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     // Groups: the trains within GROUP_PX of the first one not yet in a group, in a fixed order (so groups don't swap).
     pts.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     const used = new Set(), keep = new Set();
+    bubbleBoxes = [];
     for (const p of pts) {
       if (used.has(p.id)) continue;
       const g = pts.filter(o => !used.has(o.id) && Math.hypot(o.x - p.x, o.y - p.y) <= GROUP_PX);
@@ -1432,6 +1443,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
         n.side = side;
       }
       const b = bubbleBox(side, x, y, w, h);
+      bubbleBoxes.push({ l: b.l + BUBBLE_MARGIN, r: b.r - BUBBLE_MARGIN, t: b.t, b: b.b });
       n.el.style.transform = side === 'down' || side === 'up' ? `translate(${x.toFixed(1)}px, ${b.t.toFixed(1)}px) translateX(-50%)`
         : `translate(${(b.l + BUBBLE_MARGIN).toFixed(1)}px, ${b.t.toFixed(1)}px)`;
     }
