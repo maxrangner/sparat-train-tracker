@@ -1,6 +1,6 @@
 // The pills above the search bar while the map shows only some trains (src/filter.js; the line, src/line.js): one
 // for the companies and kinds ("Showing only SJ Snabbtåg, Commuter"), one for the lateness ("Showing only late 6+
-// min"); both hold together, each × lets go of its own, a tap opens that group's page.
+// min", in that lateness's colour: Max, 2026-11-28, "add the corresponding colors to the pill when active"); both hold together, each × lets go of its own, a tap opens that group's page.
 //
 // createFilterPills({ filter, line, home, frame, stack }) -> { show() }; stack is a getter.
 import { t } from './i18n.js';
@@ -21,7 +21,7 @@ export function createFilterPills(ctx) {
     }
     if (!late) line.clear('filter-late');
     else {
-      line.set('filter-late', { priority: 9, always: true, html: `<span>${esc(t('filterShowing', t('filtLate')[late]))}</span>`,
+      line.set('filter-late', { priority: 9, always: true, tone: late, html: `<span>${esc(t('filterShowing', t('filtLate')[late]))}</span>`,
         onTap: () => ctx.stack.open('filter'),   // (the Filter page with its lateness bar)
         onClose: () => { filter.setLate(null); redraw(); }, closeLabel: t('filterClear') });
     }
