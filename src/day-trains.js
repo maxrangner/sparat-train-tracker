@@ -53,7 +53,9 @@ export function createDayTrains({ net = null } = {}) {
         tr.points.sort((a, b) => a.time - b.time);
         tr.points = tr.points.filter((p, i, l) => !i || p.time !== l[i - 1].time);
       }
-      tr.spans.sort((a, b) => a.from - b.from);
+      // (by the end too: two slots of a standing train start at the same old point, and a later slot fetched first
+      // sorted before the earlier one, so the train was missing for that slot; the code review of 2026-11-28)
+      tr.spans.sort((a, b) => a.from - b.from || a.until - b.until);
     }
   }
 

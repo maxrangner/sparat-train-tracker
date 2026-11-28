@@ -502,7 +502,9 @@ export function createTrains(options = {}) {
       // A held jump that the next report comes back from (it lands between the last kept place and the jump) was a
       // bad fix too (550 and 17614 at Nässjö, 2026-11-12: reports without a speed 2-5 km north, then back).
       if (metres(last, r) < metres(last, p) - 50) { tr.pending = null; counts.jumpsDropped++; tr.bounced = r.time; tr.raw = null; tr.seen.delete(key); return take(tr, r); }
-      if (!isJump(p, r)) { tr.pending = null; counts.jumpsKept++; append(tr, p, true); return take(tr, r); }
+      // (its own place cleared first, as above: else the confirming report was taken for a repeat of itself and
+      // dropped; the code review of 2026-11-28)
+      if (!isJump(p, r)) { tr.pending = null; counts.jumpsKept++; append(tr, p, true); tr.raw = null; tr.seen.delete(key); return take(tr, r); }
       if (!isJump(last, r)) { tr.pending = null; counts.jumpsDropped++; tr.bounced = r.time; }
       else { tr.pending = r; return; }
     }
@@ -852,11 +854,15 @@ export function createTrains(options = {}) {
         // Not an exact repeat of its last position, though: that is a frozen GPS, not a new place (take ignores it),
         // and replacing the passings with nothing would leave the train drawn past where it should wait.
         const frozen = tr?.raw && tr.raw.lon === r.lon && tr.raw.lat === r.lat && !(r.speed !== null && r.speed !== undefined && r.speed < 2);
+        // (put back when the report isn't taken in after all, a re-sent old fix or a repeat: the train had lost its
+        // passings and was drawn back at its older GPS place; the code review of 2026-11-28)
+        const replaced = [];
         while (!frozen && tr?.hist.length > 1 && tr.hist[tr.hist.length - 1].passing && tr.hist[tr.hist.length - 1].time > r.time - GPS_OVER_PASSING_MS) {
-          tr.hist.pop();
+          replaced.push(tr.hist.pop());
           counts.passingsReplaced++;
         }
-        if (tr?.hist.length && tr.hist[tr.hist.length - 1].time >= r.time) continue;   // older than a passing kept
+        const putBack = () => { counts.passingsReplaced -= replaced.length; while (replaced.length) tr.hist.push(replaced.pop()); };
+        if (tr?.hist.length && tr.hist[tr.hist.length - 1].time >= r.time) { putBack(); continue; }   // older than a passing kept
         if (!tr) {
           tr = { latest: r, hist: [], pending: null, against: 0, raw: null, sim: null, heard: 0, stood: false };
           byId.set(r.id, tr);
@@ -864,8 +870,11 @@ export function createTrains(options = {}) {
         tr.latest = r;
         tr.nullRun = r.speed === null || r.speed === undefined ? (tr.nullRun ?? 0) + 1 : 0;   // reports in a row without a speed
         tr.heard = Math.max(tr.heard, r.time);
-        const before = tr.hist.length;
+        const before = tr.hist.length, lastBefore = tr.hist.at(-1), pendingBefore = tr.pending;
         take(tr, r);
+        if (replaced.length && tr.hist.length === before && tr.hist.at(-1) === lastBefore && tr.pending === pendingBefore) {
+          putBack();
+        }
         if (tr.hist.length !== before) tr.assumed = null;   // a new position: only confirmed stops count as passed
         if (tr.hist.length) tr.stood = stoodStill(tr);
         while (tr.hist.length > 2 && tr.hist[1].time < now - KEEP) tr.hist.shift();

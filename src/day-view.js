@@ -104,7 +104,15 @@ export function createDayView({ history, overview = async () => null, stationNam
   const lastDone = () => historySlot(upTo()) - 1;
 
   // ---------- the files ----------
-  function retryable(s, slot) { return s.state === 'gap' && Date.now() - s.at > RETRY_MS && Date.now() - (slot + 1) * HISTORY_MS < FRESH_MS + delay; }
+  // (a slot that could not be read, not just missing, is asked again too, waiting as the reader does (30 s, doubling up
+  // to 5 min): it stayed a striped gap until a reload; the page's clock, not the PC's, so a replay waits as it plays;
+  // the code review of 2026-11-28)
+  const errWait = s => Math.min(5 * 60000, RETRY_MS * 2 ** ((s.tries ?? 1) - 1)) + 1000;
+  function retryable(s, slot) {
+    if (s.state !== 'gap') return false;
+    if (s.err) return now() - s.at > errWait(s);
+    return now() - s.at > RETRY_MS && now() - (slot + 1) * HISTORY_MS < FRESH_MS + delay;
+  }
   function want(slot, first = false) {
     if (slot < firstSlot() - 1 || slot > lastDone()) return;
     const s = slots.get(slot);
@@ -119,12 +127,13 @@ export function createDayView({ history, overview = async () => null, stationNam
     while (active < AT_ONCE && queue.length) {
       const slot = queue.shift();
       active++;
+      const tries = slots.get(slot)?.err ? (slots.get(slot).tries ?? 1) + 1 : 1;
       slots.set(slot, { state: 'loading' });
       history(slot * HISTORY_MS, slot * HISTORY_MS).then(({ slots: got = [] }) => {
         const x = got[0];
         if (x?.rows) { day.add(x); slots.set(slot, { state: 'ok', ...statsOf(x.rows) }); if (T !== null) draw(); }
-        else slots.set(slot, { state: 'gap', at: Date.now() });
-      }).catch(() => slots.set(slot, { state: 'gap', at: Date.now() }))
+        else slots.set(slot, { state: 'gap', at: now(), ...(x?.error ? { err: true, tries } : {}) });
+      }).catch(() => slots.set(slot, { state: 'gap', at: now(), err: true, tries }))
         .finally(() => { active--; stepWalk(); if (shown) draw(); pump(); });
     }
   }
