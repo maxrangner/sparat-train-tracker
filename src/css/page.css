@@ -95,9 +95,7 @@
   .co-filter .chip { min-height: 26px; font-size: 13px; padding: 0 9px; gap: 5px; }
   .co-filter .chip .dot { width: 8px; height: 8px; }
   #sheet .pg[data-key="filter"] > .sec.filter-card:not([hidden]) { padding: 10px 12px 12px; margin-top: 4px; }
-  .filter-card .lg { height: auto; min-height: 34px; flex-wrap: wrap; row-gap: 3px; }   /* (a narrow phone: a pill that doesn't fit goes under, never cut, 2026-11-28) */
-  .filter-card .lg-p { height: 34px; padding: 0 8px; gap: 5px; }
-  .filter-card .lg-p.t-unknown { flex-grow: 0 !important; }   /* (its own size, also alone on a second line) */
+  .filter-card .lg { height: 34px; }
   .filter-card .lg-p { font-size: 14px; }
   .filter-card .lg-p span { font-size: 13px; }
   :root[data-theme="dark"] .co-filter .chip:not(.on) { background: color-mix(in srgb, var(--ink) 12%, var(--bg)); }
@@ -112,8 +110,7 @@
   .lg-p:last-child { border-radius: 6px 16px 16px 6px; }
   .lg-p:only-child { border-radius: 16px; }
   .lg-p i { width: 10px; height: 10px; border-radius: 50%; flex: none; }
-  .lg-p span { font-weight: 600; font-size: 14px; opacity: .85; margin-right: 2px; }
-  .lg-p { min-width: max-content; }   /* (no pill narrower than its words and count: 'On time' lost its count on a phone, 2026-11-28) */
+  .lg-p span { font-weight: 600; font-size: 14px; }
   .lg-p.t-ontime { background: var(--t-ontime-bg); color: var(--t-ontime); } .lg-p.t-ontime i { background: var(--c-ontime); }
   .lg-p.t-some { background: var(--t-some-bg); color: var(--t-some); } .lg-p.t-some i { background: var(--c-some); }
   .lg-p.t-late { background: var(--t-late-bg); color: var(--t-late); } .lg-p.t-late i { background: var(--c-late); }

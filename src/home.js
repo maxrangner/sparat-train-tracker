@@ -269,13 +269,12 @@ function filterPage(d) {
     const on = d.legend.get(), total = LG.reduce((a, k) => a + c[k], 0);
     if (!total) return '';
     const words = { ontime: t('onTime'), some: t('stKeySome'), late: t('stKeyLate'), unknown: t('stNoNews') };
-    // (the words on the pills: "I tid", and which minutes the yellow and red hold (Max, 2026-11-28, UI review fix 1:
-    // they showed only a count; "make sure the minutes and n trains dont melt together": light words, bold count)
-    const short = { ontime: words.ontime, some: '+3–5', late: '+6' };
+    // (only "I tid" has words; the yellow and red only their count: Max, 2026-11-28, "too much visual noise and I dont
+    // want any wrap. The info is visible on the pill when filter is activated": the line's pill, src/filter-pills.js)
     // (no line of words over it since 2026-11-24, Max: 'Remove the "just nu tryck..." line'; a lit colour shows as its pill)
     return `<div class="lg"${on ? ' data-on' : ''}>${LG.filter(k => c[k] > 0).map(k => `<button type="button" class="lg-p t-${k}${on === k ? ' on' : ''}" ` +
       `style="flex-grow:${c[k]}" data-legend="${k}" aria-pressed="${on === k}" aria-label="${esc(`${c[k]} · ${words[k]}`)}"><i></i>` +
-      `${short[k] ? `<span>${esc(short[k])}</span>` : ''}<b>${c[k]}</b></button>`).join('')}</div>`;
+      `${k === 'ontime' ? `<span>${esc(words.ontime)}</span>` : ''}<b>${c[k]}</b></button>`).join('')}</div>`;
   }
   function filterHtml(frame) {
     const co = companiesHtml(frame), lg = settings.homeLegend ? legendHtml(counts(frame)) : '';
