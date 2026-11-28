@@ -120,7 +120,12 @@ function analyse(rec, kind, { glide = false } = {}) {
     if (Math.abs(frames[k].sheetTop - frames[k - 1].sheetTop) >= 0.5 || Math.abs(frames[k].sheetH - frames[k - 1].sheetH) >= 0.5) break;
     standAt = k - 1;
   }
-  const scrolled = i => (i > standAt && frames[i].scroll != null && frames[standAt].scroll != null ? frames[i].scroll - frames[standAt].scroll : 0);
+  // (and before the sheet starts to move: Fewer from a scrolled page glides the page to its top first, src/stack.js)
+  let moveAt = frames.length;
+  if (glide) for (let k = 1; k < frames.length; k++) if (Math.abs(frames[k].sheetTop - frames[k - 1].sheetTop) >= 0.5 || Math.abs(frames[k].sheetH - frames[k - 1].sheetH) >= 0.5) { moveAt = k - 1; break; }
+  const off = (i, ref) => (frames[i].scroll != null && frames[ref]?.scroll != null ? frames[i].scroll - frames[ref].scroll : 0);
+  const still = i => glide && (i > standAt || i < moveAt);
+  const scrolled = i => (!glide ? 0 : i > standAt ? off(i, standAt) : i < moveAt ? off(i, moveAt) : 0);
   const b = els(before), a = els(after), finds = [];
   const say = id => `${meta[id].pg} ${meta[id].el}${meta[id].text ? ` "${meta[id].text}"` : ''}`;
   // stray
@@ -146,7 +151,7 @@ function analyse(rec, kind, { glide = false } = {}) {
   }
   // the series of each element seen in the end
   const series = new Map();
-  frames.forEach((f, i) => { for (const e of f.els) { if (glide && i > standAt && meta[e[0]].pinned) continue; let s = series.get(e[0]); if (!s) series.set(e[0], s = []); s.push({ i, t: f.t, x: e[1], y: e[2], w: e[3], h: e[4], rel: e[2] - f.sheetTop + (meta[e[0]].pg === after.top ? scrolled(i) : 0), o: e[5] }); } });
+  frames.forEach((f, i) => { for (const e of f.els) { if (still(i) && meta[e[0]].pinned) continue; let s = series.get(e[0]); if (!s) series.set(e[0], s = []); s.push({ i, t: f.t, x: e[1], y: e[2], w: e[3], h: e[4], rel: e[2] - f.sheetTop + (meta[e[0]].pg === after.top ? scrolled(i) : 0), o: e[5] }); } });
   for (const [id, s] of series) {
     if (!a.has(id) || s.length < 4) continue;
     if (meta[id].pg === 'screen' && !/status|map-btn|sh-/.test(meta[id].el)) continue;
@@ -396,6 +401,11 @@ async function openTrainFromMap(page) {
   return t;
 }
 const moreBtn = '#panel .panel-more';
+// (the card full or compact as the scene wants, whatever the scene before left: a card left full turned 'train less'
+// into a grow, More tapped as Fewer and then the act More again; the round's check, 2026-11-28)
+const isFull = p => p.evaluate(() => document.getElementById('panel').classList.contains('full'));
+const toFull = async (p) => { if (!(await isFull(p))) { await click(p, moreBtn); await settle(p); } await glided(p); };
+const toCompact = async (p) => { if (await isFull(p)) { await click(p, moreBtn); await settle(p); } };
 const T = [
   { name: 'menu open', setup: toRest, act: p => click(p, '#nav-button') },
   { name: 'menu close', setup: async (p) => { await toRest(p); await openMenu(p); }, act: p => click(p, '#nav-button') },
@@ -436,14 +446,14 @@ const T = [
       if (document.elementFromPoint(x, y)?.tagName === 'CANVAS' && !window.__map.queryRenderedFeatures([[x - 20, y - 20], [x + 20, y + 20]]).some(f => f.layer.type === 'symbol' || /train|station/.test(f.layer.id))) return { x, y }; } return null; });
       if (q) await p.mouse.click(q.x, q.y); } },
   { name: 'train from nothing', setup: async (p) => { await toRest(p); await resetView(p); p.__lone = await loneTrain(p); }, act: async (p) => { if (p.__lone) await p.mouse.click(p.__lone.x, p.__lone.y); } },
-  { name: 'train more', kind: 'grow', glide: true, setup: async (p) => { p.__t = await openTrainFromMap(p); }, act: p => click(p, moreBtn) },
-  { name: 'train less', kind: 'grow', setup: async (p) => { p.__t = await openTrainFromMap(p); await click(p, moreBtn); await settle(p); await glided(p); }, act: p => click(p, moreBtn) },
-  { name: 'train notes fold', kind: 'reveal', setup: async (p) => { p.__t = await openTrainFromMap(p); await click(p, moreBtn); await settle(p); }, act: p => click(p, '#panel .board-msgs-toggle') },
+  { name: 'train more', kind: 'grow', glide: true, setup: async (p) => { p.__t = await openTrainFromMap(p); await toCompact(p); }, act: p => click(p, moreBtn) },
+  { name: 'train less', kind: 'grow', glide: true, setup: async (p) => { p.__t = await openTrainFromMap(p); await toFull(p); }, act: p => click(p, moreBtn) },
+  { name: 'train notes fold', kind: 'reveal', setup: async (p) => { p.__t = await openTrainFromMap(p); await toFull(p); }, act: p => click(p, '#panel .board-msgs-toggle') },
   { name: 'train → train', setup: async (p) => { p.__t = await openTrainFromMap(p); p.__lone = p.__t && await loneTrain(p, p.__t.id); }, act: async (p) => { if (p.__lone) await p.mouse.click(p.__lone.x, p.__lone.y); } },
-  { name: 'train → station', setup: async (p) => { p.__t = await openTrainFromMap(p); await click(p, moreBtn); await settle(p); }, act: p => p.evaluate(() => { const r = [...document.querySelectorAll('#panel .tl-row[data-sig]')].find(e => e.offsetHeight); r?.click(); return Boolean(r); }) },
+  { name: 'train → station', setup: async (p) => { p.__t = await openTrainFromMap(p); await toFull(p); }, act: p => p.evaluate(() => { const r = [...document.querySelectorAll('#panel .tl-row[data-sig]')].find(e => e.offsetHeight); r?.click(); return Boolean(r); }) },
   // (reveal: on a computer a long train card scrolled down can slide down up to 70 px as the sheet grows back, its
   // scroll pulled in; known, TODO 73: only strays and pops count here for now)
-  { name: 'station → back to train', kind: 'reveal', setup: async (p) => { p.__t = await openTrainFromMap(p); await click(p, moreBtn); await settle(p); await p.evaluate(() => { const r = [...document.querySelectorAll('#panel .tl-row[data-sig]')].find(e => e.offsetHeight); r?.click(); }); await settle(p); }, act: esc },
+  { name: 'station → back to train', kind: 'reveal', setup: async (p) => { p.__t = await openTrainFromMap(p); await toFull(p); await p.evaluate(() => { const r = [...document.querySelectorAll('#panel .tl-row[data-sig]')].find(e => e.offsetHeight); r?.click(); }); await settle(p); }, act: esc },
   { name: 'station → train', setup: async (p) => { await toRest(p); await p.evaluate(() => window.__stack.open('station:Cst')); await until(p, () => Boolean(document.querySelector('#board .bd-row')), 20000); await settle(p); }, act: p => p.evaluate(() => { const r = [...document.querySelectorAll('#board .bd-row')].find(e => e.offsetHeight); r?.click(); return Boolean(r); }) },
   { name: 'station messages fold', live: true, kind: 'reveal', setup: async (p) => {
     await toRest(p);
