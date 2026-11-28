@@ -12,7 +12,7 @@
 // Pictures: shots/film/<size> <scene>.png (not in git). The scenes: SCENES below; add one for each new move.
 import { mkdirSync } from 'node:fs';
 import { launch, sleep, PHONE, CARD_HOUR, address } from './lib/browser.mjs';
-import { toRest, until, openMenu, openChip, openFromMenu, openTrainByNumber } from './lib/screen.mjs';
+import { toRest, until, openMenu, openChip, openFromMenu, openTrainByNumber, openSearch, typeSearch } from './lib/screen.mjs';
 
 const args = process.argv.slice(2), opt = k => (args.includes(k) ? args[args.indexOf(k) + 1] : null);
 const ONLY = opt('--only'), OUT = opt('--out') ?? 'shots/film', SLOW = Number(opt('--slow') ?? 1), FILES = opt('--files'), REPLAY = opt('--replay');
@@ -30,6 +30,12 @@ const emptyMap = p => p.evaluate(() => {
   }
   return null;
 });
+// 2021 searched, its row there to tap (the way not known's scenes: the opening alone is filmed)
+const searched2021 = async (p) => {
+  await toRest(p); await openSearch(p); await typeSearch(p, '2021');
+  await until(p, () => Boolean(document.querySelector('#search-results [data-go^="train:"]')) && !document.querySelector('#search-results .state.loading'), 8000);
+  await sleep(600);
+};
 const clickMap = async (p) => { const q = await emptyMap(p); if (q) await p.mouse.click(q.x, q.y); };
 const station = p => p.evaluate(() => window.__stack.open('station:Cst', { go: true, fromMap: true }));
 // A train's card at full with its status box (Läget), its messages open or shut: the first train in view that has one
@@ -95,7 +101,8 @@ const SCENES = [
   { name: 'train number change', only: '-handover', frames: 150, setup: handoverSetup, act: handoverAct, ms: 2500 },
   // (the way ahead not known, TODO 77: VR 2021 at 09:17 with Skövde taken out; the line dashed straight to Alingsås, the
   // card's box on the full card)
-  { name: 'way not known open', only: '-detour', frames: 80, setup: toRest, act: p => openTrainByNumber(p, '2021'), ms: 3000 },
+  { name: 'way not known open', only: '-detour', frames: 120, setup: searched2021,
+    act: p => p.evaluate(() => document.querySelector('#search-results [data-go^="train:"]')?.click()), ms: 4500 },
   { name: 'way not known full', only: '-detour', frames: 60, setup: async (p) => { await toRest(p); await openTrainByNumber(p, '2021'); await sleep(2500); },
     act: p => p.evaluate(() => document.querySelector('#panel .panel-more')?.click()), ms: 1600 },
   { name: 'way not known close', only: '-detour', frames: 60, setup: async (p) => { await toRest(p); await openTrainByNumber(p, '2021'); await sleep(2500); },

@@ -153,6 +153,7 @@ for (let T = t0; T <= end; T += UPDATE_MS) {
     if (STHLM && metres(p, SC) > 4000) continue;
     const dLine = distTo(o.f.path.coords, p), dBase = distTo(o.base.coords, p);
     // Left for real: lost and over LEFT_M off its line (src/route-overlay.js LEFT_M)
+    if (o.left) { o.leftMax = Math.max(o.leftMax ?? 0, dLine); o.leftLast = T; if (dLine <= ON_M && !o.back) o.back = T; }
     if (o.f.lost && dLine > LEFT_M && !o.left) {
       o.left = T; s.left = (s.left ?? 0) + 1;
       if (argv.includes('--lost')) console.log(`  LEFT ${id} ${new Date(T).toISOString().slice(11, 19)} at ${p.map(x => x.toFixed(4)).join(',')}, ${Math.round(dLine)} m off`);
@@ -176,6 +177,7 @@ const out = {
   lost: s.lost ?? 0, left: s.left ?? 0,
   updateMsMedian: +q(s.ms, 0.5).toFixed(3), updateMs99: +q(s.ms, 0.99).toFixed(2), updateMsMax: +q(s.ms, 1).toFixed(1),
 };
+if (argv.includes('--lost')) for (const [id, o] of open) if (o?.left) console.log(`  left ${id}: at most ${Math.round(o.leftMax)} m off its line, ${o.back ? `on it again after ${Math.round((o.back - o.left) / 1000)} s` : 'not on it again'}, seen ${Math.round((o.leftLast - o.left) / 1000)} s`);
 if (JSON_OUT) console.log(JSON.stringify(out));
 else {
   console.log(`${out.file}${STHLM ? ' (within 4 km of Stockholm C)' : ''}${only ? ` trains ${[...only].join(', ')}` : ''}: ${out.trains} trains, ${out.moments} train-seconds`);
