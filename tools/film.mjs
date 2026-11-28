@@ -105,6 +105,8 @@ const SCENES = [
   { name: 'filter → back', setup: async (p) => { await p.evaluate(() => document.querySelector('#line [data-ln^="filter-late"] .line-x')?.click()); await openFromMenu(p, 'filter'); await sleep(800); }, act: p => p.keyboard.press('Escape'), ms: 1300 },
   { name: 'menu → settings', setup: async (p) => { await toRest(p); await openMenu(p); }, act: p => p.click('#open-settings'), ms: 1300 },
   { name: 'settings → back', setup: async (p) => { await openFromMenu(p, 'settings'); await sleep(800); }, act: p => p.keyboard.press('Escape'), ms: 1300 },
+  // (a map tap: the page and the menu go, Home doesn't open the menu again; Max, 2026-11-28)
+  { name: 'settings → map click', setup: async (p) => { await openFromMenu(p, 'settings'); await sleep(800); }, act: clickMap, ms: 1500 },
   // (a station opened from the map: on a computer it opens tall, 2026-11-28, UI review question 6)
   { name: 'station open', setup: toRest, act: station, ms: 1600 },
   { name: 'station → map click', setup: async (p) => { await toRest(p); await station(p); await sleep(2000); }, act: clickMap },
@@ -138,6 +140,8 @@ const SCENES = [
   { name: 'rewind loading', files: true, setup: async (p) => { await dayOpen(p); }, act: p => p.evaluate(() => { const s = window.__day.state(); window.__day.seek(s.start + 5 * 60000); }), ms: 1500 },
   // (☰'s menu over the bar: Max, 2026-11-27, "Menu is hidden behind the rewind UI")
   { name: 'menu over rewind', files: true, setup: async (p) => { await dayOpen(p); }, act: p => p.click('#nav-button'), ms: 900 },
+  // (Rewind's × with the menu open: Rewind closes, the menu too; Max, 2026-11-28: "the x to close rewind doesnt work")
+  { name: 'rewind × with the menu open', files: true, setup: async (p) => { await dayOpen(p); await p.click('#nav-button'); await sleep(900); }, act: p => p.click('#day .day-x'), ms: 1200 },
   { name: 'rewind play', files: true, setup: async (p) => { await dayBack(p); await speedTo(p, 2); }, act: p => playClick(p), ms: 1500 },
   { name: 'rewind speed', files: true, setup: async (p) => { await dayBack(p); await speedTo(p, 1); await playClick(p); await sleep(800); await p.click('#day .day-mini-track'); await sleep(600); }, act: p => speedTo(p, 4), ms: 1200 },
   // (the compact row while it plays, and a tap on it: the whole bar back; Max, 2026-11-27: "Yes")

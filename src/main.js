@@ -131,7 +131,7 @@ const map = createMap('map', {
   // A plain tap on the map: ☰'s menu closes in the same tap, and the tap goes on to what is under it (src/stack.js R1, R2).
   onMapTap() {
     if (peek?.ate()) return true;   // (the finger lifted after a peek)
-    nav.close();
+    nav.dismiss();
     return false;
   },
   railData: { trv: () => netReady.then((n) => { if (!n) throw new Error('no rail network'); return n.toGeoJSON(); }) },
@@ -296,7 +296,7 @@ stack.onSearch((on) => {
   pageBar.follow(on ? document.getElementById('search-results') : stack.pageEl(stack.top()));
   chips.sync();
 });
-chips = createStartChips({ stack: () => stack, held: () => nav.shown, has: key => key !== 'dislist' || live,
+chips = createStartChips({ stack: () => stack, held: () => nav.shown, returning: () => nav.returning, has: key => key !== 'dislist' || live,
   counts: { dis: () => (live && disruptions.loaded ? start.disChip() : null), saved: () => start.savedCount() } });
 chips.sync();
 // Every row in the sheet is a door (data-go: the key it opens); a few do something else (data-act).

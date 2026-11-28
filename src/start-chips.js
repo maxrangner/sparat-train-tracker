@@ -24,7 +24,7 @@ import { swap } from './home.js';
 export const START_KEYS = ['dislist', 'saved', 'stats'];
 const CHIPS = { dislist: { icon: 'warning', word: 'disruptions' }, saved: { icon: 'star', word: 'mine' }, stats: { icon: 'bars', word: 'navStats' } };
 
-export function createStartChips({ stack, counts, held, has = () => true }) {
+export function createStartChips({ stack, counts, held, returning = () => false, has = () => true }) {
   const root = document.documentElement;
   const float = Object.assign(document.createElement('div'), { id: 'chips', className: 'sc-row' });
   float.setAttribute('role', 'group');
@@ -54,14 +54,18 @@ export function createStartChips({ stack, counts, held, has = () => true }) {
     draw();
     // (☰'s menu open: on a computer they stay where they are and the menu lies over them, Max, 2026-11-28: "The three
     // permanent pills disappear, and then reappear when menu is gone"; a phone's step aside as before)
-    const st = stack(), on = st.top() === 'home' && !st.searching && !(held() && !isWide());
+    // (a computer's, back on Home from a page ☰ opened: they wait while the menu waits under the sheet, then fade in under
+    // it; src/nav-menu.js returning)
+    const st = stack(), on = st.top() === 'home' && !st.searching && !(held() && (!isWide() || returning()));
     if (on !== shown) {
       shown = on;
       root.classList.toggle('chips-off', !on);
       float.inert = !on;
     }
     // (a chip's height and the 10 px over it; hidden the row takes no room)
-    const h = on ? (float.querySelector('.sc')?.offsetHeight ?? 0) + 10 : 0;
+    // (waiting for the menu, a computer's keep their room: the filter pills under them don't jump up and back)
+    const wait = !on && isWide() && st.top() === 'home' && !st.searching && returning();
+    const h = on || wait ? (float.querySelector('.sc')?.offsetHeight ?? 0) + 10 : 0;
     root.style.setProperty('--chips-h', `${h}px`);
     const low = isWide() ? 0 : h || room;   // (hidden: kept, the map's buttons stay where they stand at rest)
     if (low !== room) { room = low; stack()?.edgeChanged?.(); }
