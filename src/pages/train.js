@@ -267,7 +267,7 @@ export function createTrainPages(ctx) {
       const to = panel.openId && !trains.get(panel.openId) ? trains.handedTo(panel.openId) : null;
       if (!to) return;
       const stack = ctx.stack, wasFollowing = map.following, key = `train:${panel.openId}`;
-      if (stack.top() === key) stack.replace(`train:${to}`);
+      if (stack.top() === key) { route.handover(panel.openId, to); stack.replace(`train:${to}`); }
       else stack.close(key);
       if (!wasFollowing && panel.openId === to) { map.unfollow(); panel.setFollowing(false); }
     },

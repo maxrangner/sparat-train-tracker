@@ -4,6 +4,7 @@
 //
 // createRouteOverlay({ map, panel, trains, stations, net, netReady, netUrl, placeNow, drawnAt }) ->
 //   onSelect(id), onRoute(id, route): the card's (src/panel.js) selection and its route
+//   handover(from, to): the open trip goes on under its next internal number (its line stays)
 //   tick(ts, sel): each frame, the open train as drawn (sel): its line follows it, its progress moves on
 //   keep(), release(): while a train's page is covered its line stays (the camera may ride it to a station on it)
 //   clearUnlessOpen(): no card open: the line goes; pageOnTop(kind): a page came on top (only a train's and a
@@ -51,6 +52,7 @@ export function createRouteOverlay({ map, panel, trains, stations, net, netReady
   let last = null;    // { id, coords, sigs }: the line as last drawn, kept after its page is covered (the camera's ride)
   let kept = false;   // a train's page is being covered: its line stays
   let lastFollow = 0, lastProgress = 0, fullAsked = false;
+  let handedTo = null;   // the open train's trip just went on under this internal number: its card reopens, the line stays
 
   const clear = () => { map.setPath(null); map.setAbroad(null); map.setRouteStations(null); };
   async function cachedPath(places) {
@@ -70,7 +72,16 @@ export function createRouteOverlay({ map, panel, trains, stations, net, netReady
   }
 
   return {
+    // The trip goes on under another internal number (VR 2023 at Nässjö, 23007 -> 23006, 2026-11-28; src/pages/train.js
+    // handover): the line is the same trip's, so it stays as drawn while the card closes and reopens for the new number
+    // (it went and came back at each change) and follows the new number.
+    handover(from, to) {
+      if (shown?.id === from) { shown.id = to; handedTo = to; }
+      if (last?.id === from) last.id = to;
+    },
     onSelect(id) {
+      if (handedTo !== null && (id === null || id === handedTo)) { if (id) handedTo = null; return; }
+      handedTo = null;
       if (shown && shown.id !== id) { shown = null; if (!kept) clear(); }
       else if (!kept) map.setRouteStations(null);   // (the new train's come with its route)
     },
