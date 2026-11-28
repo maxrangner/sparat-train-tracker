@@ -70,20 +70,28 @@ export function createNavMenu({ stack, mapEl, onDay, onState = () => {} }) {
     // in the window.
     if (under + g + h <= innerHeight - 10) {
       side = 'below';
-      // (a computer at rest: the window from the box's bottom and over the sheet's layer, so the menu lies over the start
-      // chips that stay under the box (Max, 2026-11-28); still cut at the box, it comes out from under its bottom edge)
-      const over = isWide() && st.level === 0;
+      // (a computer at rest: the window over the sheet's layer, so the menu lies over the start chips that stay under the
+      // box (Max, 2026-11-28), with the box's own shape cut out of it, rounded corners and all, so it still comes out
+      // from under the box's rounded bottom edge. A straight cut at the box's bottom instead looked cut off by the bar
+      // (Max, 2026-11-28: "AGAIN back to being cut off by the search bar"); the window still starts below the box's top
+      // corners, so nothing of it shows at the box's top right as it slides back in. pc-check 6 tests both corners.)
+      const over = isWide() && st.level === 0, r = isWide() ? parseFloat(getComputedStyle(sheetEl).borderBottomRightRadius) || 0 : 0;
       winEl.classList.toggle('over', over);
-      const line = Math.round(over ? under : isWide() ? s.top + (parseFloat(getComputedStyle(sheetEl).borderBottomRightRadius) || 0) : under);
-      Object.assign(winEl.style, { top: `${line}px`, bottom: '0px', height: '' });
+      const line = Math.round(isWide() ? s.top + r : under);
+      Object.assign(winEl.style, { top: `${line}px`, bottom: '0px', height: '', clipPath: over ? boxOut(s.left, s.top - line, s.width, under - s.top, r) : '' });
       navEl.style.top = `${Math.round(under + g - line)}px`;
     } else {
       side = 'above';
       winEl.classList.remove('over');
-      Object.assign(winEl.style, { top: '0px', bottom: '', height: `${Math.round(s.top)}px` });
+      Object.assign(winEl.style, { top: '0px', bottom: '', height: `${Math.round(s.top)}px`, clipPath: '' });
       navEl.style.top = `${Math.round(Math.max(10, s.top - g - h))}px`;
     }
   }
+  // The whole screen less a rounded box (x, y, w, h, corner r; in the window's own numbers): the window's clip-path
+  const boxOut = (x, y, w, h, r) => {
+    const R = Math.min(r, w / 2, h / 2), b = y + h, e = x + w;
+    return `path(evenodd, 'M0 -10000 H${innerWidth} V${innerHeight + 10000} H0 Z M${x + R} ${y} H${e - R} A${R} ${R} 0 0 1 ${e} ${y + R} V${b - R} A${R} ${R} 0 0 1 ${e - R} ${b} H${x + R} A${R} ${R} 0 0 1 ${x} ${b - R} V${y + R} A${R} ${R} 0 0 1 ${x + R} ${y} Z')`;
+  };
   // (out from behind the box and back behind it: the card lies under the sheet (src/css/menu.css) and moves its whole
   // height plus the gap, so it shows in the gap as it goes (Max, 2026-11-25: "Menu should go all the way behind the search
   // bar"); its window cuts it at the box's line, above)
