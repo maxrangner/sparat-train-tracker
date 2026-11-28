@@ -29,6 +29,10 @@
   .day-speed::-moz-range-thumb { width: 20px; height: 20px; border-radius: 50%; background: var(--card); border: 3px solid var(--accent); box-sizing: border-box; }
   .day-rate { flex: none; min-width: 42px; color: var(--ink); font: 700 13.5px var(--font); font-variant-numeric: tabular-nums; }
   .day-x { flex: none; width: 32px; height: 32px; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--hover); color: var(--muted); cursor: pointer; }
+  /* Trails on/off (Max, 2026-11-28: "a toggle feature: trails", in the Rewind bar): on in the accent */
+  .day-trails { flex: none; height: 32px; display: inline-flex; align-items: center; gap: 5px; padding: 0 12px 0 9px; border: 0; border-radius: 16px; background: var(--hover); color: var(--muted); font: 700 13px var(--font); cursor: pointer; }
+  .day-trails.on { background: var(--accent); color: var(--accent-ink); }
+  .day-trails:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .day-track-row { display: flex; align-items: stretch; gap: 8px; }
   .day-track { position: relative; flex: 1; min-width: 0; height: 46px; border-radius: 10px; background: color-mix(in srgb, var(--hover) 70%, transparent); cursor: ew-resize; touch-action: none; }
   .day-track:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -63,30 +67,34 @@
     font: 700 13.5px/1 var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; }
   .day-past #status { visibility: hidden; }
   .sheet-high #day-clock { opacity: 0; }
-  #day-bubble { position: fixed; z-index: 4; left: 0; top: 0; pointer-events: none; padding: 6px 10px 6px; border-radius: 12px; background: var(--card); color: var(--ink);
+  .day-bubble { position: fixed; z-index: 4; left: 0; top: 0; pointer-events: none; padding: 6px 10px 6px; border-radius: 12px; background: var(--card); color: var(--ink);
     box-shadow: var(--shadow-s), 0 0 0 2px var(--accent); font: 600 12.5px/1.25 var(--font); font-variant-numeric: tabular-nums; white-space: nowrap; text-align: center; }
   /* Its arrow on the side towards the train (s-down: the bubble under it, s-up over it, s-right / s-left beside it;
      src/day-view.js placeBubble), where the train is along that side (--ax) */
-  #day-bubble::after { content: ''; position: absolute; left: var(--ax, 50%); bottom: -5px; width: 10px; height: 10px; margin-left: -5px; background: var(--card); transform: rotate(45deg);
+  .day-bubble::after { content: ''; position: absolute; left: var(--ax, 50%); bottom: -5px; width: 10px; height: 10px; margin-left: -5px; background: var(--card); transform: rotate(45deg);
     box-shadow: 2px 2px 0 0 var(--accent); border-radius: 0 0 2px 0; }
-  #day-bubble.s-down::after { bottom: auto; top: -5px; box-shadow: -2px -2px 0 0 var(--accent); border-radius: 2px 0 0 0; }
-  #day-bubble.s-right::after, #day-bubble.s-left::after { bottom: auto; top: 50%; margin: -5px 0 0; }
-  #day-bubble.s-right::after { left: -5px; box-shadow: -2px 2px 0 0 var(--accent); border-radius: 0 0 0 2px; }
-  #day-bubble.s-left::after { left: auto; right: -5px; box-shadow: 2px -2px 0 0 var(--accent); border-radius: 0 2px 0 0; }
-  #day-bubble .db-row { display: flex; align-items: baseline; justify-content: center; gap: 6px; }
-  #day-bubble .co { color: var(--muted); font-size: 11.5px; }
-  #day-bubble b { font-weight: 800; font-size: 14px; }
-  #day-bubble .m.ontime { color: var(--t-ontime); } #day-bubble .m.some { color: var(--t-some); } #day-bubble .m.late { color: var(--t-late); } #day-bubble .m.unknown { color: var(--t-unknown); }
-  #day-bubble .db-ends { margin-top: 1px; color: var(--ink); font-size: 12px; font-weight: 650; }
-  #day-bubble small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; font-weight: 600; }
-  #day-bubble .db-more { color: var(--muted); font-size: 11.5px; }
-  #day-bubble button { pointer-events: auto; }
-  #day-bubble .db-pick { width: 100%; min-height: 32px; padding: 2px 4px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; cursor: pointer; align-items: center; }
-  #day-bubble .db-pick:active { background: var(--hover); }
+  .day-bubble.s-down::after { bottom: auto; top: -5px; box-shadow: -2px -2px 0 0 var(--accent); border-radius: 2px 0 0 0; }
+  .day-bubble.s-right::after, .day-bubble.s-left::after { bottom: auto; top: 50%; margin: -5px 0 0; }
+  .day-bubble.s-right::after { left: -5px; box-shadow: -2px 2px 0 0 var(--accent); border-radius: 0 0 0 2px; }
+  .day-bubble.s-left::after { left: auto; right: -5px; box-shadow: 2px -2px 0 0 var(--accent); border-radius: 0 2px 0 0; }
+  .day-bubble .db-row { display: flex; align-items: baseline; justify-content: center; gap: 6px; }
+  .day-bubble .co { color: var(--muted); font-size: 11.5px; }
+  .day-bubble b { font-weight: 800; font-size: 14px; }
+  .day-bubble .m.ontime { color: var(--t-ontime); } .day-bubble .m.some { color: var(--t-some); } .day-bubble .m.late { color: var(--t-late); } .day-bubble .m.unknown { color: var(--t-unknown); }
+  .day-bubble .db-ends { margin-top: 1px; color: var(--ink); font-size: 12px; font-weight: 650; }
+  /* (a station tapped at an earlier moment: its name, and that its board is live only; src/day-view.js station) */
+  #day-station .db-ends { font-size: 13px; font-weight: 750; }
+  .day-bubble small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; font-weight: 600; }
+  .day-bubble .db-more { color: var(--muted); font-size: 11.5px; }
+  .day-bubble button { pointer-events: auto; }
+  .day-bubble .db-pick { width: 100%; min-height: 32px; padding: 2px 4px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; cursor: pointer; align-items: center; }
+  .day-bubble .db-pick:active { background: var(--hover); }
   /* (the picked train's own label: the bubble over it says it) */
   .day-past .sel-label { display: none; }
   .only-live { display: grid; gap: 12px; justify-items: start; padding: 6px 2px; }
   .only-live p { margin: 0; font-size: 16px; font-weight: 650; }
+  .only-live-row { display: flex; flex-wrap: wrap; gap: 8px; }
+  .only-live .only-live-stay { background: var(--hover); color: var(--ink); }
   .only-live button { min-height: 44px; padding: 0 18px; border: 0; border-radius: 22px; background: var(--accent); color: var(--accent-ink); font: 700 15px var(--font); cursor: pointer; }
 
   /* A computer: inside the search card, right under the search box, on every page (src/day.js moves it into the

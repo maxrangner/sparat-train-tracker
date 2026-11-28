@@ -3,11 +3,12 @@
 // src/home.js, src/stats-page.js). Home's cards until the start chips (Max's pick C, 2026-11-25); since then the same
 // titles on the pages they went to: Filter (☰), Sparade and Statistik (chips), Störningar's on its chip
 // (src/start-chips.js). On the replay (CARD_HOUR), a computer's screen, Swedish:
-// - every card's title has its icon (Filter, Sparade, Sverige just nu and Statistik's cards, Mest sena; the data line
+// - every card's title has its icon (Filter, Sverige just nu and Statistik's cards, Mest sena; the data line
 //   too), and the same titles have theirs in English;
 // - the colours: Punktlighet's in the on-time colour, Inställda's and Mest sena's in the late colour;
 // - the numbers: Filter none with nothing picked, 1 with a company picked, 2 with a lateness colour lit too, none again
-//   when both let go; Sparade none with nothing saved, 1 with a saved trip (its chip the same); Mest sena "+N", N the
+//   when both let go; Sparade has no title of its own since 2026-11-28 (Max, UI review fix 6: plain like Störningar),
+//   its chip none with nothing saved, 1 with a saved trip; Mest sena "+N", N the
 //   most late train's minutes in its list;
 // - a title stays the same element while nothing in it changes (it is not drawn again each second).
 // Live (Störningar is live only): its chip's number is every disruption, as its list holds them (the problems and the
@@ -20,7 +21,7 @@ import { waitForMap, until, toRest, openChip, openFromMenu, openDisruptions, pag
 let failed = 0;
 const ok = (good, what) => { console.log(`${good ? 'ok  ' : 'FAIL'} ${what}`); if (!good) failed++; };
 const PC = { width: 1400, height: 900, deviceScaleFactor: 1 };
-const KEYS = ['filter', 'saved', 'sweden', 'driven', 'cancelled', 'punctuality', 'kinds', 'companies', 'mostLate', 'fastest', 'busiest', 'fun'];
+const KEYS = ['filter', 'sweden', 'driven', 'cancelled', 'punctuality', 'kinds', 'companies', 'mostLate', 'fastest', 'busiest', 'fun'];
 
 // In the page: a start page's titles by what they are (found by their place, not their words), each with its icon,
 // colour, number; null for what that page doesn't hold.
@@ -83,18 +84,14 @@ try {
     `colours: Punktlighet ${s.punctuality?.colour} (on time ${s.colours.ontime}), Inställda ${s.cancelled?.colour} and Mest sena ${s.mostLate?.colour} (late ${s.colours.late})`);
   ok(s.filter?.n === null, `Filter with nothing picked: no number (${s.filter?.n ?? 'none'})`);
   const sc0 = await chipN(page, 'saved');
-  ok(s.saved?.n === null && sc0 === null, `Sparade with nothing saved: no number (its title ${s.saved?.n ?? 'none'}, its chip ${sc0 ?? 'none'})`);
+  ok(!s.saved && sc0 === null, `Sparade with nothing saved: no title of its own (${s.saved ? 'one' : 'none'}), its chip no number (${sc0 ?? 'none'})`);
   ok(s.mostLateTop === null ? s.mostLate?.n === null : s.mostLate?.n === `+${s.mostLateTop}`, `Mest sena: "${s.mostLate?.n}" (its list's most late: ${s.mostLateTop === null ? 'none' : `+${s.mostLateTop}`})`);
 
   // not drawn again each second: the same elements a while later (Statistik open; then Sparade's)
   await page.evaluate((st) => { const h = document.querySelector(st); window.__keep = [h.querySelector('.home-stats > h3.big'), h.querySelector('.st-punct > .st-lbl')]; }, pageSel('stats'));
   await sleep(3500);
   const kept = await page.evaluate(() => window.__keep.map(e => Boolean(e?.isConnected)));
-  await openChip(page, 'saved');
-  await page.evaluate((sv) => { window.__keep = [document.querySelector(sv)?.querySelector('.add-row, [data-saved], .empty')?.closest('.sec')?.querySelector('h4.lab')]; }, pageSel('saved'));
-  await sleep(3500);
-  kept.push(...await page.evaluate(() => window.__keep.map(e => Boolean(e?.isConnected))));
-  ok(kept.every(Boolean), `titles not drawn again while nothing in them changed (Sverige just nu, Punktlighet, Sparade: ${kept.join(', ')})`);
+  ok(kept.every(Boolean), `titles not drawn again while nothing in them changed (Sverige just nu, Punktlighet: ${kept.join(', ')})`);
 
   // Filter's number follows what is picked (the Filter page stays open)
   await toRest(page);
@@ -121,7 +118,7 @@ try {
   s = await page.evaluate(titles, pageSel('saved'));
   await toRest(page);
   const sc1 = await chipN(page, 'saved');
-  ok(s.saved?.n === '1' && sc1 === '1', `Sparade with a saved trip: its title "${s.saved?.n ?? 'none'}", its chip "${sc1 ?? 'none'}" (want 1)`);
+  ok(!s.saved && sc1 === '1', `Sparade with a saved trip: no title of its own (${s.saved ? 'one' : 'none'}), its chip "${sc1 ?? 'none'}" (want 1)`);
   await page.evaluate(() => localStorage.removeItem('favourites'));
   if (page.errors.length) ok(false, `page errors: ${page.errors.slice(0, 3).join(' | ')}`);
   await page.close();

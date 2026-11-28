@@ -29,6 +29,7 @@ const PATHS = {
   eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',   // a group's "Show only" (2026-11-22)
   day: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.2 2"/>',   // ☰ → The day (2026-11-22)
   // My trains, share (2026-11-23): a trip (two places joined), a change (two arrows), +, share (out of a box).
+  trail: '<circle cx="17.5" cy="6.5" r="3"/><path d="M14.8 9.2 5 19M11.5 7 7 11.5M17 12.5 12.5 17"/>',   // Rewind's trails (2026-11-28)
   trip: '<circle cx="6" cy="6" r="2.4"/><circle cx="18" cy="18" r="2.4"/><path d="M8.4 6H15a3 3 0 0 1 0 6H9a3 3 0 0 0 0 6h6.6"/>',
   change: '<path d="M4 8h14l-3.5-3.5M20 16H6l3.5 3.5"/>',
   plus: '<path d="M12 5v14M5 12h14"/>',

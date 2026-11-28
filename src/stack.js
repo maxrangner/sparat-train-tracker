@@ -699,6 +699,9 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   // A drag's click is no tap (the handle's tap: pointerEnd); on the page at low, a tap raises it to half.
   sheet.addEventListener('click', (e) => {
     if (performance.now() < eatUntil) { e.preventDefault(); e.stopPropagation(); return; }
+    // (Rewind's bar in a computer's sheet: its buttons work, the menu closes; its × did nothing with the menu open: Max,
+    // 2026-11-28, "When rewind is activated and menu is open, the x to close rewind doesnt work")
+    if (frozen && e.target.closest('#day')) { dismissFrozen?.({ now: true }); return; }
     if (frozen && !e.target.closest('.sh-search')) { e.preventDefault(); e.stopPropagation(); if (e.target.closest('.sh-grab')) dismissFrozen?.(); return; }
     if (e.target.closest('.sh-grab')) return;
     if (idx === 0 && e.target.closest('.pg') && !e.target.closest('button, a, input, [role="button"]')) setIndex(1);

@@ -70,6 +70,7 @@ import { createPeek } from './peek.js';
 import { createShopWindow } from './shop-window.js';
 import { sharedNumber, dropShared } from './share.js';
 import { startCount } from './count.js';
+import { reduceMotion } from './motion.js';
 
 // ---- Where the data comes from: #replay=<name> plays a recording (data/positions-<name>.jsonl; the page's clock runs
 // from its start); the public page reads the fetcher's files (VITE_DATA_URL; the dev page also #files=<address>, only
@@ -131,7 +132,7 @@ const map = createMap('map', {
   // A plain tap on the map: ☰'s menu closes in the same tap, and the tap goes on to what is under it (src/stack.js R1, R2).
   onMapTap() {
     if (peek?.ate()) return true;   // (the finger lifted after a peek)
-    nav.close();
+    nav.dismiss();
     return false;
   },
   railData: { trv: () => netReady.then((n) => { if (!n) throw new Error('no rail network'); return n.toGeoJSON(); }) },
@@ -146,7 +147,7 @@ const map = createMap('map', {
     if (trainPages.open(id, { fromMap: true })) return;
     stack.mapTap();
   },
-  onStationTap(sig) { stationPages.open(sig, { fromMap: true }); },
+  onStationTap(sig) { if (!day.station(sig)) stationPages.open(sig, { fromMap: true }); },   // (at an earlier moment: a bubble, src/day.js)
   onDisruptionTap(id) { disPages.open(id, { fromMap: true }); },
   onGroupTap(list) { if (day.past) day.bubble(list.map(x => x.id)); else picker.show(list, { fromMap: true }); },
 });
@@ -157,7 +158,21 @@ const stations = createStationList({ routes, map });
 const follow = id => map.follow(() => frame.placeNow(id), () => panel.setFollowing(false));   // (gone or dragged off: following stops)
 const panel = createPanel(panelEl, {
   stationName: stations.name,
-  onMore: full => stack.setLevel(full ? 2 : 1),   // ("All stops" raises the sheet)
+  onMore: full => {   // ("All stops" raises the sheet)
+    // "Fewer" with the card scrolled down (its glide to the train's place, src/panel.js toNext): the page glides back
+    // to its top first, then the sheet goes down. The compact look came at once and the scrolled list was gone in one
+    // frame (the round's check, 2026-11-28). Only this button: in the sheet itself the wait broke a finger's pull down.
+    const pg = full || reduceMotion() ? null : panelEl.closest('.pg'), key = stack.top();
+    if (!pg || pg.scrollTop <= 1) return stack.setLevel(full ? 2 : 1);
+    pg.scrollTo({ top: 0, behavior: 'smooth' });
+    const t0 = performance.now();
+    const wait = () => {
+      if (stack.top() !== key || stack.level !== 2) return;   // (the page went or the sheet moved meanwhile)
+      if (pg.scrollTop <= 1 || performance.now() - t0 > 900) stack.setLevel(1); else requestAnimationFrame(wait);
+    };
+    requestAnimationFrame(wait);
+  },
+  settled: () => stack?.whenSettled() ?? Promise.resolve(),   // (the sheet has stopped gliding)
   onFold: (open, box) => (open ? stack.reveal(box) : stack.unreveal()),   // (its messages shown at once)
   onStop: sig => stationPages.open(sig),
   extra: id => trainPages.extras(id),
@@ -204,7 +219,8 @@ const about = createAbout({ map, panel, trains, lateness, mode: modeName, debugA
 
 // ---- ☰'s menu, The day, the way back ----
 const day = createDay({ map, panel, panelEl, stack: () => stack, frame, feeds: () => feeds, net: () => net, fromFiles, now, drawDelay: DRAW_DELAY_MS,
-  buzz, openTrain: id => trainPages.open(id), stationName: sig => stations.name(sig) });
+  buzz, openTrain: id => trainPages.open(id), stationName: sig => stations.name(sig),
+  stationAt: (sig) => { const st = stations.get(sig); return st ? stations.shownAt(st) : null; } });
 const nav = createNavMenu({ stack: () => stack, mapEl, onDay: () => day.toggle(), onState: () => chips?.sync() });
 const back = createBack({ nav, day, stack: () => stack });
 
@@ -223,7 +239,7 @@ const pageData = {
   snapshot, filter, still: STAND_SPEED,
   reveal: el => stack.reveal(el), unreveal: () => stack.unreveal(),
   // the lateness bar's colour: a filter with its pill, held on every page
-  legend: { get: () => filter.late, set: (k) => { filter.setLate(filter.late === k ? null : k); start.redraw(); } },
+  legend: { get: () => filter.lates, set: (k) => { filter.toggle('late', k); start.redraw(); } },
   statsActions: {
     openTrain: id => trainPages.open(id, { go: true }),
     openStation: sig => stationPages.open(sig, { go: true }),
@@ -297,7 +313,7 @@ stack.onSearch((on) => {
   pageBar.follow(on ? document.getElementById('search-results') : stack.pageEl(stack.top()));
   chips.sync();
 });
-chips = createStartChips({ stack: () => stack, held: () => nav.shown, has: key => key !== 'dislist' || live,
+chips = createStartChips({ stack: () => stack, held: () => nav.shown, returning: () => nav.returning, has: key => key !== 'dislist' || live,
   counts: { dis: () => (live && disruptions.loaded ? start.disChip() : null), saved: () => start.savedCount() } });
 chips.sync();
 // Every row in the sheet is a door (data-go: the key it opens); a few do something else (data-act).

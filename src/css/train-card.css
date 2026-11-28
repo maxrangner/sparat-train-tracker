@@ -30,9 +30,8 @@
   .ph-arr { flex: none; color: var(--muted); font-size: 18px; font-weight: 800; line-height: 1; }
   .ph-pill { min-width: 0; padding: 3px 10px; border-radius: 9px; background: var(--accent); color: var(--accent-ink); font-size: 15px; font-weight: 800; line-height: 20px;
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis; box-sizing: border-box; }
-  /* (at full Follow is its arrow alone, so the company's name isn't cut, "SJ Snabb…") */
-  #sheet[data-page="train"][data-h="2"] #panel .sh-follow { width: 40px; padding: 0; justify-content: center; }
-  #sheet[data-page="train"][data-h="2"] #panel .sh-follow span { display: none; }
+  /* (at full Follow keeps its word, "Följer" (Max, 2026-11-28, UI review fix 2); it was its arrow alone there so the
+     company's name wasn't cut, "SJ Snabb…": the name shrinks first, see .panel-sub) */
 
   /* What shows when: compact, full, "i". Share only on the full card (Max, 2026-11-25); its place in the row given up
      (display: contents), so a share going shrinks away where it was (src/pages/train.js glideHead). */
