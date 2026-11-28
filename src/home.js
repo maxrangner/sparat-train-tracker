@@ -271,7 +271,7 @@ function filterPage(d) {
     const words = { ontime: t('onTime'), some: t('stKeySome'), late: t('stKeyLate'), unknown: t('stNoNews') };
     // (the words on the pills: "I tid", and which minutes the yellow and red hold (Max, 2026-11-28, UI review fix 1:
     // they showed only a count; "make sure the minutes and n trains dont melt together": light words, bold count)
-    const short = { ontime: words.ontime, some: '+3–5 min', late: '+6 min' };
+    const short = { ontime: words.ontime, some: '+3–5', late: '+6' };
     // (no line of words over it since 2026-11-24, Max: 'Remove the "just nu tryck..." line'; a lit colour shows as its pill)
     return `<div class="lg"${on ? ' data-on' : ''}>${LG.filter(k => c[k] > 0).map(k => `<button type="button" class="lg-p t-${k}${on === k ? ' on' : ''}" ` +
       `style="flex-grow:${c[k]}" data-legend="${k}" aria-pressed="${on === k}" aria-label="${esc(`${c[k]} · ${words[k]}`)}"><i></i>` +
