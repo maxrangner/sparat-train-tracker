@@ -67,24 +67,39 @@ try {
   } else notes.push('far out: no train on its own to tap: not checked');
 
   // ---- Close in: the page's "N trains" bubbles ----
-  await page.evaluate(() => window.__map.jumpTo({ center: [18.06, 59.33], zoom: 12.5 }));
+  // (every "N trains" bubble on screen tried, at three zooms: since 2026-11-28 groups close in are fewer, only trains
+  // whose bubbles can't each find room)
+  let near = null;
+  for (const z of [12.5, 12, 11.5]) {
+  await page.evaluate((z) => window.__map.jumpTo({ center: [18.06, 59.33], zoom: z }), z);
   await sleep(3500);
-  const near = await page.evaluate(() => {
-    const b = document.querySelector('.near-label.group');
-    if (!b) return null;
+  near = await page.evaluate(() => {
+   let seen = 0;
+   for (const b of document.querySelectorAll('.near-label.group')) {
+    seen++;
     const n = parseInt(b.textContent, 10), r = b.getBoundingClientRect(), box = window.__map.getContainer().getBoundingClientRect();
     // The group's trains are next to its bubble: 16 px above it (src/map.js LABEL_DY), below it when it is above them
     // ('up'), 22 px to its left or right when it is beside them (SIDE_DX): the nearest dot there.
     const c = b.classList, mx = (r.left + r.right) / 2, my = (r.top + r.bottom) / 2;
     const x = (c.contains('right') ? r.left - 22 : c.contains('left') ? r.right + 22 : mx) - box.left;
     const y = (c.contains('up') ? r.bottom + 16 : c.contains('right') || c.contains('left') ? my : r.top - 16) - box.top;
-    const m = window.__map, dot = m.queryRenderedFeatures([[x - 30, y - 30], [x + 30, y + 30]], { layers: ['train-dots'] })[0];
-    if (!dot) return { n, none: true };
+    // (the nearest dot there that has no bubble of its own: since 2026-11-28 a train with room keeps its own bubble
+    // right beside a group, and a tap on it rightly opens its card; the round's check, 2549 by Stockholm C)
+    const own = new Set([...document.querySelectorAll('.near-label:not(.group):not(.hover) b')].map(e => e.textContent.trim()));
+    const m = window.__map, dot = m.queryRenderedFeatures([[x - 30, y - 30], [x + 30, y + 30]], { layers: ['train-dots'] })
+      .filter(f => !own.has(String(window.__trains.get(f.properties.id)?.number ?? '')))
+      .map(f => ({ f, d: Math.hypot(m.project(f.geometry.coordinates).x - x, m.project(f.geometry.coordinates).y - y) }))
+      .sort((a, b) => a.d - b.d)[0]?.f;
+    if (!dot) continue;
     const q = m.project(dot.geometry.coordinates);
     m.fire('click', { point: q, lngLat: m.unproject(q), originalEvent: new MouseEvent('click') });
     return { n };
+   }
+   return seen ? { n: seen, none: true } : null;
   });
-  if (!near || near.none) notes.push(`close in: no "N trains" bubble with a dot to tap at Stockholm C: not checked`);
+  if (near && !near.none) break;
+  }
+  if (!near || near.none) notes.push(`close in: no "N trains" bubble with a dot to tap at Stockholm C (zoom 12.5, 12, 11.5): not checked`);
   else {
     await sleep(1500);
     const s = await state();
@@ -104,18 +119,49 @@ try {
     if (await rush.evaluate(() => (window.__trains?.count ?? 0) > 0 && Boolean(window.__map?.getLayer('trains-3d'))).catch(() => false)) break;
   }
   await sleep(2000);
-  let looks = 0, over = 0, beside = 0;
+  // (and no bubble on another: Max, 2026-11-28, UI review picture 2, "3900 7919 2 tåg" on top of each other; trains
+  // 40-100 px apart each had a bubble that avoided the names but not the other bubbles)
+  let looks = 0, over = 0, beside = 0, onEach = 0, pairs = 0;
   for (let i = 0; i < 20; i++, await sleep(500)) {
     const r = await rush.evaluate(() => {
       const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
       const names = [...document.querySelectorAll('.station-name')].map(n => n.getBoundingClientRect());
-      return [...document.querySelectorAll('.near-label:not(.out)')].map(b => ({ over: names.some(n => hit(b.getBoundingClientRect(), n)),
-        beside: b.classList.contains('right') || b.classList.contains('left') }));
+      const bubbles = [...document.querySelectorAll('.near-label:not(.out)')].filter(b => !b.classList.contains('hover'));
+      const boxes = bubbles.map(b => b.getBoundingClientRect()).filter(b => b.width > 0);
+      let on = 0, n = 0;
+      for (let a = 0; a < boxes.length; a++) for (let c = a + 1; c < boxes.length; c++) { n++; if (hit(boxes[a], boxes[c])) on++; }
+      return { list: bubbles.map(b => ({ over: names.some(n => hit(b.getBoundingClientRect(), n)), beside: b.classList.contains('right') || b.classList.contains('left') })), on, n };
     });
-    for (const b of r) { looks++; over += b.over; beside += b.beside; }
+    for (const b of r.list) { looks++; over += b.over; beside += b.beside; }
+    onEach += r.on; pairs += r.n;
   }
   expect(looks > 0 && over === 0, `close in at Stockholm C (rush 07:01): bubbles over a station's name ${over} of ${looks} looks (${beside} beside their trains)`);
-  expect(!rushErrors.length, `page errors (rush): ${rushErrors.slice(0, 3).join(' | ') || 'none'}`);
+  // (the overlaps come and go as the trains move: 32 views of the rush, Stockholm, Malmö, Göteborg and Uppsala at four
+  // zooms, three looks each; before the fix a scan found them at zoom 13.2 by Stockholm C)
+  const views = [];
+  for (const [lat, lon] of [[59.3308, 18.0585], [59.32, 18.06], [59.345, 18.04], [59.37, 18.01], [59.30, 18.05], [55.609, 13.0], [57.709, 11.973], [59.858, 17.646]])
+    for (const z of [12.6, 13.2, 13.8, 14.4]) views.push([z, lat, lon]);
+  for (const [z, lat, lon] of views) {
+   await rush.evaluate((v) => window.__map.jumpTo({ zoom: v[0], center: [v[2], v[1]] }), [z, lat, lon]);
+   await sleep(400);
+   for (let i = 0; i < 3; i++, await sleep(400)) {
+    const r = await rush.evaluate(() => {
+      const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+      const boxes = [...document.querySelectorAll('.near-label:not(.out)')].filter(b => !b.classList.contains('hover')).map(b => b.getBoundingClientRect()).filter(b => b.width > 0);
+      let on = 0, n = 0;
+      for (let a = 0; a < boxes.length; a++) for (let c = a + 1; c < boxes.length; c++) { n++; if (hit(boxes[a], boxes[c])) on++; }
+      return { on, n };
+    });
+    onEach += r.on; pairs += r.n;
+   }
+  }
+  expect(onEach === 0, `close in (rush 07:01, Stockholm C at zoom 14, then 32 views of four cities): bubbles on top of each other ${onEach} of ${pairs} pairs looked at`);
+  // (two trains side by side at Stockholm City with room for both bubbles: each its own, no "2 trains"; Max, 2026-11-28:
+  // "A lot of times it looks like there is plenty of room to show all labels")
+  await rush.evaluate(() => window.__map.jumpTo({ zoom: 15, center: [18.0585, 59.3308] })); await sleep(1500);
+  const city = await rush.evaluate(() => { const ls = [...document.querySelectorAll('.near-label:not(.out)')]; return { groups: ls.filter(l => l.classList.contains('group')).length, own: ls.filter(l => !l.classList.contains('group')).length }; });
+  expect(city.groups === 0 && city.own >= 2, `close in at Stockholm City (rush 07:01, zoom 15): ${city.own} bubbles of their own, ${city.groups} "N trains" (want 2+ and 0: room for both)`);
+  expect(!rushErrors.length, `page errors (rush):${rushErrors.slice(0, 3).join(' | ') || 'none'}`);
 } finally { await browser.close(); }
 
 for (const n of notes) console.log(`  ok   ${n}`);

@@ -53,6 +53,25 @@ async function trainWithStatus(p, open) {
   return false;
 }
 
+// A train's card well into its trip (its place below the shown edge at full: More then glides down to it, Max, 2026-11-28):
+// the train in view with the most stops behind it
+async function trainMidTrip(p) {
+  // (from the train list, not the map's dots: close in the trains are 3D models, no dots to ask)
+  const nums = await p.evaluate(() => [...new Set(window.__trains.reports().map(x => String(x?.number ?? '')).filter(Boolean))].slice(0, 12));
+  let best = null;
+  for (const n of nums) {
+    await toRest(p);
+    if (!(await openTrainByNumber(p, n))) continue;
+    await sleep(800 * SLOW);
+    const behind = await p.evaluate(() => { const rows = [...document.querySelectorAll('#panel .tl-row, #panel .tl-now')], i = rows.findIndex(r => r.matches('.tl-now, .next')); return i; });
+    if (!best || behind > best.behind) best = { n, behind };
+    if (behind >= 8) return true;
+  }
+  if (!best) return false;
+  await toRest(p);
+  return openTrainByNumber(p, best.n);
+}
+
 // Rewind (☰ → Rewind; Max, 2026-11-27): open, at an earlier moment (30 min back, paused), a train picked there
 const dayOpen = async (p) => {
   await toRest(p);
@@ -113,13 +132,20 @@ const SCENES = [
   { name: 'menu → filter', setup: async (p) => { await toRest(p); await openMenu(p); }, act: p => p.click('#open-filter'), ms: 1300 },
   { name: 'filter more', setup: async (p) => { await openFromMenu(p, 'filter'); await until(p, () => Boolean(document.querySelector('#sheet [data-act="comore"]:not([hidden])')), 20000); await sleep(600 * SLOW); }, act: p => p.evaluate(() => document.querySelector('#sheet [data-act="comore"]').click()), ms: 1500 },
   { name: 'filter fewer', setup: async (p) => { await openFromMenu(p, 'filter'); await until(p, () => Boolean(document.querySelector('#sheet [data-act="comore"]:not([hidden])')), 20000); await sleep(600); await p.evaluate(() => document.querySelector('#sheet [data-act="comore"]').click()); await sleep(1500 * SLOW); }, act: p => p.evaluate(() => document.querySelector('#sheet [data-act="comore"]').click()), ms: 1500 },
-  { name: 'filter → back', setup: async (p) => { await openFromMenu(p, 'filter'); await sleep(800); }, act: p => p.keyboard.press('Escape'), ms: 1300 },
+  // (a lateness lit, back on the map: its pill above the bar in that lateness's colour; Max, 2026-11-28)
+  { name: 'filter late → map', setup: async (p) => { await openFromMenu(p, 'filter'); await sleep(800); await p.evaluate(() => document.querySelector('#sheet .lg-p.t-late, #sheet .lg-p.t-some')?.click()); await sleep(800 * SLOW); }, act: p => p.keyboard.press('Escape'), ms: 1300 },
+  { name: 'filter → back', setup: async (p) => { await p.evaluate(() => document.querySelector('#line [data-ln^="filter-late"] .line-x')?.click()); await openFromMenu(p, 'filter'); await sleep(800); }, act: p => p.keyboard.press('Escape'), ms: 1300 },
   { name: 'menu → settings', setup: async (p) => { await toRest(p); await openMenu(p); }, act: p => p.click('#open-settings'), ms: 1300 },
   { name: 'settings → back', setup: async (p) => { await openFromMenu(p, 'settings'); await sleep(800); }, act: p => p.keyboard.press('Escape'), ms: 1300 },
+  // (a map tap: the page and the menu go, Home doesn't open the menu again; Max, 2026-11-28)
+  { name: 'settings → map click', setup: async (p) => { await openFromMenu(p, 'settings'); await sleep(800); }, act: clickMap, ms: 1500 },
+  // (a station opened from the map: on a computer it opens tall, 2026-11-28, UI review question 6)
+  { name: 'station open', setup: toRest, act: station, ms: 1600 },
   { name: 'station → map click', setup: async (p) => { await toRest(p); await station(p); await sleep(2000); }, act: clickMap },
   { name: 'station → back', setup: async (p) => { await toRest(p); await station(p); await sleep(2000); }, act: p => p.keyboard.press('Escape') },
   { name: 'chip → statistik', setup: toRest, act: p => p.evaluate(() => document.querySelector('#chips [data-chip="stats"]').click()), ms: 1300 },
-  { name: 'chip → sparade', setup: toRest, act: p => p.evaluate(() => document.querySelector('#chips [data-chip="saved"]').click()), ms: 1300 },
+  { name: 'chip → störningar', live: true, setup: toRest, act: p => p.evaluate(() => document.querySelector('#chips [data-chip="dislist"]').click()), ms: 1300 },
+  { name: 'chip → sparade',setup: toRest, act: p => p.evaluate(() => document.querySelector('#chips [data-chip="saved"]').click()), ms: 1300 },
   // (each of Home's three cards closed every way: its chip again, Esc, a map click; Max, 2026-11-26: "When closing either
   // störningar, sparade or statistik the card visually buggs out when closing. Clipping the search bar")
   ...[['stats', 'statistik'], ['saved', 'sparade'], ['dislist', 'störningar']].flatMap(([chip, word]) => [
@@ -137,6 +163,10 @@ const SCENES = [
   { name: 'train i on', setup: p => trainWithStatus(p, false), act: p => p.evaluate(() => document.querySelector('#panel .panel-info')?.click()) },
   // (full to compact by "Mindre ⌃"; Max, 2026-11-26: "after the contration the small card jumps a few pixels up and down")
   { name: 'train less', setup: p => trainWithStatus(p, false), act: p => p.evaluate(() => document.querySelector('#panel .panel-more')?.click()), ms: 1600 },
+  // (compact → full by "Mer": 2026-11-28)
+  { name: 'train more', setup: p => trainMidTrip(p).then(async () => { await p.evaluate(() => window.__stack.setLevel(1)); await sleep(1200 * SLOW); }), act: p => p.evaluate(() => document.querySelector('#panel .panel-more')?.click()), ms: 1600 },
+  // (full to compact after the glide to the train's place: the page was scrolled; the round's check, 2026-11-28)
+  { name: 'train less after glide', setup: p => trainMidTrip(p).then(async () => { await p.evaluate(() => window.__stack.setLevel(1)); await sleep(1200 * SLOW); await p.evaluate(() => document.querySelector('#panel .panel-more')?.click()); await sleep(2500 * SLOW); }), act: p => p.evaluate(() => document.querySelector('#panel .panel-more')?.click()), ms: 1600 },
   { name: 'search open', setup: toRest, act: p => p.evaluate(() => document.querySelector('#sheet .sh-field input, #sheet .sh-field')?.click()) },
   // (Rewind: the bar in its place at once, the chips with it; Max, 2026-11-27: "after a short moment the störningar,
   // sparade and statistik pills reappear and push it down")
@@ -145,6 +175,8 @@ const SCENES = [
   { name: 'rewind loading', files: true, setup: async (p) => { await dayOpen(p); }, act: p => p.evaluate(() => { const s = window.__day.state(); window.__day.seek(s.start + 5 * 60000); }), ms: 1500 },
   // (☰'s menu over the bar: Max, 2026-11-27, "Menu is hidden behind the rewind UI")
   { name: 'menu over rewind', files: true, setup: async (p) => { await dayOpen(p); }, act: p => p.click('#nav-button'), ms: 900 },
+  // (Rewind's × with the menu open: Rewind closes, the menu too; Max, 2026-11-28: "the x to close rewind doesnt work")
+  { name: 'rewind × with the menu open', files: true, setup: async (p) => { await dayOpen(p); await p.click('#nav-button'); await sleep(900); }, act: p => p.click('#day .day-x'), ms: 1200 },
   { name: 'rewind play', files: true, setup: async (p) => { await dayBack(p); await speedTo(p, 2); }, act: p => playClick(p), ms: 1500 },
   { name: 'rewind speed', files: true, setup: async (p) => { await dayBack(p); await speedTo(p, 1); await playClick(p); await sleep(800); await p.click('#day .day-mini-track'); await sleep(600); }, act: p => speedTo(p, 4), ms: 1200 },
   // (the compact row while it plays, and a tap on it: the whole bar back; Max, 2026-11-27: "Yes")

@@ -8,6 +8,7 @@ import { fetchBoard, fetchStationDay, fetchStationMessages } from '../trafikverk
 import { icon } from '../icons.js';
 import { t } from '../i18n.js';
 import { esc } from '../html.js';
+import { isWide } from '../layout.js';
 
 const PEEK_TIP = 'peekTipSeen';   // (the tip shows on the first board ever opened on this phone)
 function peekTipSeen() {
@@ -40,6 +41,8 @@ export function createStationPages(ctx) {
     extra.innerHTML = `<button type="button" class="chip" data-go="newtrip:${esc(sig)}">${icon('trip', 17)}${esc(t('saveTripHere'))}</button>`;
     return {
       name: () => stations.get(sig)?.name ?? st0.name, kind: 'station', snap: false,
+      // (a computer: it opens tall, its departures down the screen; half showed 4 (Max, 2026-11-28, UI review question 6))
+      startLevel: () => (isWide() ? 2 : 1),
       show(el, { prev, dir, again = false }) {
         el.append(boardEl, extra);
         if (!again && !peekTipSeen()) extra.insertAdjacentHTML('afterbegin', `<p class="tip">${icon('info', 16)}<span>${esc(t('peekTip'))}</span></p>`);

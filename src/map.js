@@ -7,10 +7,10 @@ import { splitLabel, minutesText } from './tag.js';
 import { lateClass } from './lateness.js';
 import { modelZoom, modelsAt as modelsAtZoom, symbolOnly, isToy } from './model-zoom.js';
 import { settings, isDark } from './settings.js';
-import { t } from './i18n.js';
+import { t, lang } from './i18n.js';
 import { progressAlong } from './path.js';
 import { drawFlag, hasFlag, isAbroad } from './abroad.js';
-import { restyleBase } from './map-look.js';
+import { restyleBase, placeNames } from './map-look.js';
 import { reduceMotion } from './motion.js';
 import { isWide, sheetGeometry } from './layout.js';
 import { lateSet, tagSet, ACCENTS, DEFAULT_ACCENT, DISRUPTION, MAP, PAGE, STATION_SMALL } from './colours.js';
@@ -882,6 +882,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
 
   const ready = new Promise(resolve => map.on('load', () => {
     restyleBase(map, dark);
+    placeNames(map, lang() === 'sv');
     addSources();
     addLayers();
     map.on('zoom', switchModels);   // drops, far-out labels and names switch with the camera's zoom (switchModels)
@@ -1364,12 +1365,44 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     const l = side === 'right' ? x + SIDE_DX - BUBBLE_MARGIN : x - SIDE_DX - bw - BUBBLE_MARGIN;
     return { l, r: l + bw + 2 * BUBBLE_MARGIN, t, b: t + h };
   }
-  // How much of the stations' names a bubble at a side would cover (square pixels; pad: grown by that much).
+  // The bubbles already placed in this frame (their boxes without the margin): a bubble steps aside from them as from
+  // the names (Max, 2026-11-28, UI review picture 2: trains 40-100 px apart each had a bubble, and those lay on top of
+  // each other, "3900 7919 2 tåg").
+  let bubbleBoxes = [];
+  // Close trains share "N trains" only when their own bubbles can't each find a side free of the names and the bubbles
+  // placed before (Max, 2026-11-28: "The merge to 'n tåg' is a bit hard. A lot of times it looks like there is plenty
+  // of room to show all labels"; his yes to the pictures, the downsides accepted: two trains almost on one spot get two
+  // bubbles pointing there, a bubble may lie partly over the trains). A hold so a pair doesn't flip as its trains move:
+  // merged, they part only with SPARE_PX to spare; parted, they merge only when there is no room at all.
+  let parted = new Set(), partedNow = new Set();   // (the groups shown parted: their trains' ids)
+  const bubbleW = pr => (String(pr.label).length * 8 + 30) / 2 + 10;   // (half a bubble's width and its margin)
+  function partsOf(g) {
+    if (g.length < 2) return [g];
+    const key = g.map(o => o.id).join('|'), pad = parted.has(key) ? 0 : SPARE_PX, n0 = bubbleBoxes.length;
+    const fits = g.every((o) => {
+      const w = bubbleW(o.pr), side = SIDES.find(sd => coveredAt(sd, o.x, o.y, w, 26, pad) === 0);
+      if (!side) return false;
+      const b = bubbleBox(side, o.x, o.y, w, 26);
+      bubbleBoxes.push({ l: b.l + BUBBLE_MARGIN, r: b.r - BUBBLE_MARGIN, t: b.t, b: b.b });
+      return true;
+    });
+    bubbleBoxes.length = n0;
+    if (!fits) return [g];
+    partedNow.add(key);
+    return g.map(o => [o]);
+  }
+  // How much of the stations' names and the bubbles placed before a bubble at a side would cover (square pixels; pad:
+  // grown by that much).
   function coveredAt(side, x, y, w, h, pad = 0) {
     const b = bubbleBox(side, x, y, w, h);
     let a = 0;
     for (const o of nameBoxes) {
       const dx = Math.min(b.r + pad, o.r) - Math.max(b.l - pad, o.l), dy = Math.min(b.b + pad, o.bt) - Math.max(b.t - pad, o.t);
+      if (dx > 0 && dy > 0) a += dx * dy;
+    }
+    const l = b.l + BUBBLE_MARGIN, r = b.r - BUBBLE_MARGIN;
+    for (const o of bubbleBoxes) {
+      const dx = Math.min(r + pad, o.r) - Math.max(l - pad, o.l), dy = Math.min(b.b + pad, o.b) - Math.max(b.t - pad, o.t);
       if (dx > 0 && dy > 0) a += dx * dy;
     }
     return a;
@@ -1401,10 +1434,13 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     // Groups: the trains within GROUP_PX of the first one not yet in a group, in a fixed order (so groups don't swap).
     pts.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     const used = new Set(), keep = new Set();
+    bubbleBoxes = [];
+    partedNow = new Set();
     for (const p of pts) {
       if (used.has(p.id)) continue;
-      const g = pts.filter(o => !used.has(o.id) && Math.hypot(o.x - p.x, o.y - p.y) <= GROUP_PX);
-      for (const o of g) used.add(o.id);
+      const near = pts.filter(o => !used.has(o.id) && Math.hypot(o.x - p.x, o.y - p.y) <= GROUP_PX);
+      for (const o of near) used.add(o.id);
+      for (const g of partsOf(near)) {
       const one = g.length === 1, key = one ? g[0].id : `g:${g.map(o => o.id).join('|')}`;
       let n = nearEls.get(key);
       if (!n) {
@@ -1433,7 +1469,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       }
       const x = g.reduce((s, o) => s + o.x, 0) / g.length, y = g.reduce((s, o) => s + o.y, 0) / g.length;
       // Its box, guessed from its text (reading the page's sizes every frame would make it lay out again).
-      const w = (one ? String(g[0].pr.label).length * 8 + 30 : 70) / 2 + 10;
+      const w = one ? bubbleW(g[0].pr) : 70 / 2 + 10;
       const h = 26;
       // The station's name stays readable, the bubble moves (Max, 2026-11-19: "B", after the "2 trains" bubble lay under
       // "Stockholm C"): placeBubble.
@@ -1444,9 +1480,12 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
         n.side = side;
       }
       const b = bubbleBox(side, x, y, w, h);
+      bubbleBoxes.push({ l: b.l + BUBBLE_MARGIN, r: b.r - BUBBLE_MARGIN, t: b.t, b: b.b });
       n.el.style.transform = side === 'down' || side === 'up' ? `translate(${x.toFixed(1)}px, ${b.t.toFixed(1)}px) translateX(-50%)`
         : `translate(${(b.l + BUBBLE_MARGIN).toFixed(1)}px, ${b.t.toFixed(1)}px)`;
+      }
     }
+    parted = partedNow;
     // A bubble that goes fades out (round 4; it fades in by CSS), then is removed.
     for (const [key, n] of nearEls) if (!keep.has(key)) { n.el.classList.add('out'); setTimeout(() => n.el.remove(), 160); nearEls.delete(key); }
   }
@@ -2188,6 +2227,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       await ready;
       relabelControls();
       nameCompass();
+      placeNames(map, lang() === 'sv');
       slider.relabel();
       map.triggerRepaint();
     },
@@ -2243,6 +2283,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       isReady = false;
       map.once('style.load', () => {
         restyleBase(map, dark);
+        placeNames(map, lang() === 'sv');
         removeLayers();
         addSources();
         addLayers();
