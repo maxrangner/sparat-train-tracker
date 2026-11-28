@@ -333,6 +333,36 @@ try {
   await page.keyboard.press('Escape');
   await sleep(200);
 
+  // ---- Trails: the bar's button, twice on and off (Max, 2026-11-28: "Give all moving trains a little trail that
+  // fades out after a while"; Rewind only) ----
+  await page.evaluate(p => { window.__day.expand(); window.__map.jumpTo({ center: [p.lon, p.lat], zoom: 9 }); }, pick.p);   // (the whole bar: compact has no button)
+  await sleep(400);
+  const trailsNow = () => page.evaluate(() => ({ pressed: document.querySelector('#day .day-trails').getAttribute('aria-pressed'),
+    tails: window.__map.getSource('day-tails')?.serialize?.().data?.features ?? [], moving: (window.__last3d ?? []).filter(x => x.v > 3).length }));
+  for (let k = 0; k < 2; k++) {
+    await page.click('#day .day-trails');
+    await sleep(700);
+    const on = await trailsNow();
+    const fit = on.tails.every(f => f.geometry.coordinates.length > 1 && ['ontime', 'some', 'late', 'unknown'].includes(f.properties.late));
+    expect(on.pressed === 'true' && on.tails.length >= 3 && fit, `trails on (${k + 1}): button ${on.pressed}, ${on.tails.length} trails for ${on.moving} moving trains`);
+    await page.click('#day .day-trails');
+    await sleep(700);
+    const off = await trailsNow();
+    expect(off.pressed === 'false' && off.tails.length === 0, `trails off (${k + 1}): button ${off.pressed}, ${off.tails.length} trails left`);
+  }
+  // on, then back to live: no trails on the live map; back at an earlier moment they are there again
+  await page.click('#day .day-trails');
+  await sleep(500);
+  await page.evaluate(() => window.__day.live());
+  await sleep(700);
+  const liveTails = await trailsNow();
+  expect(liveTails.tails.length === 0, `trails on the live map: ${liveTails.tails.length} (Rewind only)`);
+  await page.evaluate(t => window.__day.seek(t), pick.p.time);
+  await sleep(900);
+  expect((await trailsNow()).tails.length >= 3, 'trails not back at an earlier moment after live');
+  await page.click('#day .day-trails');
+  await sleep(300);
+
   // ---- The gap: no trains ----
   await page.evaluate(t => window.__day.seek(t), GAP * HISTORY_MS + 7 * 60000);
   await page.evaluate(() => window.__map.jumpTo({ center: [15.2, 58.2], zoom: 5 }));

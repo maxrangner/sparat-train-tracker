@@ -38,6 +38,9 @@ const DEFAULTS = {
   disruptionsMap: 'all',
   // A white edge round the open train's route (Debug, Max 2026-11-21: option E of the route sketches, off).
   routeEdge: false,
+  // Rewind's trails: every moving train a fading line behind it (Max, 2026-11-28: "Add a toggle feature: trails";
+  // "Rewind only"; its button in the Rewind bar). Off until switched on there.
+  dayTrails: false,
   // Home's lateness colours at the top (Debug, Max 2026-11-23: "Add debug toggle to remove the first colored keys in main
   // card"): on, as before.
   homeLegend: true,
@@ -103,6 +106,7 @@ const KEYS = {
   noEstimate: { param: 'noest' },
   disruptionsMap: { param: 'dis' },
   routeEdge: { param: 'routeedge' },
+  dayTrails: { param: 'trails' },
   homeLegend: { param: 'legend' },
   morePill: { param: 'morepill' },
   pageMotion: { param: 'motion' },
@@ -144,6 +148,7 @@ const valid = {
   noEstimate: v => (['guess', 'planned'].includes(v) ? v : undefined),
   disruptionsMap: v => (['all', 'problems', 'off'].includes(v) ? v : undefined),
   routeEdge: v => (v === true || v === 'true' || v === '1' ? true : v === false || v === 'false' || v === '0' ? false : undefined),
+  dayTrails: v => (v === true || v === 'true' || v === '1' ? true : v === false || v === 'false' || v === '0' ? false : undefined),
   homeLegend: v => (v === true || v === 'true' || v === '1' ? true : v === false || v === 'false' || v === '0' ? false : undefined),
   morePill: v => (v === true || v === 'true' || v === '1' ? true : v === false || v === 'false' || v === '0' ? false : undefined),
   pageMotion: v => (['side', 'rise', 'strip'].includes(v) ? v : undefined),
