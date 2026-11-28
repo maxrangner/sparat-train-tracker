@@ -491,7 +491,9 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     // look for the lower height (a train card's compact one) came at once and the scrolled list was gone in one frame
     // (the round's check, 2026-11-28: "Fewer" after the card's glide to the train's place, src/panel.js toNext).
     const s0 = scroller(), pg0 = cur();
-    if (idx === 2 && i < 2 && s0 && s0.scrollTop > 1 && !reduceMotion()) {
+    // (only from the sheet standing at full, by a button: a finger's pull down has already moved it, and waiting there
+    // turned it back; card-moves-check 'a long pull down', 2026-11-28)
+    if (idx === 2 && i < 2 && s0 && s0.scrollTop > 1 && !reduceMotion() && !drag && Math.abs(shownH() - H[2]) < 2) {
       s0.scrollTo({ top: 0, behavior: 'smooth' });
       let raf = 0;
       const t0 = performance.now();
