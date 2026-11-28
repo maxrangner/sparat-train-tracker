@@ -8,12 +8,13 @@
 // the three are measured on the same positions. Night of 2026-11-14: plain 59 %, costed 83 % on the own track.
 // Run: node tools/route-check.mjs [data/timetable-<name>.jsonl ...] [--json]   (no file: every recording in data/)
 import { readFileSync, readdirSync, existsSync } from 'node:fs';
+import { isRecording } from './lib/records.mjs';   // (whole recordings, not fixtures cut from them)
 import { netFromJSON } from '../src/rail-net.js';
 import { pathOf } from '../src/path.js';
 
 const argv = process.argv.slice(2);
 const files = argv.filter(a => a.endsWith('.jsonl'));
-const list = files.length ? files : readdirSync('data').filter(f => f.startsWith('timetable-')).sort().map(f => `data/${f}`);
+const list = files.length ? files : readdirSync('data').filter(f => isRecording(f, 'timetable')).sort().map(f => `data/${f}`);
 const net = netFromJSON(JSON.parse(readFileSync('public/rail-net.json', 'utf8')));
 if (!net.costed) console.log('note: public/rail-net.json has no track costs (node tools/rail-trv.mjs --props, then node tools/rail-net.mjs)');
 const stations = new Map(JSON.parse(readFileSync('data/stations.json', 'utf8')).map((s) => {

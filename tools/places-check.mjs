@@ -13,6 +13,7 @@
 //   (--train: that trip's places, worked out and passed, side by side)
 //   (no file: the two newest recordings with saved routes)
 import { readFileSync, readdirSync } from 'node:fs';
+import { isRecording } from './lib/records.mjs';   // (whole recordings, not fixtures cut from them)
 import { netFromJSON } from '../src/rail-net.js';
 import { pathOf } from '../src/path.js';
 import { placesAlong, NEAR_M } from '../src/places-ahead.js';
@@ -21,7 +22,7 @@ import { REPORTED } from '../src/reported-places.js';
 const argv = process.argv.slice(2);
 const opt = (k, d) => { const i = argv.indexOf(k); return i >= 0 ? argv[i + 1] : d; };
 const files = argv.filter(a => a.endsWith('.jsonl'));
-const list = files.length ? files : readdirSync('data').filter(f => f.startsWith('routes-')).sort().slice(-2).map(f => `data/${f}`);
+const list = files.length ? files : readdirSync('data').filter(f => isRecording(f, 'routes')).sort().slice(-2).map(f => `data/${f}`);
 const nears = opt('--near', `30,${NEAR_M},100,250`).split(',').map(Number);
 const listed = argv.includes('--all') ? null : REPORTED;
 const net = netFromJSON(JSON.parse(readFileSync('public/rail-net.json', 'utf8')));

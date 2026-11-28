@@ -15,6 +15,7 @@
 // is rebuilt). Made from Trafikverket's data only (CC0).
 // Run: node tools/stop-places.mjs
 import { readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs';
+import { isRecording } from './lib/records.mjs';   // (whole recordings, not fixtures cut from them)
 
 const MIN_STOPS = 5;
 const OUT = 'public/stop-places.json';
@@ -24,7 +25,7 @@ const stations = new Map(JSON.parse(readFileSync('data/stations.json', 'utf8')).
   const m = /POINT \(([-\d.]+) ([-\d.]+)/.exec(st.Geometry?.WGS84 ?? '');
   return [st.LocationSignature, m ? { lon: Number(m[1]), lat: Number(m[2]), name: st.AdvertisedLocationName } : null];
 }).filter(([, v]) => v));
-const names = readdirSync('data').filter(f => f.startsWith('timetable-') && existsSync(`data/positions-${f.slice(10)}`)).map(f => f.slice(10, -6)).sort();
+const names = readdirSync('data').filter(f => isRecording(f, 'timetable') && existsSync(`data/positions-${f.slice(10)}`)).map(f => f.slice(10, -6)).sort();
 
 // Every coordinate ever sent without a speed: the fixed places.
 const fixed = new Set();

@@ -17,7 +17,9 @@ const asks = [];                   // { min, kind, ok }
 let failedOnce = false;
 globalThis.fetch = async (url, opts = {}) => {
   const body = String(opts.body ?? '');
-  const kind = body.includes('changeid=') ? 'changes' : body.includes('TrainStationMessage') ? 'messages' : 'day';
+  // (deleted: the stops taken out of plans asked back after a start or a break, fetcher/timetable.mjs backfill, TODO 77)
+  const kind = body.includes('changeid=') ? 'changes' : body.includes('TrainStationMessage') ? 'messages'
+    : body.includes('<EQ name="Deleted" value="true"/>') ? 'deleted' : 'day';
   // The first day question after the outage fails too (Trafikverket still flaky): it must be asked again (until
   // 2026-11-24 the reload was dropped then until 03:30; the hang review, finding 6).
   const flaky = kind === 'day' && at() >= OUT_TO && !failedOnce;
@@ -60,5 +62,7 @@ const after = asks.filter(a => a.kind === 'changes' && a.min >= OUT_TO && a.ok);
 ok(after.length > 0 && after[0].min - OUT_TO < 1.5, `back to normal soon after: first answered question ${after.length ? `${(after[0].min - OUT_TO).toFixed(1)} min after` : 'never'}`);
 const dayAfter = asks.filter(a => a.kind === 'day' && a.min >= OUT_TO), lost = dayAfter[0];
 ok(lost && !lost.ok && dayAfter.slice(1).some(a => a.ok && a.day === lost.day), `the reload failing once is tried again: ${lost ? `${lost.day} failed, then ${dayAfter.slice(1).filter(a => a.day === lost.day).map(a => (a.ok ? 'ok' : 'failed')).join(', ') || 'never asked again'}` : 'no day question after the outage'}`);
+const deletedAfter = asks.filter(a => a.kind === 'deleted' && a.min >= OUT_TO);
+ok(deletedAfter.some(a => a.ok), `back after 20 minutes: the stops taken out meanwhile asked back (${deletedAfter.length} questions)`);
 console.log(failed ? 'outage-check FAILED' : 'outage-check ok');
 process.exit(failed ? 1 : 0);

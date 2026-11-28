@@ -21,7 +21,7 @@ const ask = async (query) => {
   return (await res.json()).RESPONSE.RESULT[0].TrainAnnouncement ?? [];
 };
 const query = (field, values, day) =>
-  `<QUERY objecttype="TrainAnnouncement" namespace="rail.trafficinfo" schemaversion="1.9" orderby="AdvertisedTimeAtLocation">` +
+  `<QUERY objecttype="TrainAnnouncement" namespace="rail.trafficinfo" schemaversion="1.9" includedeletedobjects="true" orderby="AdvertisedTimeAtLocation">` +   // (deleted rows too, as the card asks: src/trafikverket.js routeQuery)
   `<FILTER><EQ name="ScheduledDepartureDateTime" value="${day}"/><OR>${values.map(v => `<EQ name="${field}" value="${v}"/>`).join('')}</OR></FILTER>` +
   FIELDS.map(f => `<INCLUDE>${f}</INCLUDE>`).join('') + `</QUERY>`;
 

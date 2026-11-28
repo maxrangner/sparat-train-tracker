@@ -176,7 +176,8 @@ export function followPath(base, places, net, options = {}) {
           const ahead = near.slice(0, n);
           let piece;
           if (ahead.length) {
-            piece = pathOf([{ lon: end[0], lat: end[1], stop: false, snap: own }, ...ahead.map(i => places[i])], net, { ...options, reversals: null, wide: false });
+            // (actual and going: from the train's place onward, not back the way it came; path.js PASS_TURN_M)
+            piece = pathOf([{ lon: end[0], lat: end[1], stop: false, snap: own, actual: true, going: hdEnd }, ...ahead.map(i => places[i])], net, { ...options, reversals: null, wide: false });
             if (piece.straight) continue;
           } else {
             const nx = aheadAll[0], toward = nx === undefined ? [] : net.snapsNear(places[nx], 150);
@@ -260,6 +261,7 @@ export function followPath(base, places, net, options = {}) {
     const slide = L === null ? null : slideOf(L, c);
     line = c.line;
     changedAt = now;
+    lostAt = -Infinity;   // (a way along it found: not lost)
     counts.changes += L ? 1 : 0;
     return { path: line, slide };
   }
@@ -269,6 +271,9 @@ export function followPath(base, places, net, options = {}) {
     get path() { return line ?? base; },
     get following() { return line !== null; },
     get wantsFull() { return wantsFull; },
+    // The train's way has left its route with no way back onto it found (a detour the timetable doesn't list; the line
+    // stays as it was meanwhile): src/route-overlay.js marks the way ahead as not known.
+    get lost() { return lostAt > -Infinity; },
     counts,
     // The train's way now (trains.wayOf) at time now (ms): { path, slide } when the line changed, else null.
     update(way, now) {
@@ -305,7 +310,9 @@ export function followPath(base, places, net, options = {}) {
         // Sundbyberg, 19 Nov 23:42:24-26).
         if (m.d > ON_M) off = j; else mk = mOf(L, m);
       }
-      if (off < 0) return null;
+      // (on its line again: no longer lost; until 2026-11-28 lost stayed for the rest of the trip, the code review of TODO
+      // 77, so a moment's loss at a big station marked the way ahead as not known: src/route-overlay.js)
+      if (off < 0) { lostAt = -Infinity; return null; }
       const aheadM = off === train.j ? 0 : way.s[off] - way.at;
       if (now - changedAt < HOLD_MS && aheadM > NEAR_M) { counts.held++; return null; }
       if (now - changedAt < MIN_GAP_MS || now - lostAt < LOST_MS) { counts.held++; return null; }

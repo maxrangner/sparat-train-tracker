@@ -40,9 +40,10 @@ export function createPathSearch(netUrl, net) {
     const id = nextId++;
     return new Promise((resolve, reject) => {
       waiting.set(id, { resolve, reject });
-      // Only what pathOf reads of each place (a place's mark is its whole station).
-      const sent = places.map(p => ({ lon: p.lon, lat: p.lat, stop: p.stop, ...(p.mark ? { mark: { lon: p.mark.lon, lat: p.mark.lat } } : {}),
-        ...(p.snap ? { snap: p.snap } : {}) }));
+      // Only what pathOf reads of each place (a place's mark is its whole station). actual: passed, for the turn at the
+      // last passed place (path.js PASS_TURN_M; left out at first, 2026-11-28, so the page's searches never had it).
+      const sent = places.map(p => ({ lon: p.lon, lat: p.lat, stop: p.stop, ...(p.actual ? { actual: true } : {}),
+        ...(p.mark ? { mark: { lon: p.mark.lon, lat: p.mark.lat } } : {}), ...(p.snap ? { snap: p.snap } : {}) }));
       worker.postMessage({ id, places: sent, options: { ...options, reversals: Boolean(reversals) } });
     }).catch((e) => {
       console.warn('route worker:', e.message, '(searched on the page instead)');

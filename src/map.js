@@ -250,7 +250,7 @@ const startView = () => {
 const empty = () => ({ type: 'FeatureCollection', features: [] });
 // Our layers on top of the base map, bottom to top. A settings change (toys, zoom, language) takes them away and
 // adds them again; light/dark swaps the base map and then adds them again (Max, 2026-11-12: no reloading).
-const OUR_LAYERS = ['sun', 'sweden-mask', 'rail-edge', 'rail-trv', 'path-edge', 'path-slide-edge', 'path-casing', 'path-slide-casing', 'path-line', 'path-slide-line', 'path-abroad', 'disruption-edge', 'disruption-lines', 'disruption-works', 'disruption-rings', 'disruption-icons','station-dots', 'path-stops', 'path-slide-stops', 'path-abroad-end', 'train-glow', 'train-dots', 'train-triangles',
+const OUR_LAYERS = ['sun', 'sweden-mask', 'rail-edge', 'rail-trv', 'path-edge', 'path-slide-edge', 'path-unknown', 'path-casing', 'path-slide-casing', 'path-line', 'path-slide-line', 'path-abroad', 'disruption-edge', 'disruption-lines', 'disruption-works', 'disruption-rings', 'disruption-icons','station-dots', 'path-stops', 'path-slide-stops', 'path-abroad-end', 'train-glow', 'train-dots', 'train-triangles',
   'trains-3d', 'train-labels', 'station-names', 'route-names'];
 
 // getTrains3d() -> the trains to draw as 3D models (see trains-3d.js).
@@ -294,6 +294,10 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   // While a stretch of the route slides to its new place (setPath with a slide; Max, 2026-11-19: "Can it be
   // animated?"), the line leaves it out (see-through from slideGap.a to .b, in line progress) and path-slide draws it.
   let slideGap = null;
+  // The stretches whose way is not known (setUnknown; TODO 77, Max's pick 2026-11-28: "E, with C as a debug toggle"):
+  // [{ a, b }] in line progress; the line is left out from a (src/route-overlay.js: the last place known passed) to b,
+  // and path-unknown draws a dashed line there instead.
+  let unknownGaps = [];
   const CLEAR = 'rgba(0,0,0,0)';
   // A line-gradient: colourAt(x) for x in 0..1, changing only at the cuts.
   const rampOf = (colourAt, cuts) => {
@@ -340,8 +344,10 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   }
   const pathColours = () => {
     const C = colours(dark), g = slideGap;
-    const inGap = x => g && x >= g.a && x < g.b;
-    const cuts = g ? [pathProgress, g.a, g.b] : [pathProgress];
+    const gaps = unknownGaps.filter(u => u.b > u.a);
+    // (x below 0 is the ramp's first colour: a gap from the line's very start covers it too; Codex, 2026-11-28)
+    const inGap = x => (g && x >= g.a && x < g.b) || gaps.some(u => Math.max(x, 0) >= u.a && x < u.b);
+    const cuts = [pathProgress, ...(g ? [g.a, g.b] : []), ...gaps.flatMap(u => [u.a, u.b])];
     // The sliding stretch's own colours: its line progress runs 0..1 over a..b of the route's.
     const p = g && g.b > g.a ? (pathProgress - g.a) / (g.b - g.a) : 0;
     return { line: rampOf(x => (inGap(x) ? CLEAR : x < pathProgress ? C.routeDone : C.route), cuts),
@@ -477,7 +483,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   if (import.meta.env.DEV) window.__map = map;   // lets tools/shot.mjs find and tap a train; not in a build
 
   // What our sources show, kept so it can be put back after the base map is swapped (light/dark).
-  const data = { path: empty(), 'path-slide': empty(), abroad: empty(), stations: empty(), trains: empty(), disruptions: empty(), 'route-names': empty(), 'train-groups': empty() };
+  const data = { path: empty(), 'path-slide': empty(), unknown: empty(), abroad: empty(), stations: empty(), trains: empty(), disruptions: empty(), 'route-names': empty(), 'train-groups': empty() };
   let routeSigs = [];   // the open train's stations (setRouteStations): their names in pills
   let abroadNames = [];   // the open train's ends abroad (setAbroad): their names in pills too
   let marchTimer = null, marchStep = 0;   // the leg abroad's dashes marching (setAbroad)
@@ -488,6 +494,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     for (const id of Object.keys(RAIL_SOURCES)) add(`rail-${id}`);
     add('path', { lineMetrics: true });   // line progress: the travelled part's colour (pathColours)
     add('path-slide', { lineMetrics: true });   // a stretch of it sliding to its new place (setPath)
+    add('unknown');   // the open train's stretches whose way is not known (setUnknown)
     add('abroad');   // the open train's leg abroad and its flag (setAbroad)
     add('stations');
     // The dots' tiles are made no finer than zoom 12 (about a metre's precision; closer in they are enlarged): the
@@ -577,6 +584,11 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: { 'line-color': ROUTE_EDGE, 'line-width': edgeWidth } });
     }
+    // A stretch whose way is not known (setUnknown): dashed, as wide as the line, in the colour ahead, under the line
+    // where they cross (the look in Max's pick, 2026-11-28).
+    map.addLayer({ id: 'path-unknown', type: 'line', source: 'unknown',
+      layout: { 'line-cap': 'butt', 'line-join': 'round' },
+      paint: { 'line-color': C.route, 'line-width': lineWidth, 'line-dasharray': [1.4, 1.6] } });
     map.addLayer({ id: 'path-casing', type: 'line', source: 'path', filter: ['==', ['geometry-type'], 'LineString'],
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: { 'line-gradient': pathColours().casing, 'line-width': casingWidth } });
@@ -2057,6 +2069,18 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       map.getSource('path').setData(data.path);
       if (!sliding) map.getSource('path-slide')?.setData(data['path-slide']);
       else stepSlide(performance.now());
+      paintPath();
+    },
+    // The open train's stretches whose way is not known (src/route-overlay.js; TODO 77): [{ a, b, coords }] (a, b: where
+    // it lies on the shown path, in line progress; coords: the dashed line to draw, [[lon, lat]]), or null: none.
+    // The path is left out from a to b.
+    async setUnknown(list) {
+      unknownGaps = (list ?? []).map(u => ({ a: u.a, b: u.b }));
+      data.unknown = { type: 'FeatureCollection', features: (list ?? []).filter(u => u.coords?.length > 1)
+        .map(u => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: u.coords } })) };
+      await ready;
+      if (!isReady) return;
+      map.getSource('unknown')?.setData(data.unknown);
       paintPath();
     },
     // How far along the shown path the train is (0 to 1, as path.js progressAt): the darker green ends there.
