@@ -115,6 +115,18 @@ try {
   const firstRow = await page.evaluate(() => document.querySelector('#nav .nav-row')?.id);
   ok(menu && menu.rows === 4 && menu.icons === 4 && firstRow === 'open-filter' && Math.abs(menu.right) <= 1 && menu.gap >= 6 && menu.gap <= 16 && menu.field,
     `☰: a card of ${menu?.rows} choices with ${menu?.icons} icons (the first ${firstRow}), ${menu?.gap} px under the box (want 6 to 16), its right edge ${menu?.right} px from the box's, the field ${menu?.field ? 'there' : 'gone'}`);
+  // (held as if mid-slide, its top above the box's: it shows in the box's rounded bottom-right corner, coming out from
+  // under it, hidden where the box is, never in the box's top-right corner; a straight cut at the box's bottom looked
+  // cut off by the bar, Max 2026-11-28: "AGAIN back to being cut off by the search bar", and a window from the box's
+  // top showed it in the bar's top right as it slid back in)
+  const mid = await page.evaluate(() => {
+    const n = document.getElementById('nav'), s = document.getElementById('sheet').getBoundingClientRect(), r = n.getBoundingClientRect();
+    n.style.transform = `translateY(${-(r.top - s.top + 20)}px)`;
+    const at = (x, y) => document.elementFromPoint(x, y)?.closest('#nav, #sheet')?.id ?? 'map';
+    const out = { corner: at(s.right - 2, s.bottom - 2), box: at(s.right - 40, s.bottom - 4), topRight: at(s.right - 2, s.top + 2) };
+    n.style.transform = ''; return out;
+  });
+  ok(mid.corner === 'nav' && mid.box === 'sheet' && mid.topRight !== 'nav', `☰ mid-slide: in the box's bottom corner ${mid.corner} (want nav), over the box ${mid.box} (want sheet), the box's top right ${mid.topRight} (not nav)`);
   const still = await page.evaluate(() => ({ lvl: window.__stack.level, h: Math.round(document.getElementById('sheet').getBoundingClientRect().height) }));
   const over = await page.evaluate(() => { const r = document.getElementById('sheet').getBoundingClientRect(); return { x: r.x + 30, y: r.y + r.height / 2 }; });
   await page.mouse.move(over.x, over.y); await page.mouse.wheel({ deltaY: 400 }); await sleep(700);
