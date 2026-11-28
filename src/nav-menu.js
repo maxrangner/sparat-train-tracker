@@ -94,11 +94,14 @@ export function createNavMenu({ stack, mapEl, onDay, onState = () => {} }) {
   };
   // (out from behind the box and back behind it: the card lies under the sheet (src/css/menu.css) and moves its whole
   // height plus the gap, so it shows in the gap as it goes (Max, 2026-11-25: "Menu should go all the way behind the search
-  // bar"); its window cuts it at the box's line, above)
+  // bar"); its window cuts it at the box's line, above). Its shadow's reach too (src/css/menu.css #nav.pop: 8 px down, 24
+  // px soft): it stayed on the chips under the box when the card was in, then went in one frame (Max, 2026-11-28: "the
+  // shadow stays on the pills below then disappears with a pop")
+  const SHADOW = 34;
   function slide(out) {
     navEl.getAnimations().forEach(x => x.cancel());
     if (reduceMotion()) return Promise.resolve();
-    const d = navEl.offsetHeight + gap(), away = { transform: `translateY(${side === 'below' ? -d : d}px)` }, shown = { transform: 'none' };
+    const d = navEl.offsetHeight + gap() + SHADOW, away = { transform: `translateY(${side === 'below' ? -d : d}px)` }, shown = { transform: 'none' };
     return navEl.animate(out ? [away, shown] : [shown, away], { duration: ms('fold'), easing: easing('ui'), fill: 'forwards' }).finished.catch(() => {});
   }
 
