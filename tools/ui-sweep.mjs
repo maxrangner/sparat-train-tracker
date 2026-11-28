@@ -16,7 +16,8 @@
 // ("Pic 1: Bad padding").
 //   node tools/ui-sweep.mjs [--only <name part>] [--size phone|pc] [--shots <folder>] [--report]
 // --report lists every find and exits 0; without it any find fails the run, and so does a transition that couldn't be
-// played (nothing to tap, an error; only the live map's may lack what they need), page errors, or nothing played at all
+// played (nothing to tap, an error; only the live map's, and those marked data: (a train with notes, a second train in
+// view), may lack what they need), page errors, or nothing played at all
 // (they were notes, so a broken ☰ passed; the code review of 2026-11-28).
 // Two pages per size: the replay the screens check plays (its trains have their stops) and, for the disruptions (live
 // only; the chip Störningar), the live map. In Swedish, as Max uses it. The page: PAGE (tools/lib/browser.mjs).
@@ -353,10 +354,10 @@ async function resetView(page) {
   await sleep(1500);
   await until(page, () => window.__map.queryRenderedFeatures({ layers: ['train-dots'] }).length > 3, 20000);
 }
-const loneTrain = (page, exclude) => page.evaluate((ex) => {
+const loneTrain = (page, exclude) => page.evaluate((ex) => {   // (exclude: an id or a list of ids)
   const m = window.__map, wide = innerWidth >= 440, shown = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sheet-shown')) || 120;
   for (const f of m.queryRenderedFeatures({ layers: ['train-dots'] })) {
-    if (f.properties.id === ex) continue;
+    if (ex.includes(f.properties.id)) continue;
     const q = m.project(f.geometry.coordinates);
     if (q.y < 90 || q.x < (wide ? 480 : 20) || q.x > innerWidth - 90 || q.y > (wide ? innerHeight - 40 : innerHeight - shown - 50)) continue;
     if (m.queryRenderedFeatures([[q.x - 30, q.y - 30], [q.x + 30, q.y + 30]], { layers: ['train-dots'] }).length !== 1) continue;
@@ -365,20 +366,22 @@ const loneTrain = (page, exclude) => page.evaluate((ex) => {
     return { id: f.properties.id, x: q.x, y: q.y };
   }
   return null;
-}, exclude ?? null);
+}, [exclude ?? []].flat());
+// (a train whose card has More: another is tried when it has none; a computer's first pick, 7773 on 17 Nov, had none, so
+// More, Less and the stops were never played there, unnoticed while 'nothing to tap' was a note; the code review of
+// 2026-11-28)
 async function openTrainFromMap(page) {
-  let t = null;
-  for (let k = 0; k < 4 && !/^train:/.test(await page.evaluate(() => window.__stack.top())); k++) {   // (a train moves on)
+  const tried = [];
+  for (let k = 0; k < 6; k++) {   // (a train moves on)
     await toRest(page); await resetView(page);
-    t = await loneTrain(page);
+    const t = await loneTrain(page, tried);
     if (!t) continue;
     await page.mouse.click(t.x, t.y);
-    await until(page, () => /^train:/.test(window.__stack.top()), 3000);
+    if (!(await until(page, () => /^train:/.test(window.__stack.top()), 3000))) continue;
+    if (await until(page, () => Boolean(document.querySelector('#panel .panel-more')?.offsetHeight), 8000)) { await settle(page); return t; }
+    tried.push(t.id);
   }
-  if (!t) return null;
-  await until(page, () => Boolean(document.querySelector('#panel .panel-more')?.offsetHeight), 15000);
-  await settle(page);
-  return t;
+  return null;
 }
 const moreBtn = '#panel .panel-more';
 const T = [
@@ -420,11 +423,12 @@ const T = [
     act: async (p) => { const q = await p.evaluate(() => { for (const [x, y] of [[innerWidth - 160, 140], [innerWidth - 260, 220], [innerWidth / 2, 120]]) {
       if (document.elementFromPoint(x, y)?.tagName === 'CANVAS' && !window.__map.queryRenderedFeatures([[x - 20, y - 20], [x + 20, y + 20]]).some(f => f.layer.type === 'symbol' || /train|station/.test(f.layer.id))) return { x, y }; } return null; });
       if (!q) return false; await p.mouse.click(q.x, q.y); } },
-  { name: 'train from nothing', setup: async (p) => { await toRest(p); await resetView(p); p.__lone = await loneTrain(p); }, act: async (p) => { if (!p.__lone) return false; await p.mouse.click(p.__lone.x, p.__lone.y); } },
+  // (waits up to 8 s for a train alone in the free part of the screen: on a phone there was sometimes none at once)
+  { name: 'train from nothing', setup: async (p) => { await toRest(p); await resetView(p); for (let k = 0; k < 8 && !(p.__lone = await loneTrain(p)); k++) await sleep(1000); }, act: async (p) => { if (!p.__lone) return false; await p.mouse.click(p.__lone.x, p.__lone.y); } },
   { name: 'train more', kind: 'grow', setup: async (p) => { p.__t = await openTrainFromMap(p); }, act: p => click(p, moreBtn) },
   { name: 'train less', kind: 'grow', setup: async (p) => { p.__t = await openTrainFromMap(p); await click(p, moreBtn); await settle(p); }, act: p => click(p, moreBtn) },
-  { name: 'train notes fold', kind: 'reveal', setup: async (p) => { p.__t = await openTrainFromMap(p); await click(p, moreBtn); await settle(p); }, act: p => click(p, '#panel .board-msgs-toggle') },
-  { name: 'train → train', setup: async (p) => { p.__t = await openTrainFromMap(p); p.__lone = p.__t && await loneTrain(p, p.__t.id); }, act: async (p) => { if (!p.__lone) return false; await p.mouse.click(p.__lone.x, p.__lone.y); } },
+  { name: 'train notes fold', data: true, kind: 'reveal', setup: async (p) => { p.__t = await openTrainFromMap(p); await click(p, moreBtn); await settle(p); }, act: p => click(p, '#panel .board-msgs-toggle') },
+  { name: 'train → train', data: true, setup: async (p) => { p.__t = await openTrainFromMap(p); p.__lone = p.__t && await loneTrain(p, p.__t.id); }, act: async (p) => { if (!p.__lone) return false; await p.mouse.click(p.__lone.x, p.__lone.y); } },
   { name: 'train → station', setup: async (p) => { p.__t = await openTrainFromMap(p); await click(p, moreBtn); await settle(p); }, act: p => p.evaluate(() => { const r = [...document.querySelectorAll('#panel .tl-row[data-sig]')].find(e => e.offsetHeight); r?.click(); return Boolean(r); }) },
   // (reveal: on a computer a long train card scrolled down can slide down up to 70 px as the sheet grows back, its
   // scroll pulled in; known, TODO 73: only strays and pops count here for now)
@@ -464,7 +468,7 @@ for (const [dev, size] of Object.entries(SIZES)) {
       const before = await page.evaluate(() => window.__rec.snap());
       await page.evaluate(() => window.__rec.start());
       const acted = await tr.act(page);
-      if (acted === false) { (tr.live ? notes : problems).push(`${dev} ${tr.name}: nothing to tap (not checked; ${JSON.stringify(await page.evaluate(() => ({ top: window.__stack.top(), lvl: window.__stack.level, more: Boolean(document.querySelector('#panel .panel-more')) })))})`); await page.evaluate(() => window.__rec.stop()); continue; }
+      if (acted === false) { (tr.live || tr.data ? notes : problems).push(`${dev} ${tr.name}: nothing to tap (not checked; ${JSON.stringify(await page.evaluate(() => ({ top: window.__stack.top(), lvl: window.__stack.level, more: Boolean(document.querySelector('#panel .panel-more')) })))})`); await page.evaluate(() => window.__rec.stop()); continue; }
       await sleep(1400);
       await page.evaluate(() => window.__rec.stop());
       await settle(page);
