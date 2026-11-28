@@ -27,7 +27,8 @@
 //   day.setSpeed(i) (SPEEDS[i]); day.compact: the bar in its compact stage (onCompact(on) when it changes)
 //   day.tick(ts) each frame: moves the moment on while playing; true when it moved
 //   day.at(T, near) the trains at T (src/day-trains.js at; near(lon, lat): only those are routed along the rails)
-//   day.trail(): the picked train's trip so far as lines [[lon, lat], ...] (the same array while unchanged), or null
+//   day.trail(): the picked train's trip so far as lines [[lon, lat], ...] (the same array while unchanged), or null;
+//   day.trailHead(): its last piece up to the train, new each frame ([[lon, lat], ...] or null)
 //   day.bubble(ids, picked) / day.hideBubble() / day.placeBubble(place) / day.picked: the small bubble by a tapped
 //   train (picked: that train is ringed and its bubble has Follow); place(hold, lon, lat, w, h): src/map.js labelAt
 import { createDayTrains } from './day-trains.js';
@@ -413,15 +414,22 @@ export function createDayView({ history, overview = async () => null, stationNam
   const walking = () => Boolean(picked && walk && !walk.done);
   // The line for the map: worked out again when its files change, else at most every TRAIL_MS (the line's end follows
   // the train); null while its earlier slots come, or when no train is picked.
+  // Up to the train's last point only: worked out again when it passes a point (or the files change, or a way was left
+  // straight for want of time: then at most every TRAIL_MS); its last piece up to the train is trailHead(), every frame
+  // (Max, 2026-11-28: it "fills in in large sections leaving gaps behind the trains rythimcally").
   let trailKey = null, trailLines = null, trailAt = 0;
   function trail() {
     if (!picked || T === null || !day || walking()) { trailKey = null; trailLines = null; return null; }
-    const key = `${picked}|${day.slots.length}`, now = performance.now();
-    if (key === trailKey && now - trailAt < TRAIL_MS) return trailLines;
+    const upTo = day.pointBefore(picked, T);
+    if (upTo === null) { trailKey = null; trailLines = null; return null; }
+    const key = `${picked}|${day.slots.length}|${upTo}`, now = performance.now();
+    if (key === trailKey && (!trailLines?.partial || now - trailAt < TRAIL_MS)) return trailLines;
     trailKey = key; trailAt = now;
-    trailLines = day.trailOf(picked, T, { budgetMs: 6 });
+    trailLines = day.trailOf(picked, upTo, { budgetMs: 6 });
     return trailLines;
   }
+  // The trail's last piece, from the train's last point to where it is drawn now: [[lon, lat], ...] or null.
+  const trailHead = () => (picked && T !== null && day && !walking() && trailLines ? day.headOf(picked, T) : null);
   function hideBubble() { bubbleIds = null; picked = null; walk = null; bubbleEl.hidden = true; hold.held = null; }
   bubbleEl.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -482,7 +490,7 @@ export function createDayView({ history, overview = async () => null, stationNam
   }
 
   return {
-    el, open, close, live, seek, play, setSpeed, tick, relabel, draw, bubble, hideBubble, placeBubble, trail,
+    el, open, close, live, seek, play, setSpeed, tick, relabel, draw, bubble, hideBubble, placeBubble, trail, trailHead,
     at: (at, near) => (day ? day.at(at, { near, budgetMs: 6 }) : []),   // (6 ms a frame for new ways along the rails)
     placeOf: id => (day && T !== null ? day.placeOf(id, T) : null),     // (one train at the moment shown)
     get isOpen() { return shown; },

@@ -250,6 +250,25 @@ try {
     most = Math.max(most, d);
   }
   expect(steps <= 3 && most <= 2 && flips <= 2, `the bubble of a followed train playing ×10 moved in ${steps} of ${moves.length} frames, at most ${most.toFixed(2)} px; changed sides ${flips} times`);
+  // its line reaches the train in every frame while it plays (Max, 2026-11-28: it "fills in in large sections leaving
+  // gaps behind the trains"; it was worked out 5 times a second: at ×180 up to a kilometre behind)
+  const momentWas = await page.evaluate(() => window.__day.moment);   // (put back after: the checks below are where it was)
+  await page.evaluate(() => { const el = document.querySelector('#day .day-speed'); el.value = '3'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+  await clickPlay();
+  const gaps = await page.evaluate(id => new Promise((res) => {
+    const seen = []; const t0 = performance.now();
+    const f = () => {
+      const d = window.__map.getSource('day-trail')?.serialize?.().data, end = d?.geometry?.coordinates?.at(-1)?.at(-1), x = (window.__last3d ?? []).find(t => t.id === id);
+      if (end && x) seen.push(Math.hypot((end[0] - x.lon) * Math.cos(x.lat * Math.PI / 180), end[1] - x.lat) * 111195);
+      if (performance.now() - t0 < 1200) requestAnimationFrame(f); else res(seen);
+    };
+    requestAnimationFrame(f);
+  }), pick.h.id);
+  await clickPlay();
+  await page.evaluate((t) => { window.__day.seek(t); const el = document.querySelector('#day .day-speed'); el.value = '1'; el.dispatchEvent(new Event('input', { bubbles: true })); }, momentWas);
+  await sleep(800);
+  const gapMost =gaps.length ? Math.max(...gaps) : null;
+  expect(gaps.length >= 10 && gapMost < 20, `the picked train's line playing ×180: its end ${gapMost === null ? 'not seen' : `up to ${Math.round(gapMost)} m`} behind the train over ${gaps.length} frames`);
   // one tap on the map lets it go (its label and line go, the map stops following)
   const emptyAt = await page.evaluate(() => (innerWidth > 600 ? { x: innerWidth - 120, y: innerHeight - 120 } : { x: 30, y: 120 }));
   await page.mouse.click(emptyAt.x, emptyAt.y);

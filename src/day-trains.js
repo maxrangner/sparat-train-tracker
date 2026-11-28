@@ -7,6 +7,7 @@
 //   day.at(T)                               // every train on the map at moment T, in the shape src/trains.js placedAt
 //                                           // gives, plus what the map shows about it (below)
 //   day.trailOf(id, T)                      // where it has been up to T in the files there are: [[lon, lat], ...] lines
+//   day.headOf(id, T), day.pointBefore(id, T) // the trail's last piece, drawn every frame (below)
 // Between two points a train moves at an even pace from the one to the next: along the rails when the network finds
 // a way between them no longer than 1.5 times the straight line + 300 m (else straight). Each way is worked out once,
 // when a train first needs it, and kept. Before its first point and after its last a train stands at that point; it is
@@ -106,10 +107,16 @@ export function createDayTrains({ net = null } = {}) {
   // Where a train has been up to T (Max, 2026-11-27: "Yes" to the picked train's trip so far): along the rails as it is
   // drawn (each way worked out once, at most budgetMs a call: the rest straight until a later call), a new line after a
   // gap with no report (MAX_GAP_MS), the last piece up to its place at T. -> [[[lon, lat], ...], ...]
+  // lines.partial: some way was left straight for want of time (a later call puts it on the rails).
   function trailOf(tr, T, budgetMs) {
     const pts = tr.points, end = lastAtOrBefore(pts, T, 'time'), stop = performance.now() + budgetMs, lines = [];
-    let cur = [];
-    const wayFor = (i, a, b) => (tr.way.has(i) ? tr.way.get(i) : performance.now() < stop ? wayOf(tr, i, a, b) : null);
+    let cur = [], partial = false;
+    const wayFor = (i, a, b) => {
+      if (tr.way.has(i)) return tr.way.get(i);
+      if (performance.now() < stop) return wayOf(tr, i, a, b);
+      partial = true;
+      return null;
+    };
     for (let i = 0; i <= end; i++) {
       const a = pts[i], b = pts[i + 1], last = i === end;
       if (!cur.length) cur.push([a.lon, a.lat]);
@@ -122,7 +129,24 @@ export function createDayTrains({ net = null } = {}) {
       } else cur.push([a.lon + (b.lon - a.lon) * upTo, a.lat + (b.lat - a.lat) * upTo]);
     }
     if (cur.length > 1) lines.push(cur);
+    lines.partial = partial;
     return lines;
+  }
+
+  // The trail's last piece, from the train's point before T to its place at T, drawn as placeOf draws it (Max,
+  // 2026-11-28: the line "fills in in large sections leaving gaps behind the trains"): [[lon, lat], ...], or null
+  // (before its first point, after a gap with no report). The rest of the trail ends at that point (trailOf with T at
+  // its time, worked out again only when the train passes a point).
+  function headOf(tr, T) {
+    const pts = tr.points, i = lastAtOrBefore(pts, T, 'time'), a = pts[i], b = pts[i + 1];
+    if (i < 0 || !b || b.time - a.time > MAX_GAP_MS) return null;
+    const f = (T - a.time) / (b.time - a.time), poly = wayOf(tr, i, a, b);
+    if (!poly) return [[a.lon, a.lat], [a.lon + (b.lon - a.lon) * f, a.lat + (b.lat - a.lat) * f]];
+    const len = poly.cum.at(-1) * f, out = [[a.lon, a.lat]];
+    for (let k = 1; k < poly.lon.length && poly.cum[k] < len; k++) out.push([poly.lon[k], poly.lat[k]]);
+    const p = polyAt(poly, len);
+    out.push([p.lon, p.lat]);
+    return out;
   }
 
   // Is the train's point before T near the view?
@@ -148,10 +172,20 @@ export function createDayTrains({ net = null } = {}) {
       }
       return out;
     },
-    placeOf: (id, T) => (trains.has(id) ? placeOf(trains.get(id), T) : null),
+    // One train (the picked one, each frame): always along the rails when a way is found, as its trail (headOf) is drawn;
+    // at()'s time limit is for the many.
+    placeOf(id, T) {
+      if (!trains.has(id)) return null;
+      const was = deadline;
+      deadline = Infinity;
+      try { return placeOf(trains.get(id), T); } finally { deadline = was; }
+    },
     // Whether the train has a row in that slot's file (Rewind fetches a picked train's earlier slots until one hasn't).
     inSlot: (id, slot) => Boolean(trains.get(id)?.inSlots.has(slot)),
     trailOf: (id, T, { budgetMs = Infinity } = {}) => (trains.has(id) ? trailOf(trains.get(id), T, budgetMs) : []),
+    headOf: (id, T) => (trains.has(id) ? headOf(trains.get(id), T) : null),
+    // The time of the train's last point at or before T (null: none): its trail up to there changes only when it changes.
+    pointBefore(id, T) { const tr = trains.get(id), i = tr ? lastAtOrBefore(tr.points, T, 'time') : -1; return i < 0 ? null : tr.points[i].time; },
     has: slot => slots.has(slot),
     get slots() { return [...slots].sort((a, b) => a - b); },
     get size() { return trains.size; },
