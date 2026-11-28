@@ -106,7 +106,6 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
   let picking = false;    // the list of stops to count down to is open
   let opening = false, closing = false;   // it slides open (only when it opens, not at each redraw) and closed
   let infoOn = false;     // the train's own numbers instead of its stops ("i")
-  let pastOpen = false;   // the passed stops unfolded (Max, 2026-11-28: one row "7 stopp passerade" instead)
   let statusText = '';    // the train's state in words (src/live/status.js statusLine), each second; '' for nothing
   let laget = null;       // what the last draw found: { warn, notes } (Läget's lines), asOf (the route's file time)
   // The notes' fold answers a press and lift on it, not only a click (Max's PC, 2026-11-24: "Sometimes I have to click
@@ -197,7 +196,6 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
     // then the lateness and the time to the stop roll to the new train's, changed words fade over, the trip bar glides.
     const swap = !el.hidden && openId !== null && openId !== train.id && !el.classList.contains('full') && el.querySelector('.cd .cd-late')
       && !reduceMotion() ? cardNumbers() : null;
-    if (openId !== train.id) pastOpen = false;   // (another train: its passed stops folded again)
     openId = train.id;
     lateSeen = null;   // (a card opening shows its lateness at once)
     number = train.number ?? null;
@@ -551,12 +549,7 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
     // (from files more than 2 minutes old (home down, plan step 4; Max 2026-11-17: yes): when they were made, in Läget)
     laget = { warn, notes, ahead, asOf: route.asOf ?? null };
 
-    // The stops already passed, all but the last, folded into one row (Max, 2026-11-28, UI review question 2: "Mer"
-    // opened the list at the first stop and the train's place was far down; until 2026-11-25 the list scrolled there,
-    // which went with "nothing slides as the card grows"). Folding needs no scrolling: the train's place is near the top.
-    const cut = nextIdx === -1 ? stops.length - 1 : nextIdx - 1;
-    const folded = cut >= 2 ? cut : 0;
-    const rowList = stops.map((s, i) => {
+    const rows = stops.map((s, i) => {
       const a = s.arr, d = s.dep;
       const main = d ?? a;
       const seen = main.actual ?? main.estimated;
@@ -580,17 +573,12 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
         `<span class="tl-node">${dot}</span><span class="tl-name">${esc(stationName(s.station))}${dwell}${said}</span>` +
         `<span class="tl-trk">${esc(d?.track || a?.track || '')}</span></div>` +
         (between ? placeRows(between[i], i === nextIdx - 1 && nextIdx > 0) : '');
-    });
+    }).join('');
     // A trip that goes on abroad, or comes from there (src/abroad.js): one more row for that end, after the last stop
     // (before the first), the line to it broken by two cuts (Max's pick from the sketch, 2026-11-18: "B", the cuts
     // halfway between the two dots; "Just the cuts": nothing moving there), a round flag for its dot.
     const ends = abroadEnds(route, station);
-    const fromRow = ends.from ? abroadRow(ends.from, nextIdx) : '';
-    const rows = folded
-      ? `<button type="button" class="tl-fold" aria-expanded="${pastOpen}">${pastFoldWords(folded)}</button>` +
-        `<div class="tl-past"${pastOpen ? '' : ' hidden'}>${fromRow}${rowList.slice(0, folded).join('')}</div>${rowList.slice(folded).join('')}`
-      : fromRow + rowList.join('');
-    const tlRows = rows + (ends.to ? abroadRow(ends.to, nextIdx) : '');
+    const tlRows = (ends.from ? abroadRow(ends.from, nextIdx) : '') + rows + (ends.to ? abroadRow(ends.to, nextIdx) : '');
 
     glanceSeen = '';
     el.innerHTML =
@@ -613,20 +601,11 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
     foldNow = null;
     putLaget();
     if (onStop) for (const row of el.querySelectorAll('.tl-row[data-sig]')) row.onclick = () => onStop(row.dataset.sig);
-    const fold = el.querySelector('.tl-fold');
-    if (fold) fold.onclick = () => {
-      pastOpen = !pastOpen;
-      fold.setAttribute('aria-expanded', String(pastOpen));
-      fold.innerHTML = pastFoldWords(folded);
-      el.querySelector('.tl-past').hidden = !pastOpen;
-    };
     showGlance();
     drawInfo();
     if (infoScrolled) el.querySelector('.panel-info-box').scrollTop = infoScrolled;
     if (scrolled !== undefined) { const box = el.querySelector('.panel-table'); if (box) box.scrollTop = scrolled; } else toNext();
   }
-  // The fold's words: "7 stopp passerade ⌄" shut, "Dölj passerade stopp ⌃" open.
-  const pastFoldWords = n => (pastOpen ? `${esc(t('pastHide'))}${icon('chevronUp', 16)}` : `${esc(t('pastStops', n))}${icon('chevronDown', 16)}`);
   // Scroll the timeline (only it) so the train's place is in view; it shows only on the full card.
   function toNext() {
     const box = el.querySelector('.panel-table'), next = el.querySelector('.tl-now') ?? el.querySelector('.tl-row.next');

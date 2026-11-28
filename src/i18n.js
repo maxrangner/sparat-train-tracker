@@ -81,7 +81,7 @@ const EN = {
   // A trip's end abroad (src/abroad.js): the card's extra row.
   fromStart: s => `From ${s}`, abroadEnd: 'end', abroadStart: 'start', notRunning: s => `Not running: ${s}`,
   country: c => ({ NO: 'Norway', DK: 'Denmark', DE: 'Germany', AT: 'Austria', IT: 'Italy', NL: 'Netherlands', PT: 'Portugal' })[c] ?? c,
-  allStops: 'More', fewerStops: 'Less', pastStops: n => `${n} ${n === 1 ? 'stop' : 'stops'} passed`, pastHide: 'Hide passed stops',
+  allStops: 'More', fewerStops: 'Less',
   allPlaces: 'All places', allPlacesSub: 'On a train\'s page: places passed without stopping',
   notesCount: n => `Notes (${n})`, foldNotes: 'Fold the notes',
   messagesCount: n => `${n} message${n === 1 ? '' : 's'} from the station`, trainStatus: 'Status', trainStatusCount: n => `Status: ${n} item${n === 1 ? '' : 's'}`,
@@ -390,7 +390,7 @@ const SV = {
   arrived: 'Framme', towardsEnd: s => `Mot ${s}`, timeUnknown: 'tid okänd',
   fromStart: s => `Från ${s}`, abroadEnd: 'slut', abroadStart: 'start', notRunning: s => `Går inte: ${s}`,
   country: c => ({ NO: 'Norge', DK: 'Danmark', DE: 'Tyskland', AT: 'Österrike', IT: 'Italien', NL: 'Nederländerna', PT: 'Portugal' })[c] ?? c, countDownTo: 'Räkna ner till', nextStop: 'nästa', stopHere: 'står här', endStation: 'slutstation',
-  allStops: 'Mer', fewerStops: 'Mindre', pastStops: n => `${n} stopp passerade`, pastHide: 'Dölj passerade stopp',
+  allStops: 'Mer', fewerStops: 'Mindre',
   allPlaces: 'Alla platser', allPlacesSub: 'På ett tågs sida: driftplatser och stationer utan stopp',
   notesCount: n => `Meddelanden (${n})`, foldNotes: 'Dölj meddelandena',
   messagesCount: n => `${n} meddelande${n === 1 ? '' : 'n'} från stationen`, trainStatus: 'Status', trainStatusCount: n => `Status: ${n} sak${n === 1 ? '' : 'er'}`,   // (not "Läget": Max, 2026-11-26 "a strange wording here")
