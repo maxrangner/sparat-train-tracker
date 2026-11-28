@@ -42,6 +42,20 @@ async function trainWithStatus(p, open) {
   return false;
 }
 
+// A train whose card folds its passed stops (2026-11-28), at full or compact, the fold open or shut
+async function trainWithFold(p, full, open = false) {
+  const nums = await p.evaluate(() => [...new Set(window.__map.queryRenderedFeatures({ layers: ['train-dots'] }).map(f => String(window.__trains.get(f.properties.id)?.number ?? '')).filter(Boolean))].slice(0, 10));
+  for (const n of nums) {
+    await toRest(p);
+    if (!(await openTrainByNumber(p, n))) continue;
+    if (!(await p.evaluate(() => Boolean(document.querySelector('#panel .tl-fold'))))) continue;
+    if (full) { await p.evaluate(() => window.__stack.setLevel(2)); await sleep(1200 * SLOW); }
+    if (open) { await p.evaluate(() => document.querySelector('#panel .tl-fold').click()); await sleep(800 * SLOW); }
+    return true;
+  }
+  return false;
+}
+
 // Rewind (☰ → Rewind; Max, 2026-11-27): open, at an earlier moment (30 min back, paused), a train picked there
 const dayOpen = async (p) => {
   await toRest(p);
@@ -105,6 +119,10 @@ const SCENES = [
   { name: 'train i on', setup: p => trainWithStatus(p, false), act: p => p.evaluate(() => document.querySelector('#panel .panel-info')?.click()) },
   // (full to compact by "Mindre ⌃"; Max, 2026-11-26: "after the contration the small card jumps a few pixels up and down")
   { name: 'train less', setup: p => trainWithStatus(p, false), act: p => p.evaluate(() => document.querySelector('#panel .panel-more')?.click()), ms: 1600 },
+  // (compact → full by "Mer", the passed stops folded; the fold opened and shut: 2026-11-28, UI review question 2)
+  { name: 'train more', setup: p => trainWithFold(p, false), act: p => p.evaluate(() => document.querySelector('#panel .panel-more')?.click()), ms: 1600 },
+  { name: 'train passed open', setup: p => trainWithFold(p, true), act: p => p.evaluate(() => document.querySelector('#panel .tl-fold')?.click()) },
+  { name: 'train passed shut', setup: p => trainWithFold(p, true, true), act: p => p.evaluate(() => document.querySelector('#panel .tl-fold')?.click()) },
   { name: 'search open', setup: toRest, act: p => p.evaluate(() => document.querySelector('#sheet .sh-field input, #sheet .sh-field')?.click()) },
   // (Rewind: the bar in its place at once, the chips with it; Max, 2026-11-27: "after a short moment the störningar,
   // sparade and statistik pills reappear and push it down")

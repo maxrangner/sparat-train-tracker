@@ -304,6 +304,10 @@
   .tl-places { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 13px; border: 0; border-radius: 17px; background: var(--hover); color: var(--ink);
     font: 700 13.5px var(--font); text-transform: none; letter-spacing: 0; cursor: pointer; }
   .tl-places:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  /* The passed stops folded into one row (2026-11-28): a button like "All places", in line with the stops' names. */
+  .tl-fold { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; margin: 4px 0 8px 90px; padding: 0 13px; border: 0; border-radius: 17px;
+    background: var(--hover); color: var(--ink); font: 700 13.5px var(--font); cursor: pointer; }
+  .tl-fold:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   .tl-places[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }
   .tl-head { position: sticky; top: -4px; z-index: 2; display: grid; grid-template-columns: 50px 30px 1fr auto; column-gap: 10px; align-items: center; padding: 2px 0 6px;
     background: var(--bg); font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
