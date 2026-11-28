@@ -24,6 +24,7 @@ const file = argv.find(a => a.endsWith('.jsonl') && a.includes('positions-'));
 const only = flag('--train') ? new Set(flag('--train').split(',')) : null;
 const STHLM = argv.includes('--sthlm'), JSON_OUT = argv.includes('--json'), MIN_ON = flag('--min-on') ? Number(flag('--min-on')) : null;
 const MAX_FLIPS = flag('--max-flips') ? Number(flag('--max-flips')) : null, MINUTES = flag('--minutes') ? Number(flag('--minutes')) : Infinity;
+const LEFT_M = Number(flag('--left-m') ?? 2000);   // (src/route-overlay.js LEFT_M)
 const UPDATE_MS = 250;   // the replay's step: an update each step, as the page (src/main.js FOLLOW_MS)
 
 const net = netFromJSON(JSON.parse(readFileSync('public/rail-net.json', 'utf8')));
@@ -125,6 +126,11 @@ for (let T = t0; T <= end; T += UPDATE_MS) {
       let r = o.f.update(w, T);
       if (o.f.wantsFull) { r = o.f.full(w, T); s.full++; }
       s.ms.push(performance.now() - q0);
+      // The train left its line with no way back (src/route-overlay.js then marks the way ahead as not known, TODO 77)
+      if (o.f.lost && !o.lost) {
+        o.lost = T; s.lost = (s.lost ?? 0) + 1;
+        if (argv.includes('--lost')) console.log(`  lost ${id} ${new Date(T).toISOString().slice(11, 19)} at ${[at.lon, at.lat].map(x => x.toFixed(4)).join(',')}`);
+      }
       if (r?.slide) {
         s.changes++;
         const p = [at.lon, at.lat], sl = r.slide;
@@ -146,6 +152,11 @@ for (let T = t0; T <= end; T += UPDATE_MS) {
     const p = [at.lon, at.lat];
     if (STHLM && metres(p, SC) > 4000) continue;
     const dLine = distTo(o.f.path.coords, p), dBase = distTo(o.base.coords, p);
+    // Left for real: lost and over LEFT_M off its line (src/route-overlay.js LEFT_M)
+    if (o.f.lost && dLine > LEFT_M && !o.left) {
+      o.left = T; s.left = (s.left ?? 0) + 1;
+      if (argv.includes('--lost')) console.log(`  LEFT ${id} ${new Date(T).toISOString().slice(11, 19)} at ${p.map(x => x.toFixed(4)).join(',')}, ${Math.round(dLine)} m off`);
+    }
     if ((dBase > 250 && dLine > 250) || pastEnd(o.f.path.coords, p)) continue;   // outside its route (before its start, past its end)
     s.moments++; s.trainSeconds++;
     if (dLine <= ON_M) s.onLine++;
@@ -162,6 +173,7 @@ const out = {
   changesPerTrainHour: +(s.changes / (hours || 1)).toFixed(2), nearChanges: s.nearChanges, flipBacks: s.flipBacks,
   flipsPerTrainHour: +(s.flipBacks / (hours || 1)).toFixed(2), bigSlides: s.sizes.filter(x => x > 200).length, full: s.full,
   slideMedianM: +q(s.sizes, 0.5).toFixed(1), slide90M: +q(s.sizes, 0.9).toFixed(1),
+  lost: s.lost ?? 0, left: s.left ?? 0,
   updateMsMedian: +q(s.ms, 0.5).toFixed(3), updateMs99: +q(s.ms, 0.99).toFixed(2), updateMsMax: +q(s.ms, 1).toFixed(1),
 };
 if (JSON_OUT) console.log(JSON.stringify(out));
@@ -169,6 +181,7 @@ else {
   console.log(`${out.file}${STHLM ? ' (within 4 km of Stockholm C)' : ''}${only ? ` trains ${[...only].join(', ')}` : ''}: ${out.trains} trains, ${out.moments} train-seconds`);
   console.log(`  drawn train on its line (<= ${ON_M} m): ${out.onLine} %   (on the timetable's route alone, as before: ${out.onBase} %)`);
   console.log(`  line changes: ${s.changes} (${out.changesPerTrainHour} per train-hour), ${out.nearChanges} starting within ${NEAR_M} m of the train; flips back: ${out.flipBacks}; full re-routes: ${out.full}`);
+  console.log(`  left the line with no way back ${out.lost} of ${out.trains} trains; and over ${LEFT_M} m off it (the way ahead marked not known): ${out.left}`);
   console.log(`  slide size: median ${out.slideMedianM} m, 90 % ${out.slide90M} m; an update: median ${out.updateMsMedian} ms, 99 % ${out.updateMs99} ms, slowest ${out.updateMsMax} ms`);
   if (argv.includes('--list')) for (const [id, t] of [...per].filter(([, t]) => t.n).sort((a, b) => b[1].changes - a[1].changes).slice(0, 10))
     console.log(`  ${id}: ${(100 * t.on / t.n).toFixed(0)} % of ${t.n} s, ${t.changes} changes`);

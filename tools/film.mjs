@@ -6,6 +6,7 @@
 //   node tools/film.mjs [--only <name part>] [--size phone|pc] [--slow 4] [--live | --files <address> | --replay <name>] [--out <folder>]   (with npm run dev; PAGE= for another port)
 //   (--replay 2026-11-28T08-16-23-004Z-handover: the number change's scene, on its own short replay made by
 //   tools/handover-fixture.mjs; it waits about four minutes for the change)
+//   (--replay 2026-11-28T08-16-23-004Z-detour: the way not known's scenes, on the replay made by tools/detour-fixture.mjs)
 //   (--live: today's trains instead of the replay; Störningar's scenes need it. --files /fetcher/: the fetcher's files,
 //   a fetcher on this PC with --serve 8097 behind the dev page's /fetcher/ (vite.config.js); Rewind's scenes need them)
 // Pictures: shots/film/<size> <scene>.png (not in git). The scenes: SCENES below; add one for each new move.
@@ -15,7 +16,8 @@ import { toRest, until, openMenu, openChip, openFromMenu, openTrainByNumber } fr
 
 const args = process.argv.slice(2), opt = k => (args.includes(k) ? args[args.indexOf(k) + 1] : null);
 const ONLY = opt('--only'), OUT = opt('--out') ?? 'shots/film', SLOW = Number(opt('--slow') ?? 1), FILES = opt('--files'), REPLAY = opt('--replay');
-const HANDOVER = Boolean(REPLAY?.endsWith('-handover'));   // --slow 4: the CPU four times slower (a slow phone)
+// A fixture's own scenes run only on it, and only they there (scene.only: its name's ending)
+const FIXTURE = ['-handover', '-detour'].find(x => REPLAY?.endsWith(x)) ?? null;   // --slow 4: the CPU four times slower (a slow phone)
 const SIZES = { phone: PHONE, pc: { width: 1400, height: 900, deviceScaleFactor: 1 } };
 mkdirSync(OUT, { recursive: true });
 
@@ -90,7 +92,14 @@ const handoverAct = p => until(p, k => window.__stack.top() !== k, 4000, p.__fro
 // name, setup (to the moment before), act (the move filmed), ms (how long after it), live (only with --live), files
 // (only with --files), handover (only on the number change's replay), frames (most kept, 40 if not given)
 const SCENES = [
-  { name: 'train number change', handover: true, frames: 150, setup: handoverSetup, act: handoverAct, ms: 2500 },
+  { name: 'train number change', only: '-handover', frames: 150, setup: handoverSetup, act: handoverAct, ms: 2500 },
+  // (the way ahead not known, TODO 77: VR 2021 at 09:17 with Skövde taken out; the line dashed straight to Alingsås, the
+  // card's box on the full card)
+  { name: 'way not known open', only: '-detour', frames: 80, setup: toRest, act: p => openTrainByNumber(p, '2021'), ms: 3000 },
+  { name: 'way not known full', only: '-detour', frames: 60, setup: async (p) => { await toRest(p); await openTrainByNumber(p, '2021'); await sleep(2500); },
+    act: p => p.evaluate(() => document.querySelector('#panel .panel-more')?.click()), ms: 1600 },
+  { name: 'way not known close', only: '-detour', frames: 60, setup: async (p) => { await toRest(p); await openTrainByNumber(p, '2021'); await sleep(2500); },
+    act: clickMap, ms: 1600 },
   { name: 'menu open', setup: toRest, act: p => p.click('#nav-button') },
   { name: 'menu close by its button', setup: async (p) => { await toRest(p); await openMenu(p); }, act: p => p.click('#nav-button') },
   { name: 'menu close by the map', setup: async (p) => { await toRest(p); await openMenu(p); }, act: clickMap },
@@ -164,7 +173,7 @@ try {
       if (ONLY && !sc.name.includes(ONLY)) continue;
       if (sc.live && !args.includes('--live') && !FILES) continue;   // (Störningar: only with today's trains)
       if (sc.files && !FILES) continue;   // (Rewind: only with the fetcher's files)
-      if (Boolean(sc.handover) !== HANDOVER) continue;   // (the number change: only on its own replay, and only it there)
+      if ((sc.only ?? null) !== FIXTURE) continue;   // (a fixture's scenes: only on it, and only they there)
       await sc.setup(page);
       await sleep(400);
       const frames = [];

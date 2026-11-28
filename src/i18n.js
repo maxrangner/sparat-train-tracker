@@ -87,6 +87,7 @@ const EN = {
   messagesCount: n => `${n} message${n === 1 ? '' : 's'} from the station`, trainStatus: 'Status', trainStatusCount: n => `Status: ${n} item${n === 1 ? '' : 's'}`,
   arrivesIn: s => `In ${s}`, arrivesAbout: s => `In about ${s}`, arrivesNow: 'Arriving now',
   leavesIn: s => `Leaves in ${s}`, leavesAbout: s => `Leaves in about ${s}`, leavesNow: 'Leaving now',
+  unknownWay: 'Way not known', unknownStraight: 'Straight', unknownRails: 'Along rails',
   routeEdge: 'Route white edge', homeLegend: 'Lateness colours in Filter', morePill: 'Pill behind "More ⌄"',
   pageMotion: 'Page change', motionSide: 'Sideways', motionRise: 'From the edge', motionStrip: 'One strip',
   motionSpeed: 'Animation speed', speedFast: 'Fast', speedCalm: 'Calmer (75 %)',
@@ -158,6 +159,11 @@ const EN = {
   loadingRoute: 'Loading the route…',
   routeFailed: m => `Couldn't load the route: ${m}`,
   cancelledStop: 'cancelled', stopsCancelled: names => `${names.join(', ')} cancelled`,
+  // The card's box when the way ahead is not known (TODO 77, Max's pick B, 2026-11-28; src/panel.js wayBox)
+  wayTitle: 'Another way today',
+  wayChanged: (gone, to) => `Trafikverket took ${gone.join(', ')} out of its timetable today, so its way to ${to} is not known.`,
+  wayLeft: to => `It has left the way its timetable gives, so its way to ${to} is not known.`,
+  wayLine: 'The dashed line goes straight to its next known stop.',
   arr: 'Arr.',
   noStops: 'No passenger stops today – likely a freight or service train.',
   // Status line
@@ -396,6 +402,7 @@ const SV = {
   messagesCount: n => `${n} meddelande${n === 1 ? '' : 'n'} från stationen`, trainStatus: 'Status', trainStatusCount: n => `Status: ${n} sak${n === 1 ? '' : 'er'}`,   // (not "Läget": Max, 2026-11-26 "a strange wording here")
   arrivesIn: s => `Om ${s}`, arrivesAbout: s => `Om ca ${s}`, arrivesNow: 'Ankommer nu',
   leavesIn: s => `Avgår om ${s}`, leavesAbout: s => `Avgår om ca ${s}`, leavesNow: 'Avgår nu',
+  unknownWay: 'Okänd väg', unknownStraight: 'Rak', unknownRails: 'Längs spåren',
   routeEdge: 'Vit kant på rutten', homeLegend: 'Förseningsfärger i Filter', morePill: 'Pill bakom "Mer ⌄"',
   pageMotion: 'Sidbyte', motionSide: 'Åt sidan', motionRise: 'Från kanten', motionStrip: 'En remsa',
   motionSpeed: 'Animationsfart', speedFast: 'Snabb', speedCalm: 'Lugnare (75 %)',
@@ -462,6 +469,10 @@ const SV = {
   loadingRoute: 'Laddar tidtabellen…',
   routeFailed: m => `Kunde inte ladda tidtabellen: ${m}`,
   cancelledStop: 'inställt', stopsCancelled: names => `${names.join(', ')} ${names.length > 1 ? 'inställda' : 'inställt'}`,
+  wayTitle: 'Annan väg i dag',
+  wayChanged: (gone, to) => `Trafikverket har tagit bort ${gone.join(', ')} ur tidtabellen i dag, så vägen till ${to} är inte känd.`,
+  wayLeft: to => `Tåget har lämnat den väg tidtabellen ger, så vägen till ${to} är inte känd.`,
+  wayLine: 'Den streckade linjen går rakt till nästa kända stopp.',
   arr: 'Ank.',
   noStops: 'Inga resandeuppehåll i dag – troligen ett gods- eller tjänstetåg.',
   trainsCount: n => `${n} tåg`,

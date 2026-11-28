@@ -45,6 +45,11 @@ const notesBox = ({ warn, state, notes }) => {
     (notesOpen ? `<div class="panel-tvnotes board-msg-list">${warn.join('')}<div class="tv-state">${state.join('')}</div>${notes.join('')}</div>` : '') + '</div>';
 };
 const stateLine = text => `<p class="panel-tvnote board-msg tv-st">${esc(text)}</p>`;
+// The way ahead not known (TODO 77, Max's pick B, 2026-11-28: its own box above Läget, on the full card): why, and what
+// the dashed line on the map is. list: src/route-overlay.js wayUnknown ([{ why, to, gone }]); name: a station's name.
+const wayBox = (list, name) => `<div class="way-box"><p class="way-title">${icon('trip', 17)}<span>${esc(t('wayTitle'))}</span></p>` +
+  list.map(s => `<p class="way-why">${esc(s.why === 'changed' && s.gone.length ? t('wayChanged', s.gone.map(name), name(s.to)) : t('wayLeft', name(s.to)))}</p>`).join('') +
+  `<p class="way-line">${esc(t('wayLine'))}</p></div>`;
 // The compact card's sign beside "More": a red "!" for a warning, a grey "i" for a state note or old data.
 const signHtml = k => (k === 'warn' ? icon('info', 16) : k === 'note' ? icon('about', 16) : '');
 
@@ -96,7 +101,7 @@ const tripShape = route => JSON.stringify([route?.from, route?.to, route?.pieces
 // In the one sheet (2026-11-22, src/stack.js; its ‹, star and Follow are the sheet's): onMore(full) is what "All
 // stops" / "Fewer" ask for (the sheet to full or half; the page then sets .full); onStop(sig): a stop in the timeline
 // tapped (its station's page); onFold(open, box): its messages opened or shut (box: their part).
-export function createPanel(el, { stationName, station = () => undefined, onSelect, onFollow, onRoute, lateOf, info, places, statusOf, onMore, onStop, onFold, extra = null, onHead }) {
+export function createPanel(el, { stationName, station = () => undefined, onSelect, onFollow, onRoute, lateOf, info, places, statusOf, onMore, onStop, onFold, extra = null, onHead, wayOf = null }) {
   let openId = null;
   let following = false;
   let canFollow = true;   // false for a train that isn't on the map
@@ -584,7 +589,7 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
       (stops.length
         ? `<div class="cd"></div><div class="cd cd-tb"></div>` +
           `<button class="panel-more" type="button"><span class="more"><span class="more-sign"></span>${t('allStops')}${icon('chevronUp', 16)}</span><span class="less">${t('fewerStops')}${icon('chevronDown', 16)}</span></button>` +
-          '<div class="tv-slot"></div>' +
+          '<div class="way-slot"></div><div class="tv-slot"></div>' +
           `<div class="panel-table tl"><div class="tl-head">` +
           // ("All places" back on the card, left of "Track": Max, 2026-11-23; the same setting as Settings → All places)
           `<span class="tl-all"><button type="button" class="tl-places" data-act="allplaces" aria-pressed="${Boolean(settings.allPlaces)}">${icon(settings.allPlaces ? 'check' : 'plus', 14)}${esc(t('allPlaces'))}</button></span><span>${t('track')}</span></div>${tlRows}</div>` +
@@ -597,6 +602,7 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
     const more = el.querySelector('.panel-more');
     if (more) more.onclick = () => onMore(!el.classList.contains('full'));
     foldNow = null;
+    putWay();
     putLaget();
     if (onStop) for (const row of el.querySelectorAll('.tl-row[data-sig]')) row.onclick = () => onStop(row.dataset.sig);
     showGlance();
@@ -629,6 +635,21 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
     wasFull = full;
   }).observe(el, { attributes: true, attributeFilter: ['class'] });
 
+  // The way not known (wayBox): drawn with the card, and when the route's line finds it (wayChanged).
+  let wayHtml = '';
+  function putWay() {
+    const slot = el.querySelector('.way-slot');
+    if (!slot) return;
+    const list = wayOf?.(openId) ?? [];
+    const html = list.length ? wayBox(list, stationName) : '';
+    if (html !== wayHtml || slot.childElementCount !== (html ? 1 : 0)) { wayHtml = html; slot.innerHTML = html; }
+  }
+  function wayChanged(id) {
+    if (id !== openId) return;
+    putWay();
+    putLaget();
+  }
+
   // The open train's route is drawn (main.js): with "All places" on, the places worked out from it come in.
   function placesReady(id) {
     if (settings.allPlaces && id === openId && shown?.route && shown.train?.id === openId) draw(shown.train, shown.route);
@@ -659,7 +680,7 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
   function putLaget(again = false) {
     const slot = el.querySelector('.tv-slot'), state = stateLines();
     if (!slot || !laget) return;
-    const k = laget.ahead ? 'warn' : laget.warn.length || state.length ? 'note' : '';
+    const k = laget.ahead ? 'warn' : laget.warn.length || state.length || wayHtml ? 'note' : '';
     const sign = el.querySelector('.more-sign');
     if (sign && (sign.dataset.k ?? '') !== k) { sign.dataset.k = k; sign.className = `more-sign${k ? ` ${k}` : ''}`; sign.innerHTML = signHtml(k); }
     const n = laget.warn.length + state.length + laget.notes.length;
@@ -713,5 +734,5 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
     showGlance();
   }
   const toggleFollow = () => { if (!openId || !canFollow) return; setFollowing(!following); onFollow?.(openId, following); };
-  return { open, close, hide, show, setFollowing, toggleFollow, closePick, get following() { return following && canFollow; }, get canFollow() { return Boolean(openId) && canFollow; }, get number() { return number; }, get route() { return shown?.train?.id === openId ? shown.route ?? null : null; }, setStatus, relabel, wake, reroute, placesReady, get openId() { return openId; }, get hidden() { return el.hidden; } };
+  return { open, close, hide, show, setFollowing, toggleFollow, closePick, get following() { return following && canFollow; }, get canFollow() { return Boolean(openId) && canFollow; }, get number() { return number; }, get route() { return shown?.train?.id === openId ? shown.route ?? null : null; }, setStatus, relabel, wake, reroute, placesReady, wayChanged, get openId() { return openId; }, get hidden() { return el.hidden; } };
 }

@@ -270,6 +270,9 @@ export function followPath(base, places, net, options = {}) {
     get path() { return line ?? base; },
     get following() { return line !== null; },
     get wantsFull() { return wantsFull; },
+    // The train's way has left its route with no way back onto it found (a detour the timetable doesn't list; the line
+    // stays as it was meanwhile): src/route-overlay.js marks the way ahead as not known.
+    get lost() { return lostAt > -Infinity; },
     counts,
     // The train's way now (trains.wayOf) at time now (ms): { path, slide } when the line changed, else null.
     update(way, now) {
