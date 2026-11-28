@@ -165,6 +165,8 @@ const SCENES = [
   { name: 'train less', setup: p => trainWithStatus(p, false), act: p => p.evaluate(() => document.querySelector('#panel .panel-more')?.click()), ms: 1600 },
   // (compact → full by "Mer": 2026-11-28)
   { name: 'train more', setup: p => trainMidTrip(p).then(async () => { await p.evaluate(() => window.__stack.setLevel(1)); await sleep(1200 * SLOW); }), act: p => p.evaluate(() => document.querySelector('#panel .panel-more')?.click()), ms: 1600 },
+  // (full to compact after the glide to the train's place: the page was scrolled; the round's check, 2026-11-28)
+  { name: 'train less after glide', setup: p => trainMidTrip(p).then(async () => { await p.evaluate(() => window.__stack.setLevel(1)); await sleep(1200 * SLOW); await p.evaluate(() => document.querySelector('#panel .panel-more')?.click()); await sleep(2500 * SLOW); }), act: p => p.evaluate(() => document.querySelector('#panel .panel-more')?.click()), ms: 1600 },
   { name: 'search open', setup: toRest, act: p => p.evaluate(() => document.querySelector('#sheet .sh-field input, #sheet .sh-field')?.click()) },
   // (Rewind: the bar in its place at once, the chips with it; Max, 2026-11-27: "after a short moment the störningar,
   // sparade and statistik pills reappear and push it down")

@@ -114,7 +114,7 @@ function analyse(rec, kind, { glide = false } = {}) {
   // (the card's pinned heads, sticky, don't scroll with the page: for them only the grow is looked at)
   // glide: once the sheet stands, the page may scroll on purpose (the train card's glide to the train's place after
   // "All stops", Max 2026-11-28: "focus on where the train is"): from then on the page's own scroll is taken out of
-  // each place, so only what moves within the page counts. During the grow nothing may move, the scroll included.
+  // each place, so only what moves within the page counts (only the page's own parts: the sheet's buttons don't scroll). During the grow nothing may move, the scroll included.
   let standAt = frames.length;
   if (glide) for (let k = frames.length - 1; k > 0; k--) {
     if (Math.abs(frames[k].sheetTop - frames[k - 1].sheetTop) >= 0.5 || Math.abs(frames[k].sheetH - frames[k - 1].sheetH) >= 0.5) break;
@@ -146,7 +146,7 @@ function analyse(rec, kind, { glide = false } = {}) {
   }
   // the series of each element seen in the end
   const series = new Map();
-  frames.forEach((f, i) => { for (const e of f.els) { if (glide && i > standAt && meta[e[0]].pinned) continue; let s = series.get(e[0]); if (!s) series.set(e[0], s = []); s.push({ i, t: f.t, x: e[1], y: e[2], w: e[3], h: e[4], rel: e[2] - f.sheetTop + scrolled(i), o: e[5] }); } });
+  frames.forEach((f, i) => { for (const e of f.els) { if (glide && i > standAt && meta[e[0]].pinned) continue; let s = series.get(e[0]); if (!s) series.set(e[0], s = []); s.push({ i, t: f.t, x: e[1], y: e[2], w: e[3], h: e[4], rel: e[2] - f.sheetTop + (meta[e[0]].pg === after.top ? scrolled(i) : 0), o: e[5] }); } });
   for (const [id, s] of series) {
     if (!a.has(id) || s.length < 4) continue;
     if (meta[id].pg === 'screen' && !/status|map-btn|sh-/.test(meta[id].el)) continue;

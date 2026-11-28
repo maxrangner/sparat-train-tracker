@@ -480,11 +480,31 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   addEventListener('resize', measure);
   onWideChange(measure);
 
+  let toTop = null;   // a page gliding back to its top before the sheet goes down from full (below)
   function setIndex(i) {
+    toTop?.(); toTop = null;
     // (a page that doesn't rest low: half; closing it is home(), not a height)
     if (i <= 0 && !keepsLow(cur())) i = 1;
     // (Home, the bar alone, has only its rest)
     if (cur() === stack[0]) i = 0;
+    // Down from full with the page scrolled: the page glides back to its top first, then the sheet goes down. Its
+    // look for the lower height (a train card's compact one) came at once and the scrolled list was gone in one frame
+    // (the round's check, 2026-11-28: "Fewer" after the card's glide to the train's place, src/panel.js toNext).
+    const s0 = scroller(), pg0 = cur();
+    if (idx === 2 && i < 2 && s0 && s0.scrollTop > 1 && !reduceMotion()) {
+      s0.scrollTo({ top: 0, behavior: 'smooth' });
+      let raf = 0;
+      const t0 = performance.now();
+      const stop = () => { cancelAnimationFrame(raf); };
+      const watch = () => {
+        if (cur() !== pg0) { toTop = null; return; }   // (the page went meanwhile)
+        if (s0.scrollTop <= 1 || performance.now() - t0 > 900) { toTop = null; setIndex(i); return; }
+        raf = requestAnimationFrame(watch);
+      };
+      raf = requestAnimationFrame(watch);
+      toTop = stop;
+      return;
+    }
     // (the page notes how it looks before the height changes it, to glide from there: a train card's buttons)
     cur()?.def.beforeLevel?.(Math.max(0, Math.min(2, i)));
     idx = Math.max(0, Math.min(2, i));
