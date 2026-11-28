@@ -12,7 +12,9 @@ import { label, lateClass } from './lateness.js';
 import { minutesText } from './tag.js';
 import { sunAt, altitude, HORIZON } from './sun.js';
 
-const DAY_MOVED_MS = 33;      // The day's moment moved: its trains drawn at most 30 times a second
+const DAY_MOVED_MS = 33;      // The day's moment moved: its trains drawn at most 30 times a second, and in every frame while
+                              // the camera follows a picked train (Max, 2026-11-28: "When following one train, other trains
+                              // moving are often jittery": they stood still every other frame while the camera moved on)
 const DAY_STILL_MS = 250;     // ...else as the live map's, at most 4 times a second
 const DAY_LIVE_MS = 1000;     // the live trains under The day: worked out once a second (Home, the search)
 const DAY_SUN_MS = 150;       // the sun's line with The day's moment
@@ -54,7 +56,8 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
       all = places(now() - drawDelay).map(x => ({ ...x, brand: lateness.brand(x.id) }));
       byId = new Map(all.map(x => [x.id, x]));
     }
-    if (T !== dayDrawn ? ts - lastDraw >= DAY_MOVED_MS : ts - lastDraw >= Math.max(DAY_STILL_MS, map.trainsEvery())) {
+    const moved = T !== dayDrawn, followed = moved && view.picked && map.following;
+    if (moved ? followed || ts - lastDraw >= DAY_MOVED_MS : ts - lastDraw >= Math.max(DAY_STILL_MS, map.trainsEvery())) {
       lastDraw = ts;
       dayDrawn = T;
       const near = map.nearView(), sun = settings.dayNight ? sunFor(T) : null, features = [];
