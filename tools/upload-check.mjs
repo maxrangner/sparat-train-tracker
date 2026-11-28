@@ -407,6 +407,9 @@ for (const [name, entries, dirOrRe, re] of refusals) {
   check('last resort: just started, nothing yet: not before 10 min', !uploadStuck(st({ lastOkAt: null }), { now, since: now - 5 * 60000, lastRecordAt: fresh }) &&
     uploadStuck(st({ lastOkAt: null }), { now, since: now - 11 * 60000, lastRecordAt: fresh }));
   check('last resort: the internet out (no positions for 3 min): no', !uploadStuck(st(), { now, since, lastRecordAt: now - 3 * 60000 }) && !uploadStuck(st(), { now, since, lastRecordAt: null }));
+  check('last resort: one.com down, every reconnect failing anew: no (the shelf keeps the files)', !uploadStuck(st({ connected: false, lastErrorAt: now - 40000 }), { now, since, lastRecordAt: fresh }));
+  check('last resort: not connected and no new failure for 3 min (a hung connect): restart', uploadStuck(st({ connected: false, lastErrorAt: now - 4 * 60000 }), { now, since, lastRecordAt: fresh }));
+  check('last resort: connected, puts failing, nothing through: restart', uploadStuck(st({ connected: true, lastErrorAt: now - 10000 }), { now, since, lastRecordAt: fresh }));
   check('last resort: the folder or the login refused: no (a restart can\'t help)', !uploadStuck(st({ refused: 'x' }), { now, since, lastRecordAt: fresh }) && !uploadStuck(st({ loginRefused: true }), { now, since, lastRecordAt: fresh }));
 }
 

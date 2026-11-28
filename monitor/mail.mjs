@@ -50,7 +50,10 @@ export function createMailer(cfg, log, { offline = () => false, version = null }
           ...(m.html ? { html: m.html.replace('<!--foot-->', foot.map(esc).join('<br>')) } : {}),
           date: new Date(m.t),
         });
-        queue.shift(); stats.sent++; stats.lastSentAt = Date.now(); tries = 0;
+        // (taken out by itself: the cap below may have shifted the queue meanwhile, and then the next, unsent mail was
+        // taken out instead; the code review of 2026-11-28)
+        const i = queue.indexOf(m); if (i >= 0) queue.splice(i, 1);
+        stats.sent++; stats.lastSentAt = Date.now(); tries = 0;
         log(`mail sent: ${m.subject}`);
       } catch (e) {
         stats.failed++; stats.lastError = e.message;
@@ -68,7 +71,7 @@ export function createMailer(cfg, log, { offline = () => false, version = null }
   return {
     send(m) {
       queue.push(m);
-      while (queue.length > 100) queue.shift();
+      while (queue.length > 100) queue.splice(busy ? 1 : 0, 1);   // (the oldest waiting; not the one being sent)
       stats.waiting = queue.length;
       if (!timer || tries === 0) work();
     },

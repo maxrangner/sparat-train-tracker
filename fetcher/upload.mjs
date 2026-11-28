@@ -123,8 +123,12 @@ export function order(queue) {
 // (Trafikverket's positions keep coming) and nothing says why (a refused folder or login: a restart can't help those,
 // and the monitor mails them). fetcher/main.mjs then exits and systemd starts it again; the monitor counts the restart.
 export const STUCK_MS = 10 * 60000;
+// Not either while the line to one.com is down and every new try fails anew (one.com's own outage: a restart every
+// 10 minutes threw away the shelf's history files each time, and order() would have sent them all once it was back;
+// the code review of 2026-11-28). Still a restart when connected without progress, or when nothing at all happens.
 export function uploadStuck(st, { now, since, lastRecordAt }) {
   if (!st || st.refused || st.loginRefused) return false;
+  if (!st.connected && st.lastErrorAt && now - st.lastErrorAt < 3 * 60000) return false;
   if (!lastRecordAt || now - lastRecordAt > 2 * 60000) return false;   // the internet (or Trafikverket) is out
   return now - Math.max(st.lastOkAt ?? 0, since) >= STUCK_MS;
 }
