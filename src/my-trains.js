@@ -101,7 +101,8 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
     } catch (e) { console.warn('my change:', e.message); }
     return changeRows.get(c.key);
   }
-  const todayChanges = () => favourites.changes(swedishDay(now()));
+  // (yesterday's too until 04:00: a train run dated yesterday can still be on its way after midnight; Max, 2026-11-28, "Fix all" on the code review's questions (TODO 78))
+  const todayChanges = () => { const t = now(); return favourites.changes(swedishDay(Number(hhmm(t).slice(0, 2)) < 4 ? t - 86400000 : t)); };
 
   // ---------- words ----------
   const trackText = tr => (tr ? t('trackN', tr) : '');
