@@ -7,8 +7,9 @@
 // a place Trafikverket starts reporting later is hidden until then.
 // Run: node tools/reported-places.mjs
 import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { isRecording } from './lib/records.mjs';   // (whole recordings, not fixtures cut from them)
 
-const files = readdirSync('data').filter(f => /^(timetable|routes)-.*\.jsonl$/.test(f)).sort();
+const files = readdirSync('data').filter(f => isRecording(f) && !f.startsWith('positions-')).sort();
 const reported = new Set();
 let trips = 0;
 for (const f of files) {

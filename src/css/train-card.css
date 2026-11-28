@@ -167,6 +167,22 @@
   .panel-tvnotes { margin: 2px 0 6px; display: grid; gap: 2px; }
   .tv-box { flex: none; }
   #panel .tv-slot { display: contents; }   /* (Läget's place: its box a part of the card of its own, src/panel.js putLaget) */
+  /* The way not known (src/panel.js wayText; TODO 77, Max 2026-11-28): on the full card a box of its own above Läget, on
+     the compact card one row between the tiles and the strip (a tap: the full card); the route's colour, its dashes */
+  #panel .way-slot, #panel .way-row-slot { display: contents; }
+  #panel:not(.full) .way-box, #panel.info .way-box, #panel.full .way-row { display: none; }
+  #panel .way-box { flex: none; margin: 4px 0 2px; padding: 10px 14px; border-radius: 14px; background: color-mix(in srgb, var(--accent) 14%, transparent);
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); color: var(--ink); display: grid; gap: 4px; }
+  #panel .way-box p { margin: 0; }
+  #panel .way-box .way-title { display: flex; align-items: center; gap: 8px; font-weight: 700; }
+  #panel .way-box .way-why { font-size: 0.92em; line-height: 1.35; opacity: 0.88; }
+  #panel .way-dash { flex: none; color: var(--accent); }
+  #panel .way-row { flex: none; display: flex; align-items: center; gap: 8px; width: 100%; margin: 2px 0; padding: 8px 12px; border-radius: 12px;
+    border: 1px solid color-mix(in srgb, var(--accent) 45%, transparent); background: color-mix(in srgb, var(--accent) 14%, transparent);
+    color: var(--ink); font: inherit; font-size: 14px; font-weight: 700; text-align: left; cursor: pointer; }
+  #panel .way-row > span { flex: 1; min-width: 0; line-height: 1.3; text-wrap: balance; }   /* (two lines on a phone: the stops' whole names) */
+  #panel .way-row > .icon { flex: none; color: var(--muted); }
+  #panel .more-sign.way { color: var(--accent); }
   .tv-toggle { display: flex; align-items: center; gap: 8px; width: 100%; padding: 6px 0; border: 0; background: none; cursor: pointer;
     font: inherit; font-size: 13.5px; font-weight: 600; color: var(--muted); text-align: left; }
   .tv-toggle > span:not(.tv-warn) { flex: 1; }
