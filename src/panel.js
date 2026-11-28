@@ -577,6 +577,19 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
     // (from files more than 2 minutes old (home down, plan step 4; Max 2026-11-17: yes): when they were made, in Läget)
     laget = { warn, notes, ahead, asOf: route.asOf ?? null };
 
+    // The stops Trafikverket took out (TODO 77; Max's pick B, 2026-11-28): a struck-through row at the old time, "Tas
+    // inte i dag", put before the end of the leg not known it falls in (src/route-overlay.js wayUnknown), else by its old
+    // time among the stops (a stop skipped on the same way). goneAt: stop index -> rows to put before it.
+    const way = wayOf?.(openId, route) ?? null, goneAt = new Map();
+    for (const g of route.changed?.gone ?? []) {
+      const leg = way?.legs.find(l => l.gone.includes(g.sig));
+      const from = leg ? stops.findIndex(s => s.station === leg.from) : -1;
+      let at = leg ? stops.findIndex((s, k) => k > from && s.station === leg.to) : -1;
+      if (at < 0) at = stops.findIndex(s => ((s.arr ?? s.dep).planned ?? 0) > g.t);
+      if (at <= 0) continue;
+      goneAt.set(at, (goneAt.get(at) ?? '') + `<div class="tl-row gone" data-gone="${esc(g.sig)}"><span class="tl-time">${time(g.t)}</span>` +
+        `<span class="tl-node"><span class="tl-dot"></span></span><span class="tl-name">${esc(stationName(g.sig))}<small class="tl-gone">${esc(t('stopGone'))}</small></span><span class="tl-trk"></span></div>`);
+    }
     const rows = stops.map((s, i) => {
       const a = s.arr, d = s.dep;
       const main = d ?? a;
@@ -597,7 +610,7 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
       const now = i === nextIdx && i > 0 && !between ? nowLine : '';
       // (a note of Trafikverket's about particular stops also under each of them: "Ingen påstigning" at Mora C)
       const said = (atStop.get(i) ?? []).map(n => `<small class="tl-note${n.problem ? ' problem' : ''}">${esc(n.text)}</small>`).join('');
-      return now + `<div class="tl-row ${state}" data-sig="${esc(s.station)}"><span class="tl-time">${time(main.planned)}${offText}</span>` +
+      return now + (goneAt.get(i) ?? '') + `<div class="tl-row ${state}" data-sig="${esc(s.station)}"><span class="tl-time">${time(main.planned)}${offText}</span>` +
         `<span class="tl-node">${dot}</span><span class="tl-name">${esc(stationName(s.station))}${dwell}${said}</span>` +
         `<span class="tl-trk">${esc(d?.track || a?.track || '')}</span></div>` +
         (between ? placeRows(between[i], i === nextIdx - 1 && nextIdx > 0) : '');
@@ -629,6 +642,7 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
     foldNow = null;
     wayHtml = '';
     putWay(route);
+    dashLegs(way);
     putLaget();
     if (onStop) for (const row of el.querySelectorAll('.tl-row[data-sig]')) row.onclick = () => onStop(row.dataset.sig);
     showGlance();
@@ -685,7 +699,23 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
   function wayChanged(id) {
     if (id !== openId || !shown?.route) return;
     putWay(shown.route);
+    dashLegs(wayOf?.(openId, shown.route) ?? null);
     putLaget();
+  }
+  // The stop list's line dashed over each leg not known, as on the map (Max's pick B, 2026-11-28): below the leg's
+  // first stop (way-out), every row between (way-mid: the now line, places, stops taken out), above its last (way-in).
+  function dashLegs(way) {
+    const list = el.querySelector('.panel-table.tl');
+    if (!list) return;
+    for (const r of list.querySelectorAll('.way-out, .way-mid, .way-in')) r.classList.remove('way-out', 'way-mid', 'way-in');
+    for (const leg of way?.legs ?? []) {
+      const kids = [...list.children], from = kids.findIndex(r => r.dataset?.sig === leg.from);
+      const to = from < 0 ? -1 : kids.findIndex((r, k) => k > from && r.dataset?.sig === leg.to);
+      if (to < 0) continue;
+      kids[from].classList.add('way-out');
+      for (let k = from + 1; k < to; k++) kids[k].classList.add('way-mid');
+      kids[to].classList.add('way-in');
+    }
   }
 
   // The open train's route is drawn (main.js): with "All places" on, the places worked out from it come in.

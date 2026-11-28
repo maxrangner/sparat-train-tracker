@@ -167,6 +167,7 @@ const EN = {
   wayLine: "Dashed on the map: we don't know which track it takes. Stops and times are Trafikverket's.",
   wayOther: 'Runs another way today', wayNoStop: names => `Not stopping at ${names.join(', ')} today`,
   wayPlaces: 'Way not known: the places show once the train has passed them',
+  stopGone: 'Not stopping today',
   arr: 'Arr.',
   noStops: 'No passenger stops today – likely a freight or service train.',
   // Status line
@@ -479,6 +480,7 @@ const SV = {
   wayLine: 'Streckat på kartan: vi vet inte vilket spår det tar. Stopp och tider är Trafikverkets.',
   wayOther: 'Kör en annan väg i dag', wayNoStop: names => `Stannar inte i ${names.join(', ')} i dag`,
   wayPlaces: 'Okänd väg: platserna visas när tåget passerat dem',
+  stopGone: 'Tas inte i dag',
   arr: 'Ank.',
   noStops: 'Inga resandeuppehåll i dag – troligen ett gods- eller tjänstetåg.',
   trainsCount: n => `${n} tåg`,

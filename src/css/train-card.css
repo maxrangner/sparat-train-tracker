@@ -345,6 +345,19 @@
   .tl-row.passed .tl-time, .tl-row.passed .tl-name, .tl-row.passed .tl-trk { opacity: 0.5; }
   .tl-row.next .tl-name { font-weight: 800; }
   .tl-row.canceled .tl-name { text-decoration: line-through; color: var(--late); }
+  /* A stop Trafikverket took out (src/panel.js goneAt; TODO 77, Max's pick B 2026-11-28): struck through in grey at its
+     old time, a dashed ring, "Tas inte i dag" in the route's colour (not struck: inline-block); a cancelled stop stays red */
+  .tl-row.gone .tl-time, .tl-row.gone .tl-name { text-decoration: line-through; color: var(--muted); }
+  .tl-row.gone .tl-dot { width: 14px; height: 14px; box-sizing: border-box; border-radius: 50%; border: 2px dashed var(--muted); background: var(--card); }
+  .tl-row.gone .tl-name small.tl-gone { display: inline-block; width: 100%; text-decoration: none; color: var(--accent); font-weight: 700; }
+  /* The list's line dashed over a leg not known (panel.js dashLegs), as on the map: below the leg's first stop, through
+     the rows between, above its last; dashes in the route's colour on the card's own ground */
+  .tl-row.way-out .tl-node::after, .tl-row.way-in .tl-node::after, .way-mid .tl-node::after { content: ''; position: absolute; left: calc(50% - 2px); width: 4px;
+    background: repeating-linear-gradient(to bottom, var(--accent) 0 7px, var(--card) 7px 13px); }
+  .tl-row.way-out .tl-node::after { top: 50%; bottom: -1px; }
+  .tl-row.way-in .tl-node::after { top: -1px; bottom: 50%; }
+  .way-mid .tl-node::after { top: -1px; bottom: -1px; }
+  .tl-node > * { position: relative; z-index: 1; }   /* (the dots over the dashes) */
   .tl-trk { font-size: 12px; font-weight: 700; color: var(--muted); background: var(--hover); padding: 4px 8px; border-radius: 8px; }
   .tl-trk:empty { visibility: hidden; }
   /* A trip's end abroad (src/panel.js abroadRow, src/abroad.js): the cuts halfway between the dots, a round flag. The
