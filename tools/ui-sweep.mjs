@@ -39,6 +39,7 @@ function recorder() {
     for (const c of el.childNodes) if (c.nodeType === 3) text += c.textContent;
     text = text.trim().replace(/\s+/g, ' ').slice(0, 40) || el.getAttribute('aria-label') || '';
     return { pg, el: `${el.tagName.toLowerCase()}${cls ? `.${cls}` : ''}`, text, bottom: Boolean(el.closest('.sh-grab, .sh-more')), btn: Boolean(el.closest('.sh-btns, .panel-buttons')), search: Boolean(el.closest('.sh-search')),
+      pinned: Boolean(el.closest('#panel > .panel-head, .tl-head')),   // (they stay at the page's top as it scrolls: src/css/train-card.css, sticky)
       roll: Boolean(el.closest('.cd-late, .roll, .st-odo')) };   // (numbers that roll on purpose, src/motion.js roll; Statistik's odometer wheels, in sight at half on its own card since 2026-11-25)
   };
   const idOf = (el) => { let id = R.ids.get(el); if (!id) { id = ++R.n; R.ids.set(el, id); R.meta[id] = describe(el); } return id; };
@@ -108,8 +109,18 @@ function recorder() {
 // ---- reading a recording ----
 const els = f => new Map(f.els.map(e => [e[0], e]));
 // The recording's finds: before = the frame before the act, after = the frame once all has settled.
-function analyse(rec, kind) {
+function analyse(rec, kind, { glide = false } = {}) {
   const { frames, meta, before, after } = rec;
+  // (the card's pinned heads, sticky, don't scroll with the page: for them only the grow is looked at)
+  // glide: once the sheet stands, the page may scroll on purpose (the train card's glide to the train's place after
+  // "All stops", Max 2026-11-28: "focus on where the train is"): from then on the page's own scroll is taken out of
+  // each place, so only what moves within the page counts. During the grow nothing may move, the scroll included.
+  let standAt = frames.length;
+  if (glide) for (let k = frames.length - 1; k > 0; k--) {
+    if (Math.abs(frames[k].sheetTop - frames[k - 1].sheetTop) >= 0.5 || Math.abs(frames[k].sheetH - frames[k - 1].sheetH) >= 0.5) break;
+    standAt = k - 1;
+  }
+  const scrolled = i => (i > standAt && frames[i].scroll != null && frames[standAt].scroll != null ? frames[i].scroll - frames[standAt].scroll : 0);
   const b = els(before), a = els(after), finds = [];
   const say = id => `${meta[id].pg} ${meta[id].el}${meta[id].text ? ` "${meta[id].text}"` : ''}`;
   // stray
@@ -135,7 +146,7 @@ function analyse(rec, kind) {
   }
   // the series of each element seen in the end
   const series = new Map();
-  frames.forEach((f, i) => { for (const e of f.els) { let s = series.get(e[0]); if (!s) series.set(e[0], s = []); s.push({ i, t: f.t, x: e[1], y: e[2], w: e[3], h: e[4], rel: e[2] - f.sheetTop, o: e[5] }); } });
+  frames.forEach((f, i) => { for (const e of f.els) { if (glide && i > standAt && meta[e[0]].pinned) continue; let s = series.get(e[0]); if (!s) series.set(e[0], s = []); s.push({ i, t: f.t, x: e[1], y: e[2], w: e[3], h: e[4], rel: e[2] - f.sheetTop + scrolled(i), o: e[5] }); } });
   for (const [id, s] of series) {
     if (!a.has(id) || s.length < 4) continue;
     if (meta[id].pg === 'screen' && !/status|map-btn|sh-/.test(meta[id].el)) continue;
@@ -345,6 +356,12 @@ async function placeChecks(page) {
 // ---- the transitions ----
 const click = (page, sel) => page.evaluate(s => { const e = document.querySelector(s); e?.click(); return Boolean(e); }, sel);
 const esc = page => page.keyboard.press('Escape');
+// (the train card's glide to the train's place after "All stops" ended: the page's scroll stands for half a second)
+const glided = async (page) => { let last = null, still = 0;
+  for (let t0 = Date.now(); Date.now() - t0 < 4000 && still < 5; await sleep(100)) {
+    const y = await page.evaluate(() => document.querySelector(`#sheet .pg[data-key="${CSS.escape(window.__stack.top())}"]`)?.scrollTop ?? 0);
+    still = y === last ? still + 1 : 0; last = y;
+  } };
 const settle = async (page) => { await sleep(300); await until(page, () => !document.getAnimations().some(a => a.playState === 'running' && a.effect?.target?.closest?.('#sheet, #nav')), 2500); await sleep(300); };
 async function resetView(page) {
   await page.evaluate(() => window.__map.jumpTo({ center: [18.06, 59.33], zoom: 11, bearing: 0, pitch: 0 }));
@@ -419,8 +436,8 @@ const T = [
       if (document.elementFromPoint(x, y)?.tagName === 'CANVAS' && !window.__map.queryRenderedFeatures([[x - 20, y - 20], [x + 20, y + 20]]).some(f => f.layer.type === 'symbol' || /train|station/.test(f.layer.id))) return { x, y }; } return null; });
       if (q) await p.mouse.click(q.x, q.y); } },
   { name: 'train from nothing', setup: async (p) => { await toRest(p); await resetView(p); p.__lone = await loneTrain(p); }, act: async (p) => { if (p.__lone) await p.mouse.click(p.__lone.x, p.__lone.y); } },
-  { name: 'train more', kind: 'grow', setup: async (p) => { p.__t = await openTrainFromMap(p); }, act: p => click(p, moreBtn) },
-  { name: 'train less', kind: 'grow', setup: async (p) => { p.__t = await openTrainFromMap(p); await click(p, moreBtn); await settle(p); }, act: p => click(p, moreBtn) },
+  { name: 'train more', kind: 'grow', glide: true, setup: async (p) => { p.__t = await openTrainFromMap(p); }, act: p => click(p, moreBtn) },
+  { name: 'train less', kind: 'grow', setup: async (p) => { p.__t = await openTrainFromMap(p); await click(p, moreBtn); await settle(p); await glided(p); }, act: p => click(p, moreBtn) },
   { name: 'train notes fold', kind: 'reveal', setup: async (p) => { p.__t = await openTrainFromMap(p); await click(p, moreBtn); await settle(p); }, act: p => click(p, '#panel .board-msgs-toggle') },
   { name: 'train → train', setup: async (p) => { p.__t = await openTrainFromMap(p); p.__lone = p.__t && await loneTrain(p, p.__t.id); }, act: async (p) => { if (p.__lone) await p.mouse.click(p.__lone.x, p.__lone.y); } },
   { name: 'train → station', setup: async (p) => { p.__t = await openTrainFromMap(p); await click(p, moreBtn); await settle(p); }, act: p => p.evaluate(() => { const r = [...document.querySelectorAll('#panel .tl-row[data-sig]')].find(e => e.offsetHeight); r?.click(); return Boolean(r); }) },
@@ -468,7 +485,7 @@ for (const [dev, size] of Object.entries(SIZES)) {
       await settle(page);
       const after = await page.evaluate(() => window.__rec.snap());
       const { frames, meta } = await page.evaluate(() => ({ frames: window.__rec.frames, meta: window.__rec.meta }));
-      const finds = analyse({ frames, meta, before, after, dev }, tr.kind);
+      const finds = analyse({ frames, meta, before, after, dev }, tr.kind, tr);
       if (TRACE) {   // (--trace <words>: the frames of the elements whose text has them)
         const ids = Object.keys(meta).filter(k => `${meta[k].el} ${meta[k].text}`.includes(TRACE)).map(Number);
         frames.forEach((f, i) => { const e = f.els.find(x => ids.includes(x[0]) && (!finds.length || finds.some(d => d.id === x[0]))); console.log(`  ${String(i).padStart(3)} t${Math.round(f.t - frames[0].t)} sheet ${f.sheetTop}/${f.sheetH} lvl ${f.lvl} scroll ${f.scroll} [${f.cls}] {${f.home}} ${e ? `x ${e[1]} y ${e[2]} rel ${(e[2] - f.sheetTop).toFixed(1)} w ${e[3]} ${meta[e[0]].el}<${e[7]}` : '–'}`); });

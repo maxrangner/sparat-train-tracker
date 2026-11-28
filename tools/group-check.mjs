@@ -67,24 +67,39 @@ try {
   } else notes.push('far out: no train on its own to tap: not checked');
 
   // ---- Close in: the page's "N trains" bubbles ----
-  await page.evaluate(() => window.__map.jumpTo({ center: [18.06, 59.33], zoom: 12.5 }));
+  // (every "N trains" bubble on screen tried, at three zooms: since 2026-11-28 groups close in are fewer, only trains
+  // whose bubbles can't each find room)
+  let near = null;
+  for (const z of [12.5, 12, 11.5]) {
+  await page.evaluate((z) => window.__map.jumpTo({ center: [18.06, 59.33], zoom: z }), z);
   await sleep(3500);
-  const near = await page.evaluate(() => {
-    const b = document.querySelector('.near-label.group');
-    if (!b) return null;
+  near = await page.evaluate(() => {
+   let seen = 0;
+   for (const b of document.querySelectorAll('.near-label.group')) {
+    seen++;
     const n = parseInt(b.textContent, 10), r = b.getBoundingClientRect(), box = window.__map.getContainer().getBoundingClientRect();
     // The group's trains are next to its bubble: 16 px above it (src/map.js LABEL_DY), below it when it is above them
     // ('up'), 22 px to its left or right when it is beside them (SIDE_DX): the nearest dot there.
     const c = b.classList, mx = (r.left + r.right) / 2, my = (r.top + r.bottom) / 2;
     const x = (c.contains('right') ? r.left - 22 : c.contains('left') ? r.right + 22 : mx) - box.left;
     const y = (c.contains('up') ? r.bottom + 16 : c.contains('right') || c.contains('left') ? my : r.top - 16) - box.top;
-    const m = window.__map, dot = m.queryRenderedFeatures([[x - 30, y - 30], [x + 30, y + 30]], { layers: ['train-dots'] })[0];
-    if (!dot) return { n, none: true };
+    // (the nearest dot there that has no bubble of its own: since 2026-11-28 a train with room keeps its own bubble
+    // right beside a group, and a tap on it rightly opens its card; the round's check, 2549 by Stockholm C)
+    const own = new Set([...document.querySelectorAll('.near-label:not(.group):not(.hover) b')].map(e => e.textContent.trim()));
+    const m = window.__map, dot = m.queryRenderedFeatures([[x - 30, y - 30], [x + 30, y + 30]], { layers: ['train-dots'] })
+      .filter(f => !own.has(String(window.__trains.get(f.properties.id)?.number ?? '')))
+      .map(f => ({ f, d: Math.hypot(m.project(f.geometry.coordinates).x - x, m.project(f.geometry.coordinates).y - y) }))
+      .sort((a, b) => a.d - b.d)[0]?.f;
+    if (!dot) continue;
     const q = m.project(dot.geometry.coordinates);
     m.fire('click', { point: q, lngLat: m.unproject(q), originalEvent: new MouseEvent('click') });
     return { n };
+   }
+   return seen ? { n: seen, none: true } : null;
   });
-  if (!near || near.none) notes.push(`close in: no "N trains" bubble with a dot to tap at Stockholm C: not checked`);
+  if (near && !near.none) break;
+  }
+  if (!near || near.none) notes.push(`close in: no "N trains" bubble with a dot to tap at Stockholm C (zoom 12.5, 12, 11.5): not checked`);
   else {
     await sleep(1500);
     const s = await state();
