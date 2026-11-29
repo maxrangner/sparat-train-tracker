@@ -162,13 +162,12 @@ const rgba = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${
 // Since 2026-11-15 (the Soft look, Max: "Drops") the default is 'drop': a circle on the train's place with a point
 // showing the way it goes. Each shape is an SVG path (the map's pictures and the selected train's marker use the same).
 // The drop's circle is centred in the picture (the picture turns round its middle), r 16, its point 27 ahead.
-const ARROWS = { triangle: 'M32 3L54 61L10 61Z', dart: 'M32 3L59 61L32 48L5 61Z', drop: 'M32 5L44.88 22.52A16 16 0 1 1 19.12 22.52Z' };
-const arrow = () => ARROWS[settings.trainSymbol] ?? ARROWS.drop;
+// (Debug's 'triangle' and 'dart' went with the setting, 2026-11-29: in git.)
+const ARROWS = { drop: 'M32 5L44.88 22.52A16 16 0 1 1 19.12 22.52Z' };
+const arrow = () => ARROWS.drop;   // (the only one since 2026-11-29: Debug's Train symbol removed, Max)
 // The symbol's size on the map: the drop a little bigger far out, so all of Sweden reads at a glance (Max's note).
-const symbolSize = () => (settings.trainSymbol === 'drop'
-  ? ['interpolate', ['linear'], ['zoom'], 4, 1.0, 7, 1.2, 10, 1.5, 13, 1.7]
-  : ['interpolate', ['linear'], ['zoom'], 4, 0.55, 10, 1.25]);
-const triangles = () => settings.trainSymbol !== 'circle';
+const symbolSize = () => ['interpolate', ['linear'], ['zoom'], 4, 1.0, 7, 1.2, 10, 1.5, 13, 1.7];
+const triangles = () => true;
 // The pill behind a name of the open train's stations (Max, 2026-11-15: white name pills): a rounded box in the card's
 // colour with a thin edge, stretched round the text (icon-text-fit). 'pill-contrast' (Max, 2026-11-21: option C): the
 // other way from the trains' labels, no edge (Settings → Debug → Route station names).
@@ -191,7 +190,7 @@ function addTriangles(map, dark) {
     c.width = c.height = 64;
     const g = c.getContext('2d');
     const shape = new Path2D(arrow());
-    const drop = settings.trainSymbol === 'drop';
+    const drop = true;
     g.lineJoin = 'round';
     g.lineWidth = drop ? 7 : 8;
     g.strokeStyle = '#ffffff';
@@ -2210,7 +2209,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       if (selShape.getAttribute('d') !== shape) selShape.setAttribute('d', shape);
       selStale = Boolean(props.stale);
       selLate = props.late;
-      const cls =`sel-train late-${props.stale ? 'stale' : props.late}${modelsAt(map.getZoom()) ? ' model' : ''}${tri ? ' tri' : ''}${settings.trainSymbol === 'drop' ? ' drop' : ''}`;
+      const cls =`sel-train late-${props.stale ? 'stale' : props.late}${modelsAt(map.getZoom()) ? ' model' : ''}${tri ? ' tri' : ''} drop`;
       if (cls !== selClass) { selEl.className = selClass = cls; selLabel.classList.toggle('stale', Boolean(props.stale)); }
       // The triangle turned the way the train goes (the marker lies on the map and turns with it).
       const turn = tri ? `rotate(${(place.bearing ?? 0).toFixed(1)}deg)` : '';

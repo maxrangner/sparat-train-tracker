@@ -8,8 +8,8 @@ import { lang } from './i18n.js';
 export const reduceMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 
 // The one source for how long and how a movement goes. The times and curves are on src/css/tokens.css's :root (--t-glide the
-// sheet's glide, --t-fold a box opening or shutting and ☰'s card, --t-page a page change, --t-page-long the other page
-// changes' (Debug → Page change); --ez the sheet's curve, --ez-pop the small motions', --ez-ui the menu's and the boxes');
+// sheet's glide, --t-fold a box opening or shutting and ☰'s card, --t-page a page change, --t-page-long a page
+// change surely over; --ez the sheet's curve, --ez-pop the small motions', --ez-ui the menu's and the boxes');
 // CSS uses them there, the code here.
 // speed(): every page change and glide takes this many times as long (Debug → Animation speed → Calmer: 4/3; src/css/tokens.css
 // --mk). Read from <html data-mspeed> (src/main.js markMotion writes it).

@@ -17,7 +17,7 @@
     --t-glide: .36s;       /* the sheet's glide to a height, and what rides on its edge */
     --t-fold: .26s;        /* a box opening or shutting (a fold, a box's height), ☰'s card sliding */
     --t-page: .28s;        /* a page change (sideways) */
-    --t-page-long: .3s;    /* the other page changes (Debug → Page change: from the edge, one strip) */
+    --t-page-long: .3s;    /* a page change surely over (src/stack.js pageDone; the page changes 'from the edge' and 'one strip' went 2026-11-29) */
     --ez: cubic-bezier(.2, .85, .25, 1);      /* the sheet's curve: its glide, its page changes */
     --ez-pop: cubic-bezier(.2, .9, .25, 1);   /* the small motions: a press, a row arriving, a fold */
     --ez-ui: cubic-bezier(.2, .8, .2, 1);     /* ☰'s card, a box's height, a train card's buttons */

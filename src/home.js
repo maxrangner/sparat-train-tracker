@@ -277,7 +277,7 @@ function filterPage(d) {
       `${k === 'ontime' ? `<span>${esc(words.ontime)}</span>` : ''}<b>${c[k]}</b></button>`).join('')}</div>`;
   }
   function filterHtml(frame) {
-    const co = companiesHtml(frame), lg = settings.homeLegend ? legendHtml(counts(frame)) : '';
+    const co = companiesHtml(frame), lg = legendHtml(counts(frame));
     return co || lg ? `${lg}${co}` : `<p class="empty">${esc(t('noneOnMap'))}</p>`;
   }
   let head = null;
