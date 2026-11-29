@@ -276,11 +276,11 @@ try {
     if (ender) {
       const pts = pointsOf(ender), te = afterEnd(pts);
       await seekWait(pts.at(-3).time);
-      await page.evaluate(id => window.__day.bubble([id], id), ender);
+      await page.evaluate(id => window.__dayPick(id), ender);   // (as a tap: picked and followed)
       await seekWait(te);
       const s = await look(ender), w = heldWant(ender, te), off = offOf(s, w.p);
       expect(s.picked === ender && s.shown && s.held === 'after' && off !== null && off < 30, `scrubbed past its trip's end: train ${ender} ${s.picked === ender ? 'still picked' : `let go (${s.picked})`}, bubble ${s.shown ? `"${s.text}"` : 'gone'}, held ${s.held} (want after) ${off === null ? '' : `${Math.round(off)} m from its last point`}`);
-      await page.evaluate(id => window.__day.bubble([id], id), pick.h.id);
+      await page.evaluate(id => window.__dayPick(id), pick.h.id);
     } else notes.push('a picked train past its trip end: no train in the files ends early enough (not checked)');
     await page.evaluate(t => window.__day.seek(t), pick.p.time);
     await sleep(900);
@@ -297,6 +297,11 @@ try {
   expect(clear && Math.max(clear.dx, clear.dy) >= 8, `the bubble covers the train: ${JSON.stringify(clear)}`);
   await page.evaluate(() => { const el = document.querySelector('#day .day-speed'); el.value = '1'; el.dispatchEvent(new Event('input', { bubbles: true })); });
   await clickPlay();
+  // (a phone's play makes the bar compact, the map's free part grows and a followed train not dragged elsewhere glides
+  // to its new middle in 600 ms (src/map.js): measured after that; the old check's follow had been dragged, so it
+  // stayed put, and a new pick glided 35 px in the first frames)
+  await until(page, () => window.__day.compact, 2000);
+  await sleep(900);
   const moves = await page.evaluate(() => new Promise((res) => {
     const seen = []; const t0 = performance.now();
     const f = () => { const b = document.getElementById('day-bubble').getBoundingClientRect(); seen.push([b.left, b.top, window.__day.state().side, b.width, b.height]); if (performance.now() - t0 < 1500) requestAnimationFrame(f); else res(seen); };
