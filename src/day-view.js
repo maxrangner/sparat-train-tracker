@@ -86,8 +86,10 @@ export function createDayView({ history, overview = async () => null, stationNam
     '<div class="day-track-row"><div class="day-track" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100"><canvas></canvas><b class="day-handle"></b></div>' +
     '<button type="button" class="day-live"><i></i><span></span></button></div><div class="day-ticks"></div>' +
     // the compact stage while it plays (Max, 2026-11-27: "Needs a compact view stage. Most compact can remove search, and
-    // thin the scroll bar"; "Yes" to its sketch): play/pause, a thin timeline, ✕; a tap on it brings the whole bar back
-    `<div class="day-mini"><button type="button" class="day-play day-mini-play"></button><div class="day-mini-track"><i></i><b></b></div><button type="button" class="day-x day-mini-x">${icon('close', 18)}</button></div>`;
+    // thin the scroll bar"; "Yes" to its sketch): play/pause, a thin timeline a finger drags through time, ⌃ for the
+    // whole bar again, ✕ (Max's phone, 2026-11-29: "no way to expand it again"; the line's thumb moved nothing)
+    `<div class="day-mini"><button type="button" class="day-play day-mini-play"></button><div class="day-mini-track" role="slider" tabindex="-1"><i></i><b></b></div>` +
+    `<button type="button" class="day-x day-mini-up">${icon('chevronUp', 20)}</button><button type="button" class="day-x day-mini-x">${icon('close', 18)}</button></div>`;
   const track = el.querySelector('.day-track'), canvas = track.querySelector('canvas'), handle = track.querySelector('.day-handle');
   const shimmer = Object.assign(document.createElement('i'), { className: 'day-shimmer', hidden: true });   // the slot loading
   track.insertBefore(shimmer, handle);
@@ -347,6 +349,9 @@ export function createDayView({ history, overview = async () => null, stationNam
     el.setAttribute('aria-label', t('theDay'));
     track.setAttribute('aria-label', t('dayDrag'));
     el.querySelector('.day-x').setAttribute('aria-label', t('dayClose'));
+    el.querySelector('.day-mini-x').setAttribute('aria-label', t('dayClose'));
+    el.querySelector('.day-mini-up').setAttribute('aria-label', t('dayWhole'));
+    miniTrack.setAttribute('aria-label', t('dayDrag'));
     speedEl.setAttribute('aria-label', t('daySpeed'));
     delete playBtn.dataset.on;   // (its name again in the new language)
     liveBtn.lastElementChild.textContent = t('dayLive');
@@ -357,18 +362,32 @@ export function createDayView({ history, overview = async () => null, stationNam
   }
 
   // ---------- the finger, the keys, the buttons ----------
-  const atX = clientX => { const r = track.getBoundingClientRect(), t0 = startT(); return t0 + ((clientX - r.left) / Math.max(1, r.width)) * (edge() - t0); };
-  let dragging = null;
-  track.addEventListener('pointerdown', (e) => {
-    e.preventDefault(); e.stopPropagation();
-    track.setPointerCapture(e.pointerId);
-    dragging = e.pointerId; track.classList.add('held');
-    seek(atX(e.clientX));
-  });
-  track.addEventListener('pointermove', (e) => { if (dragging === e.pointerId) seek(atX(e.clientX)); });
-  const let_ = (e) => { if (dragging !== e.pointerId) return; dragging = null; track.classList.remove('held'); };
-  track.addEventListener('pointerup', let_);
-  track.addEventListener('pointercancel', let_);
+  // The whole bar's timeline and the compact row's thin one: a finger (or mouse) down on it goes to that moment and
+  // drags through time, as the whole bar's (a drag pauses, as there). The thin one moves only once the finger has moved
+  // DRAG_PX: a tap on it does nothing (⌃ brings the whole bar).
+  const DRAG_PX = 6;
+  const scrubber = (bar, { slack = 0 } = {}) => {
+    const atX = clientX => { const r = bar.getBoundingClientRect(), t0 = startT(); return t0 + ((clientX - r.left) / Math.max(1, r.width)) * (edge() - t0); };
+    let dragging = null, x0 = 0, moved = false;
+    bar.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      bar.setPointerCapture(e.pointerId);
+      dragging = e.pointerId; x0 = e.clientX; moved = !slack; bar.classList.add('held');
+      if (moved) seek(atX(e.clientX));
+    });
+    bar.addEventListener('pointermove', (e) => {
+      if (dragging !== e.pointerId) return;
+      if (!moved && Math.abs(e.clientX - x0) < slack) return;
+      moved = true;
+      seek(atX(e.clientX));
+    });
+    const let_ = (e) => { if (dragging !== e.pointerId) return; dragging = null; bar.classList.remove('held'); };
+    bar.addEventListener('pointerup', let_);
+    bar.addEventListener('pointercancel', let_);
+    bar.addEventListener('click', e => e.stopPropagation());
+  };
+  scrubber(track);
+  scrubber(miniTrack, { slack: DRAG_PX });
   track.addEventListener('keydown', (e) => {
     const k = e.key, step = (e.shiftKey ? 60 : 5) * 60000;
     if (k === 'End') { e.preventDefault(); live(); return; }
@@ -381,7 +400,7 @@ export function createDayView({ history, overview = async () => null, stationNam
   playBtn.addEventListener('click', (e) => { e.stopPropagation(); play(); });
   miniPlay.addEventListener('click', (e) => { e.stopPropagation(); play(); });
   el.querySelector('.day-mini-x').addEventListener('click', (e) => { e.stopPropagation(); close(); });
-  el.querySelector('.day-mini').addEventListener('click', (e) => { e.stopPropagation(); setCompact(false); });
+  el.querySelector('.day-mini-up').addEventListener('click', (e) => { e.stopPropagation(); setCompact(false); });
   speedEl.addEventListener('input', () => setSpeed(Number(speedEl.value)));
   liveBtn.addEventListener('click', (e) => { e.stopPropagation(); live(); });
   trailsBtn.addEventListener('click', (e) => { e.stopPropagation(); setSetting('dayTrails', !settings.dayTrails); draw(); });

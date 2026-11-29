@@ -178,9 +178,14 @@ const SCENES = [
   // (Rewind's × with the menu open: Rewind closes, the menu too; Max, 2026-11-28: "the x to close rewind doesnt work")
   { name: 'rewind × with the menu open', files: true, setup: async (p) => { await dayOpen(p); await p.click('#nav-button'); await sleep(900); }, act: p => fingerTap(p, '#day .day-x'), ms: 1200 },
   { name: 'rewind play', files: true, setup: async (p) => { await dayBack(p); await speedTo(p, 2); }, act: p => playClick(p), ms: 1500 },
-  { name: 'rewind speed', files: true, setup: async (p) => { await dayBack(p); await speedTo(p, 1); await playClick(p); await sleep(800); await fingerTap(p, '#day .day-mini-track'); await sleep(600); }, act: p => speedTo(p, 4), ms: 1200 },
-  // (the compact row while it plays, and a tap on it: the whole bar back; Max, 2026-11-27: "Yes")
-  { name: 'rewind compact tap', files: true, setup: async (p) => { await dayBack(p); await playClick(p); await sleep(1200); }, act: p => fingerTap(p, '#day .day-mini-track'), ms: 1200 },
+  { name: 'rewind speed', files: true, setup: async (p) => { await dayBack(p); await speedTo(p, 1); await playClick(p); await sleep(800); await fingerTap(p, '#day .day-mini-up'); await sleep(600); }, act: p => speedTo(p, 4), ms: 1200 },
+  // (the compact row while it plays: ⌃ brings the whole bar back, a finger drags its thin line through time; Max,
+  // 2026-11-27: "Yes"; 2026-11-29: "no way to expand it again", the line didn't scrub)
+  { name: 'rewind compact up', files: true, setup: async (p) => { await dayBack(p); await playClick(p); await sleep(1200); }, act: p => fingerTap(p, '#day .day-mini-up'), ms: 1200 },
+  { name: 'rewind compact scrub', files: true, setup: async (p) => { await dayBack(p); await playClick(p); await sleep(1200); },
+    act: async (p) => { const r = await p.evaluate(() => { const b = document.querySelector('#day .day-mini-track').getBoundingClientRect(), s = window.__day.state(); return { l: b.left, w: b.width, y: b.top + 2, at: (s.T - s.start) / (s.edge - s.start) }; }); await fingerDrag(p, { x: r.l + r.at * r.w, y: r.y }, { x: r.l + r.w * 0.2, y: r.y }, { steps: 20, stepMs: 30 }); }, ms: 1500 },
+  { name: 'rewind scrub', files: true, setup: async (p) => { await dayOpen(p); },
+    act: async (p) => { const r = await p.evaluate(() => { const b = document.querySelector('#day .day-track').getBoundingClientRect(); return { l: b.left, w: b.width, y: b.top + b.height / 2 }; }); await fingerDrag(p, { x: r.l + r.w - 3, y: r.y }, { x: r.l + r.w * 0.6, y: r.y }, { steps: 20, stepMs: 30 }); }, ms: 1800 },
   { name: 'rewind pause', files: true, setup: async (p) => { await dayBack(p); await playClick(p); await sleep(800); }, act: p => playClick(p), ms: 900 },
   { name: 'rewind follow', files: true, setup: async (p) => { await dayBack(p); p.__dayTrain = await dayTrain(p); }, act: async (p) => { if (p.__dayTrain) await p.mouse.click(p.__dayTrain.x, p.__dayTrain.y); }, ms: 1800 },
   { name: 'rewind follow playing', files: true, setup: async (p) => { await dayPicked(p); await speedTo(p, 2); }, act: p => playClick(p), ms: 1800 },
@@ -189,7 +194,7 @@ const SCENES = [
   { name: 'rewind follow close', files: true, setup: async (p) => { await dayBack(p); p.__dayTrain = await dayTrain(p, 15.5); }, act: async (p) => { if (p.__dayTrain) await p.mouse.click(p.__dayTrain.x, p.__dayTrain.y); }, ms: 1800 },
   { name: 'rewind follow close playing', files: true, setup: async (p) => { await dayPicked(p, 15.5); await speedTo(p, 1); }, act: p => playClick(p), ms: 2500 },
   { name: 'rewind map tap', files: true, setup: dayPicked, act: clickMap, ms: 900 },
-  { name: 'rewind live with a train', files: true, setup: dayPicked, act: async (p) => { if (await p.evaluate(() => window.__day.compact)) { await fingerTap(p, '#day .day-mini-track'); await sleep(400); } await fingerTap(p, '#day .day-live'); }, ms: 2200 },
+  { name: 'rewind live with a train', files: true, setup: dayPicked, act: async (p) => { if (await p.evaluate(() => window.__day.compact)) { await fingerTap(p, '#day .day-mini-up'); await sleep(400); } await fingerTap(p, '#day .day-live'); }, ms: 2200 },
   { name: 'rewind close', files: true, setup: async (p) => { await dayBack(p); }, act: p => fingerTap(p, '#day .day-x'), ms: 1200 },
 ];
 

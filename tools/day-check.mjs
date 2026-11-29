@@ -422,12 +422,32 @@ try {
   await sleep(300);
   const c = (await day()).T; await sleep(800); const d = (await day()).T;
   expect((await day()).rate === 0 && c === d, `pause: rate ${(await day()).rate}, moved ${d - c} ms`);
-  // paused it stays compact; a tap on its row brings the whole bar back
+  // paused it stays compact; a finger's tap on the thin line does nothing, a drag on it moves through time and stays
+  // compact, ⌃ brings the whole bar back (Max's phone, 2026-11-29: "no way to expand it again"; the line didn't scrub)
   expect((await day()).compact, 'pausing left the compact row');
+  const tBefore = (await day()).T;
   await fingerTap(page, '#day .day-mini-track');
   await sleep(300);
+  const tapped = await day();
+  expect(tapped.compact && tapped.T === tBefore, `a tap on the thin line: compact ${tapped.compact}, moved ${tapped.T - tBefore} ms (nothing wanted)`);
+  const line = await page.evaluate(() => { const r = document.querySelector('#day .day-mini-track').getBoundingClientRect(); return { l: r.left, w: r.width, y: r.top + r.height / 2 }; });
+  // (from the thumb to a quarter of the line: earlier, compact still)
+  const lineAt = await page.evaluate(() => { const s = window.__day.state(); return (s.T - s.start) / (s.edge - s.start); });
+  await fingerDrag(page, { x: line.l + lineAt * line.w, y: line.y + 6 }, { x: line.l + line.w * 0.25, y: line.y + 6 });
+  await sleep(300);
+  const dragged = await day();
+  const wantT = dragged.start + 0.25 * (dragged.edge - dragged.start);
+  expect(dragged.compact && dragged.T !== null && Math.abs(dragged.T - wantT) < 0.03 * (dragged.edge - dragged.start), `a drag on the thin line to a quarter: compact ${dragged.compact}, at ${dragged.T === null ? 'live' : ((dragged.T - dragged.start) / (dragged.edge - dragged.start)).toFixed(2)}`);
+  await fingerTap(page, '#day .day-mini-up');
+  await sleep(300);
   const full = await page.evaluate(() => ({ compact: window.__day.state().compact, h: Math.round(document.getElementById('day').getBoundingClientRect().height), sheet: getComputedStyle(document.getElementById('sheet')).visibility }));
-  expect(!full.compact && full.h > 100 && full.sheet === 'visible', `a tap on the compact row: ${JSON.stringify(full)}`);
+  expect(!full.compact && full.h > 100 && full.sheet === 'visible', `⌃ on the compact row: ${JSON.stringify(full)}`);
+  // the whole bar's timeline by finger: a drag from the live end to the middle goes there
+  const big = await page.evaluate(() => { const r = document.querySelector('#day .day-track').getBoundingClientRect(); return { l: r.left, w: r.width, y: r.top + r.height / 2 }; });
+  await fingerDrag(page, { x: big.l + big.w - 3, y: big.y }, { x: big.l + big.w / 2, y: big.y });
+  await sleep(300);
+  const mid = await day();
+  expect(mid.T !== null && Math.abs((mid.T - mid.start) / (mid.edge - mid.start) - 0.5) < 0.03, `a finger's drag on the whole bar's timeline to its middle: at ${mid.T === null ? 'live' : ((mid.T - mid.start) / (mid.edge - mid.start)).toFixed(2)}`);
   await fingerTap(page, '#day .day-live');
   await sleep(300);
   const back = await page.evaluate(() => ({ past: window.__day.past, frame: !document.getElementById('day-frame').hidden, status: getComputedStyle(document.getElementById('status')).visibility,
