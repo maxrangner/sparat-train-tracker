@@ -809,7 +809,10 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   // (src/css/sheet.css .pg-ghost); untouchable.
   const FROZEN = ['display', 'visibility', 'opacity', 'boxSizing', 'width', 'height', 'paddingTop', 'paddingRight', 'paddingBottom',
     'paddingLeft', 'marginTop', 'marginRight', 'marginBottom', 'marginLeft', 'position', 'top', 'justifyContent', 'alignItems',
-    'flexDirection', 'gap', 'fontSize', 'lineHeight'];
+    'flexDirection', 'gap', 'fontSize', 'lineHeight',
+    // (a compact train card's title line wraps and shares its room by these, set only while the sheet says a train at
+    // its lowest: its copy put the subtitle beside the number and cut "Malmö C" to "M.." in one frame; 2026-11-29)
+    'flexWrap', 'flexGrow', 'flexShrink', 'flexBasis', 'columnGap', 'rowGap'];
   function ghostOf(el, cut = Infinity) {
     const g = el.cloneNode(true);
     g.classList.remove('in-r', 'in-l');
@@ -908,6 +911,10 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     if (ghost) {
       const d = Math.round(pagesTop0 - pagesEl.getBoundingClientRect().top);
       if (d) ghost.style.inset = `${d}px 0 ${-d}px 0`;
+      // (held above the pages' top, where the head came back: not cut there (src/css/sheet.css .pg-ghost.above); cut, a
+      // phone's compact train card closed by a map tap lost its title line at once and only the feet of its letters slid
+      // away under the search bar; Max's phone, 2026-11-29)
+      if (d < 0) ghost.classList.add('above');
     }
     onChange(pg);
     guard();

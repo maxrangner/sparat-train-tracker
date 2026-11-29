@@ -131,6 +131,9 @@
   /* A page change is one push: the new page slides in the whole width as the old one slides out, no fade. A leaving
      page's still copy (src/stack.js ghostOf) lies under the page coming in. */
   .sh-pages > .pg-ghost { z-index: 0; pointer-events: none; }
+  /* (a leaving copy held above the pages' top as the head comes back over it: shown there, the sheet's own edge cuts;
+     src/stack.js show) */
+  .sh-pages:has(> .pg-ghost.above) { overflow: visible; }
   .sh-pages > .pg.in-r, .sh-pages > .pg.in-l { z-index: 1; }
   .pg.in-r { animation: pg-in-r calc(var(--t-page) * var(--mk, 1)) var(--ez) both; }
   .pg.in-l { animation: pg-in-l calc(var(--t-page) * var(--mk, 1)) var(--ez) both; }
