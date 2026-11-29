@@ -243,6 +243,17 @@ const SCENES = [
   { name: 'rewind live pick, back and live', files: true, setup: async (p) => { await dayOpen(p); await p.evaluate(() => window.__day.live()); const t = await dayTrain(p); if (t) { await p.touchscreen.tap(t.x, t.y); await sleep(1500); }
     await p.evaluate(() => { const s = window.__day.state(); window.__day.seek(s.edge - 20 * 60000); }); await until(p, () => !window.__day.state().waiting, 8000); await sleep(1200); },
     act: p => fingerTap(p, '#day .day-live'), ms: 1800 },
+  // (a computer: a train clicked at live opens its own card; 20 min back, the card goes and the train is picked there,
+  // its bubble and ring, followed; it was let go, Max's PC, 2026-11-29)
+  { name: 'rewind live card, back', files: true, wide: true, setup: async (p) => { await dayOpen(p); await p.evaluate(() => window.__day.live()); await sleep(800);
+    // (a train on the live map: at live Rewind's drawn trains carry no speed, dayTrain's test)
+    const t = await p.evaluate(async () => {
+      const x = (window.__last3d ?? []).find(o => window.__trains.get(o.id)); if (!x) return null;
+      window.__map.jumpTo({ center: [x.lon, x.lat], zoom: 12 }); await new Promise(r => setTimeout(r, 1200));
+      const n = (window.__last3d ?? []).find(o => o.id === x.id); return n && window.__map.project([n.lon, n.lat]);
+    });
+    if (t) { await p.mouse.click(t.x, t.y); await sleep(1500); } },
+    act: p => p.evaluate(() => { const s = window.__day.state(); window.__day.seek(s.edge - 20 * 60000); }), ms: 2500, frames: 60 },
   { name: 'rewind live tap station', files: true, setup: async (p) => { await dayOpen(p); await p.evaluate(() => { window.__day.live(); window.__map.jumpTo({ center: [18.058, 59.33], zoom: 13 }); }); await sleep(1200);
     p.__st = await p.evaluate(() => { const f = window.__map.queryRenderedFeatures({ layers: ['station-dots'] })[0]; return f && window.__map.project(f.geometry.coordinates); }); },
     act: async (p) => { if (p.__st) await p.touchscreen.tap(p.__st.x, p.__st.y); }, ms: 1200 },

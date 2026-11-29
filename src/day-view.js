@@ -73,6 +73,7 @@ export function createDayView({ history, overview = async () => null, stationNam
   const root = document.documentElement;
   let day = null;                     // src/day-trains.js, made at the first open (the rail network is there by then)
   let shown = false, T = null, rate = 0, speed = FIRST_SPEED, lastTs = null, waiting = false, timer = null;
+  let readyFns = [];   // (whenReady: waiting for the moment's file)
   // the trails' length: the trains' time played since the last jump (ms), and, paused, the length then and when
   let played = 0, stillFrom = null, stillLen = 0;
   const slots = new Map();            // slot -> { state: 'loading' | 'ok' | 'gap', n, c: { ontime, some, late, unknown }, at }
@@ -161,7 +162,11 @@ export function createDayView({ history, overview = async () => null, stationNam
         if (x?.rows) { day.add(x); slots.set(slot, { state: 'ok', ...statsOf(x.rows) }); if (T !== null) draw(); }
         else slots.set(slot, { state: 'gap', at: now(), ...(x?.error ? { err: true, tries } : {}) });
       }).catch(() => slots.set(slot, { state: 'gap', at: now(), err: true, tries }))
-        .finally(() => { active--; stepWalk(); if (shown) draw(); pump(); });
+        .finally(() => {
+          active--; stepWalk(); if (shown) draw();
+          if (readyFns.length && (T === null || ready(T))) { const fns = readyFns; readyFns = []; for (const fn of fns) fn(); }
+          pump();
+        });
     }
   }
   // A slot's bar: its trains, by their lateness at their last point in it (counted as the fetcher counts the overview).
@@ -691,6 +696,8 @@ export function createDayView({ history, overview = async () => null, stationNam
     expand: () => setCompact(false),
     get past() { return T !== null; },
     get waiting() { return T !== null && !ready(T); },   // (the moment's file still coming)
+    // fn() once the moment's file is in (at once when it is, or at live)
+    whenReady(fn) { if (T === null || ready(T)) fn(); else readyFns.push(fn); },
     get moment() { return T; },
     get rate() { return rate; },
     get speed() { return SPEEDS[speed]; },
