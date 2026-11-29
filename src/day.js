@@ -118,7 +118,9 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
     // (a page or the search opening while it is compact, a station tapped on the map: the whole bar and the search card
     // back, or the page would open unseen)
     stack().onSettled?.(() => { const st = stack(); if (view.compact && (st.top() !== 'home' || st.level > 0 || st.searching)) view.expand(); });
-    if (import.meta.env.DEV) window.__day = view;   // (tools/day-check.mjs)
+    // (__dayPick: a train picked as a tap on the map does, its follow too; the check's own picks with view.bubble left
+    // the follow on the train before, which let the new one go where the old one wasn't running)
+    if (import.meta.env.DEV) { window.__day = view; window.__dayPick = pick; }   // (tools/day-check.mjs)
   }
   return {
     get view() { return view; },
