@@ -99,6 +99,8 @@ const dayTrain = (p, z = 12) => p.evaluate(async (z) => {
   const now = (window.__last3d ?? []).find(t => t.id === x.id);
   return now && { id: x.id, ...window.__map.project([now.lon, now.lat]) };
 }, z);
+// (the grab line on Rewind's bar, a phone's: its middle, or null)
+const grabOf = p => p.evaluate(() => { const r = document.querySelector('#day .day-grab')?.getBoundingClientRect(); return r && r.width ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; });
 const dayPicked = async (p, z = 12) => { await dayBack(p); const t = await dayTrain(p, z); if (t) { await p.mouse.click(t.x, t.y); await sleep(1500); } };
 // (the play button that shows: the compact row's while it plays)
 const playClick = async p => fingerTap(p, await p.evaluate(() => (document.getElementById('day').classList.contains('compact') ? '#day .day-mini-play' : '#day .day-row .day-play')));
@@ -186,14 +188,18 @@ const SCENES = [
   // (Max, 2026-11-27: load only what is shown, with feedback: the first slot, not fetched yet, says Loading and shimmers)
   { name: 'rewind loading', files: true, setup: async (p) => { await dayOpen(p); }, act: p => p.evaluate(() => { const s = window.__day.state(); window.__day.seek(s.start + 5 * 60000); }), ms: 1500 },
   // (☰'s menu over the bar: Max, 2026-11-27, "Menu is hidden behind the rewind UI")
-  { name: 'menu over rewind', files: true, setup: async (p) => { await dayOpen(p); }, act: p => p.click('#nav-button'), ms: 900 },
+  // (a computer's: a phone has no search bar, so no ☰, while Rewind is open at Home since 2026-11-29)
+  { name: 'menu over rewind', files: true, wide: true, setup: async (p) => { await dayOpen(p); }, act: p => p.click('#nav-button'), ms: 900 },
   // (Rewind's × with the menu open: Rewind closes, the menu too; Max, 2026-11-28: "the x to close rewind doesnt work")
-  { name: 'rewind × with the menu open', files: true, setup: async (p) => { await dayOpen(p); await p.click('#nav-button'); await sleep(900); }, act: p => fingerTap(p, '#day .day-x'), ms: 1200 },
+  { name: 'rewind × with the menu open', files: true, wide: true, setup: async (p) => { await dayOpen(p); await p.click('#nav-button'); await sleep(900); }, act: p => fingerTap(p, '#day .day-x'), ms: 1200 },
   { name: 'rewind play', files: true, setup: async (p) => { await dayBack(p); await speedTo(p, 2); }, act: p => playClick(p), ms: 1500 },
-  { name: 'rewind speed', files: true, setup: async (p) => { await dayBack(p); await speedTo(p, 1); await playClick(p); await sleep(800); await fingerTap(p, '#day .day-mini-up'); await sleep(600); }, act: p => speedTo(p, 4), ms: 1200 },
+  { name: 'rewind speed', files: true, setup: async (p) => { await dayBack(p); await speedTo(p, 1); await playClick(p); await sleep(800); await fingerTap(p, '#day .day-grab'); await sleep(600); }, act: p => speedTo(p, 4), ms: 1200 },
   // (the compact row while it plays: ⌃ brings the whole bar back, a finger drags its thin line through time; Max,
   // 2026-11-27: "Yes"; 2026-11-29: "no way to expand it again", the line didn't scrub)
-  { name: 'rewind compact up', files: true, setup: async (p) => { await dayBack(p); await playClick(p); await sleep(1200); }, act: p => fingerTap(p, '#day .day-mini-up'), ms: 1200 },
+  { name: 'rewind compact up', files: true, setup: async (p) => { await dayBack(p); await playClick(p); await sleep(1200); }, act: p => fingerTap(p, '#day .day-grab'), ms: 1200 },
+  // (the grab line dragged: down, the compact row, up, the whole bar; Max's phone, 2026-11-29)
+  { name: 'rewind grab down', files: true, setup: async (p) => { await dayBack(p); await p.evaluate(() => window.__day.expand()); await sleep(400); }, act: async (p) => { const g = await grabOf(p); if (g) await fingerDrag(p, g, { x: g.x, y: g.y + 70 }); }, ms: 1200 },
+  { name: 'rewind grab up', files: true, setup: async (p) => { await dayBack(p); await speedTo(p, 1); await p.evaluate(() => { window.__day.play(); window.__day.play(); }); await sleep(600); }, act: async (p) => { const g = await grabOf(p); if (g) await fingerDrag(p, g, { x: g.x, y: g.y - 70 }); }, ms: 1200 },
   { name: 'rewind compact scrub', files: true, setup: async (p) => { await dayBack(p); await playClick(p); await sleep(1200); },
     act: async (p) => { const r = await p.evaluate(() => { const b = document.querySelector('#day .day-mini-track').getBoundingClientRect(), s = window.__day.state(); return { l: b.left, w: b.width, y: b.top + 2, at: (s.T - s.start) / (s.edge - s.start) }; }); await fingerDrag(p, { x: r.l + r.at * r.w, y: r.y }, { x: r.l + r.w * 0.2, y: r.y }, { steps: 20, stepMs: 30 }); }, ms: 1500 },
   { name: 'rewind scrub', files: true, setup: async (p) => { await dayOpen(p); },
@@ -213,7 +219,7 @@ const SCENES = [
   { name: 'rewind pick back into its trip', files: true, setup: async (p) => { await dayPicked(p); p.__dayT = await p.evaluate(() => window.__day.moment);
     await p.evaluate(() => window.__day.seek(window.__day.state().start + 10 * 60000)); await until(p, () => !window.__day.state().waiting, 8000); await sleep(1200); },
     act: p => p.evaluate(t => window.__day.seek(t), p.__dayT), ms: 2500, frames: 60 },
-  { name: 'rewind live with a train', files: true, setup: dayPicked, act: async (p) => { if (await p.evaluate(() => window.__day.compact)) { await fingerTap(p, '#day .day-mini-up'); await sleep(400); } await fingerTap(p, '#day .day-live'); }, ms: 2200 },
+  { name: 'rewind live with a train', files: true, setup: dayPicked, act: async (p) => { if (await p.evaluate(() => window.__day.compact)) { await fingerTap(p, '#day .day-grab'); await sleep(400); } await fingerTap(p, '#day .day-live'); }, ms: 2200 },
   // (Rewind open at live, a phone: a tap on a train or a station gives Rewind's bubble, no card or page; Max's phone,
   // 2026-11-29: "Rewind mode is total, even if not rewinded yet")
   { name: 'rewind live tap train', files: true, setup: async (p) => { await dayOpen(p); await p.evaluate(() => window.__day.live()); p.__dayTrain = await dayTrain(p); },
@@ -252,6 +258,7 @@ try {
       if (ONLY && !sc.name.includes(ONLY)) continue;
       if (sc.live && !args.includes('--live') && !FILES) continue;   // (Störningar: only with today's trains)
       if (sc.files && !FILES) continue;   // (Rewind: only with the fetcher's files)
+      if (sc.wide && size !== 'pc') continue;   // (a computer's only)
       if ((sc.only ?? null) !== FIXTURE) continue;   // (a fixture's scenes: only on it, and only they there)
       await sc.setup(page);
       await sleep(400);
