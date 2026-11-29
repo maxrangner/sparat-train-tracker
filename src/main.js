@@ -28,7 +28,8 @@ import { stationsMatching } from './menu.js';
 import { favourites } from './favourites.js';
 import { settings, setSetting } from './settings.js';
 import { t, translatePage } from './i18n.js';
-import { onTap } from './tap.js';
+import { onTap, keepPressed } from './tap.js';
+keepPressed();   // (a press stays with what the finger came down on, when that moved away under it: src/tap.js)
 import { createStack } from './stack.js';
 import { isWide, isNative } from './layout.js';
 import { createLine } from './line.js';

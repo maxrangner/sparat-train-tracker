@@ -361,7 +361,8 @@ const SCREENS = [
   ['card moves', 'tools/sheet-moves-check.mjs', 35, true], // every card moves in one go, no bounce (Max, 2026-11-21; alone: frame by frame)
   ['ideas', 'tools/ideas-check.mjs', 90],                 // My trains, the change, why standing, share, peek, you seem to be on, a #train= link, the shop window (2026-11-23)
   ['pc', 'tools/pc-check.mjs', 20],                      // a computer's screen and mouse: the map always drags (Max's PC notes, 2026-11-23)
-  ['taps', 'tools/tap-check.mjs', 45],                   // the tap rules: one map tap always does something, trains and stations open at once, Show only stays (Max, 2026-11-23)
+  ['taps', 'tools/tap-check.mjs', 45],
+  ['late taps', 'tools/late-tap-check.mjs', 46, true],   // a tap at the end of a move does its thing (Max's phone, 2026-11-29; alone: taps timed to a move)                   // the tap rules: one map tap always does something, trains and stations open at once, Show only stays (Max, 2026-11-23)
   ['filter pills', 'tools/filter-pills-check.mjs', 25],    // two filters, two pills, each × its own (Max, 2026-11-24)
   ['home icons', 'tools/home-icons-check.mjs', 25],        // an icon before every card's title on Home, its number and colour (Max's pick A, 2026-11-25)
   ['page motion', 'tools/page-motion-check.mjs', 40, true], // pages sideways, no fade; Calmer 4/3 as long (Max, 2026-11-24; alone: it reads pages mid-slide)
