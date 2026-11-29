@@ -15,6 +15,11 @@ import { sunAt, altitude, HORIZON } from './sun.js';
 const DAY_MOVED_MS = 33;      // The day's moment moved: its trains drawn at most 30 times a second, and in every frame while
                               // the camera follows a picked train (Max, 2026-11-28: "When following one train, other trains
                               // moving are often jittery": they stood still every other frame while the camera moved on)
+// (counted in frames, not ms since the last: at 60 Hz the frames come 16.7 ms apart, give or take, so "33 ms since" was met
+// after two frames or after three by chance, and the trains moved in uneven steps, standing still a frame now and then:
+// Max's PC, 2026-11-29, "In rewind with the camera stationary, some trains stutter when moving"; tools/rewind-probe.mjs.
+// Now every n-th frame, n the frames in 33 ms by the frames' own measured length: every second at 60 Hz, every fourth at
+// 120, each one when the screen draws 30 or fewer a second.)
 const DAY_STILL_MS = 250;     // ...else as the live map's, at most 4 times a second
 const DAY_LIVE_MS = 1000;     // the live trains under The day: worked out once a second (Home, the search)
 const DAY_SUN_MS = 150;       // the sun's line with The day's moment
@@ -48,7 +53,10 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
     num: String(x.number), mins: x.late === null || x.late === undefined || x.late === 0 ? '' : minutesText(x.late), rest: '', night: x.night ? 1 : 0 });
   const point = (x, properties) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [x.lon, x.lat] }, properties: { id: x.id, bearing: x.bearing, ...properties } });
 
+  let framePeriod = 1000 / 60, lastFrameTs = null, frameNo = 0, drawnFrame = -Infinity;   // (the frames' length, measured)
   function dayFrame(ts, view) {
+    if (lastFrameTs !== null) { const d = ts - lastFrameTs; if (d > 3 && d < 100) framePeriod += (d - framePeriod) * 0.1; }
+    lastFrameTs = ts; frameNo++;
     view.tick(ts);
     const T = view.moment;
     if (T === null) return;   // (a play just came to its end: live from the next frame)
@@ -59,8 +67,9 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
     }
     const moved = T !== dayDrawn, followed = moved && view.picked && map.following;
     // (paused, trails drawing back: as often as when it moves, so they draw back smoothly; src/day-view.js tailMs)
-    if (moved || view.tailsFading ? followed || ts - lastDraw >= DAY_MOVED_MS : ts - lastDraw >= Math.max(DAY_STILL_MS, map.trainsEvery())) {
-      lastDraw = ts;
+    const every = Math.max(1, Math.round(DAY_MOVED_MS / framePeriod));
+    if (moved || view.tailsFading ? followed || frameNo - drawnFrame >= every : ts - lastDraw >= Math.max(DAY_STILL_MS, map.trainsEvery())) {
+      lastDraw = ts; drawnFrame = frameNo;
       dayDrawn = T;
       const near = map.nearView(), sun = settings.dayNight ? sunFor(T) : null, features = [];
       drawn = [];
