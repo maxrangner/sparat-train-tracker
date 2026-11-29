@@ -5,7 +5,7 @@
 // Göteborg → Oslo and SJ Malmö → Stockholm; 7960 / 7961 there and back), which must stay apart.
 // Pure (no page, no network), so node can check it: tools/split-check.mjs.
 
-const HOUR = 60 * 60000;
+const HOUR = 60 * 60000, SURE_GAP = 8 * HOUR, REORDER_MIN = 3, EARLY_MIN = 30, TWIN_MIN = 15;
 // What the number search asks for each row (src/trafikverket.js fetchTrainsByNumber; from files the same rows):
 // enough for tripsOf.
 export const NUMBER_FIELDS = ['AdvertisedTrainIdent', 'OperationalTrainNumber', 'ScheduledDepartureDateTime',
@@ -46,7 +46,10 @@ function grow(pieces, start) {
       if (fields.some(f => p[f] && ref[f] && p[f] !== ref[f])) continue;   // a different train with the same number
       // Every field known on both sides and the same: one trip, however far apart in time (449: Göteborg C moved to
       // its own number, 1 h 40 min after the rest). Otherwise only next to a piece already joined.
-      const sure = fields.every(f => p[f] && ref[f]);
+      // But not a day apart: Öresundståg 1165 Karlskrona -> København, 19 Nov, the last minutes of the run before
+      // (Hyllie 00:42) and the evening's run (Karlskrona 21:48) were one trip. Measured 2026-11-29, all recordings:
+      // pieces of one trip at most 3.3 h apart (VR 2023's detour, 28 Nov), the two wrong ones 20.7 and 21.1 h.
+      const sure = fields.every(f => p[f] && ref[f]) && joined.some(j => Math.max(p.t0 - j.t1, j.t0 - p.t1) <= SURE_GAP);
       if (!sure && !near(p)) continue;
       joined.push(p);
       for (const f of fields) ref[f] ??= p[f];
@@ -74,6 +77,71 @@ export function tripsOf(rows) {
   return trips.sort((a, b) => a.t0 - b.t0).map(({ t0, ...trip }) => ({ ...trip, start: t0 }));   // start, end: planned (ms)
 }
 
+// One piece's rows ({ a, t: planned ms }, in planned order) in the order the train really came (2026-11-29). A late
+// train's plan can be made anew for the places it passes but not for its stops: night train 344 (28 Nov, 3.5 h late)
+// had Peberholm .. Höör planned between Nässjö and Linköping, and its line ran Nässjö -> Malmö -> Linköping.
+// The rows passed form the longest chain, in planned order, whose times go forward (a step back of up to REORDER_MIN:
+// the times are whole minutes and a little off); those keep their order. A passed row outside the chain moves to its
+// time only where that puts it beside its own station's other row in the chain, its arrival or departure, within
+// TWIN_MIN (344's Lund arrival 07:58 beside Lund's departure 08:01); else it is a report not the train's and stays
+// (Pågatåg 1706, 28 Nov: Oxie "passed" 91 min late, the train on time from the next place on; 1711 at Helsingborg,
+// arrival and departure both late). A row with no planned time goes to its time (Krösatåg 28805 19 Nov: Kalmar södra,
+// passed 11:29, was first). Rows not passed keep their place: their estimate, else the plan moved by the lateness
+// before, never before the row before. Times not the train's are left out: a cancelled stop's (Pågatåg 1506, 28 Nov:
+// Triangeln cancelled, "passed" an hour after it was due), a passing over EARLY_MIN before its plan (VR 2046, 27 Nov:
+// Alingsås "passed" 11:49, planned 18:00; 344's at most 16 min early), a passed row's estimate (left over).
+// On a train that runs as planned nothing moves. Measured over every recording: docs/data.md ("The order of a trip").
+function realOrder(run) {
+  const n = run.length, MIN = 60000;
+  const passed = run.map(({ a, t }) => {
+    const was = a.Canceled === true ? NaN : Date.parse(a.TimeAtLocation ?? '');
+    return Number.isFinite(was) && (!Number.isFinite(t) || was >= t - EARLY_MIN * MIN) ? was : NaN;
+  });
+  // The chain (longest; on a tie the earliest-planned), over the passed rows that have a plan.
+  const P = [...run.keys()].filter(i => Number.isFinite(passed[i]) && Number.isFinite(run[i].t));
+  const len = P.map(() => 1), from = P.map(() => -1);
+  for (let x = 0; x < P.length; x++) {
+    for (let y = 0; y < x; y++) {
+      if (len[y] + 1 > len[x] && passed[P[x]] >= passed[P[y]] - REORDER_MIN * MIN) { len[x] = len[y] + 1; from[x] = y; }
+    }
+  }
+  const chain = new Set();
+  for (let x = len.reduce((b, l, i) => (l > len[b] ? i : b), 0); x >= 0 && P.length; x = from[x]) chain.add(P[x]);
+  // (beside: the chain's row just before or just after where its time puts it)
+  const sig = i => run[i].a.LocationSignature, links = [...chain].sort((x, y) => x - y);
+  const linkAt = []; links.forEach((k, j) => { linkAt[j] = Math.max(passed[k], linkAt[j - 1] ?? -Infinity); });
+  const moves = (i) => {
+    if (chain.has(i) || !Number.isFinite(passed[i])) return false;
+    if (!Number.isFinite(run[i].t)) return true;
+    let j = 0;
+    while (j < links.length && (linkAt[j] < passed[i] || (linkAt[j] === passed[i] && links[j] < i))) j++;
+    return [links[j - 1], links[j]].some(k => k !== undefined && sig(k) === sig(i) && Math.abs(passed[k] - passed[i]) <= TWIN_MIN * MIN);
+  };
+
+  const lastLink = links.at(-1) ?? -1, latest = linkAt.at(-1) ?? -Infinity;
+  let chainAt = -Infinity, last = -Infinity, late = 0;
+  const keyed = run.map((r, at) => {
+    if (moves(at)) return { r, when: passed[at], at };
+    let when;
+    if (chain.has(at)) {
+      when = chainAt = Math.max(passed[at], chainAt);
+      late = when - r.t;
+    } else if (Number.isFinite(passed[at])) {
+      when = last;   // passed, its time not believed: where the plan has it
+    } else {
+      const est = r.a.Canceled === true || r.a.TimeAtLocation ? NaN : Date.parse(r.a.EstimatedTimeAtLocation ?? '');
+      // (planned before places already passed, no report: where the plan has it, unless its estimate is still ahead
+      // of the train; Vy 99 24 Nov: Vietas expected 16:12, Låktatjåkka passed 16:09)
+      if (at < lastLink && !(est > latest)) { last = when = last; return { r, when, at }; }
+      if (Number.isFinite(est) && Number.isFinite(r.t)) late = est - r.t;
+      when = Math.max(Number.isFinite(est) ? est : Number.isFinite(r.t) ? r.t + late : last, last);
+    }
+    last = when;
+    return { r, when, at };
+  });
+  return n < 2 ? run : keyed.sort((x, y) => x.when - y.when || x.at - y.at).map(k => k.r);
+}
+
 // rows: TrainAnnouncement rows of one public number on one day (any internal numbers; Deleted ones are dropped).
 // operational: the internal number of the piece that was tapped.
 // -> { rows (in trip order), pieces (how many were joined), ops (their internal numbers), from, to } or null when the
@@ -88,6 +156,14 @@ export function joinPieces(rows, operational) {
   const all = joined.flatMap(p => p.rows.map(r => ({ ...r, piece: order.get(p), t: Date.parse(r.a.AdvertisedTimeAtLocation) })));
   all.sort((x, y) => (Number.isFinite(x.t) && Number.isFinite(y.t) && x.t !== y.t ? x.t - y.t : 0)
     || x.piece - y.piece || x.index - y.index);
+  // Then each run of one piece's rows in the order the train really came (pieces keep their planned order: Öresundståg
+  // 1061, 14 Nov, Eslöv -> Malmö C 30 min late, then on time from Malmö C under its other number).
+  for (let i = 0, j; i < all.length; i = j) {
+    for (j = i + 1; j < all.length && all[j].piece === all[i].piece;) j++;
+    all.splice(i, j - i, ...realOrder(all.slice(i, j)));
+  }
+
+  // Where two pieces meet, the same station and the same event can come twice: keep one, the one that tells most.
 
   // Where two pieces meet, the same station and the same event can come twice: keep one, the one that tells most.
   const tells = a => (a.TimeAtLocation ? 2 : 0) + (a.EstimatedTimeAtLocation ? 1 : 0);
