@@ -118,10 +118,13 @@
 
   /* The compact stage while it plays, a phone only (src/day-view.js setCompact): one row, play/pause, a thin timeline, ✕;
      the search card and the chips step away; at the bottom edge, the map's buttons over it */
-  .day-mini { display: none; align-items: center; gap: 12px; cursor: pointer; }
+  .day-mini { display: none; align-items: center; gap: 10px; }
   #day.compact > :not(.day-mini) { display: none; }
   #day.compact .day-mini { display: flex; }
-  .day-mini-track { position: relative; flex: 1; height: 4px; border-radius: 2px; background: var(--hover); }
+  /* (the thin line: a finger drags it through time; its reach 20 px over and under it, so a finger finds it) */
+  .day-mini-track { position: relative; flex: 1; height: 4px; margin: 0 6px 0 4px; border-radius: 2px; background: var(--hover); cursor: ew-resize; touch-action: none; }
+  .day-mini-track::before { content: ''; position: absolute; left: -10px; right: -10px; top: -20px; bottom: -20px; }
+  .day-mini-track.held b { transform: scale(1.2); }
   .day-mini-track i { position: absolute; left: 0; top: 0; bottom: 0; width: var(--at, 0%); border-radius: 2px; background: var(--accent); }
   .day-mini-track b { position: absolute; top: 50%; left: var(--at, 0%); width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; background: var(--card);
     border: 3px solid var(--accent); box-sizing: border-box; }
