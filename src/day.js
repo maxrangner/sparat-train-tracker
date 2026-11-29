@@ -74,7 +74,7 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
   // let go)
   // (while the moment's file comes, its last place: a train picked at live taken back in time isn't let go)
   // (and where it isn't running, at its end stop: src/day-view.js placeAt; live, its last place on the live map)
-  const follow = (id) => { let last = null; map.follow(() => { const p = frame.placeNow(id) ?? view?.heldLive(id); if (p) last = p; return p ?? (view?.waiting ? last : null); }, () => unpick()); };
+  const follow = (id) => { let last = null; map.follow(() => { const p = frame.placeNow(id) ?? view?.heldLive(id); if (p) last = p; return p ?? (view?.waiting ? last : null); }, () => unpick(), { jumpFar: true }); };
   function pick(id) {
     buzz();
     view.hideStation();

@@ -1920,10 +1920,11 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     // screen's bottom). getPlace() -> { lon, lat } where the train is drawn now, or null when it is gone.
     // Zoom, turn and tilt stay the user's; a drag moves the point the train is held at (above). onEnd() is called
     // when following stops by itself: the train is gone, or a drag took it off the screen or behind the panel (above).
-    async follow(getPlace, onEnd) {
+    // jumpFar: a train off the screen is jumped to, not glided to (Rewind's picked train).
+    async follow(getPlace, onEnd, { jumpFar = false } = {}) {
       await ready;
       dragged = false;
-      following = { getPlace, onEnd, locked: false, focus: defaultFocus(), moved: false, place: null, glide: null, since: performance.now() };
+      following = { getPlace, onEnd, jumpFar, locked: false, focus: defaultFocus(), moved: false, place: null, glide: null, since: performance.now() };
       zoomAroundCenter(true);
       followRotation(true);
       map.setTransformCameraUpdate(holdTrain);
@@ -2032,6 +2033,13 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       // caught too (gliding towards where it was each frame, a train at 300 km/h stayed 8 px behind and never locked).
       following.locked = false;
       if (off < 1) { following.locked = true; following.glide = null; return moveTo(target); }
+      // (Rewind's picked train off the screen, e.g. held at a first stop 90 km away: there at once, not half a second
+      // of gliding over empty map; Max, 2026-11-29, "Glide when it is near; jump there at once when it is off the
+      // screen". On the screen it glides as ever.)
+      if (following.jumpFar && !following.glide) {
+        const at = map.project([p.lon, p.lat]);
+        if (at.x < 0 || at.y < 0 || at.x > box.clientWidth || at.y > box.clientHeight) { following.locked = true; return moveTo(target); }
+      }
       if (!following.glide) {
         const c = map.getCenter();
         following.glide = { t0: now, lng: c.lng - target.lng, lat: c.lat - target.lat };
