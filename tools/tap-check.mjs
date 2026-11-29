@@ -276,7 +276,13 @@ try {
       await openChooser();
       const other = await loneTrain(await p.evaluate(() => window.__stack.top().slice(6)));
       if (other) {
-        await tap(other);
+        // (where it is now: the camera follows the open train, so the map moves under it; on a busy PC the time between
+        // finding it and the tap let the tap land on another train, 2450 for 280, the round check of 2026-11-29 night)
+        const now = await p.evaluate((id) => {
+          const f = window.__map.queryRenderedFeatures({ layers: ['train-dots'] }).find(g => g.properties.id === id);
+          return f && window.__map.project(f.geometry.coordinates);
+        }, other.id);
+        await tap(now ? { x: now.x, y: now.y } : other);
         const r3 = await state();
         ok(r3.top === `train:${other.id}` || Boolean(r3.top?.startsWith('pick:')), `${dev} R2: the chooser open, one tap on another train: ${say(r3)} (want its page at once)`);
       } else notes.push(`${dev} R2: no other lone train to tap (not checked)`);

@@ -166,9 +166,14 @@ try {
   //     the chips come back under the box
   // (they start fading back in as the menu starts sliding away, under it: Max, 2026-11-29, "have the pills start fading
   // in at the same time as menu is sliding away"; until then they waited for the slide's end, 260 ms)
+  // (timed from the click reaching ☰, not from asking: on a busy PC the click's way there counted too, 291 ms in the
+  // round check of 2026-11-29 night)
   const fadeStart = page.evaluate(() => new Promise((done) => {
-    const t0 = performance.now(), c = document.getElementById('chips');
+    const start = performance.now(), c = document.getElementById('chips');
+    let t0 = null;
+    document.getElementById('nav-button').addEventListener('pointerdown', () => { t0 = performance.now(); }, { once: true, capture: true });
     const f = () => { const o = Number(getComputedStyle(c).opacity), n = document.getElementById('nav'), r = n.getBoundingClientRect();
+      if (t0 === null) { if (performance.now() - start < 3000) requestAnimationFrame(f); else done(null); return; }
       if (o > 0) { const hit = [...c.querySelectorAll('.sc')].map(x => x.getBoundingClientRect()).find(x => !n.hidden && x.right > r.left + 2 && x.left < r.right - 2 && x.bottom > r.top + 2 && x.top < r.bottom - 2);
         const onTop = hit ? document.elementFromPoint(Math.max(hit.left, r.left) + 2, (Math.max(hit.top, r.top) + Math.min(hit.bottom, r.bottom)) / 2)?.closest('#nav, #chips')?.id ?? 'neither' : 'apart';
         return done({ ms: Math.round(performance.now() - t0), menuGone: n.hidden, onTop }); }
