@@ -34,7 +34,7 @@ import { isWide, isNative } from './layout.js';
 import { createLine } from './line.js';
 import { createStart, groupPage } from './home.js';
 import { createStartChips, START_KEYS } from './start-chips.js';
-import { fetchBoard, fetchDisruptions, fetchDayArrivals, hasKey } from './trafikverket.js';
+import { fetchBoard, fetchDisruptions, fetchDayArrivals, fetchRoute, hasKey } from './trafikverket.js';
 import { createDisruptions, isWork } from './disruptions.js';
 import { loadNet } from './rail-net.js';
 import { createRoutes } from './routes.js';
@@ -149,7 +149,7 @@ const map = createMap('map', {
   },
   onStationTap(sig) { if (!day.station(sig)) stationPages.open(sig, { fromMap: true }); },   // (at an earlier moment: a bubble, src/day.js)
   onDisruptionTap(id) { disPages.open(id, { fromMap: true }); },
-  onGroupTap(list) { if (day.past) day.bubble(list.map(x => x.id)); else picker.show(list, { fromMap: true }); },
+  onGroupTap(list) { if (day.taps) day.bubble(list.map(x => x.id)); else picker.show(list, { fromMap: true }); },   // (Rewind's: src/day.js taps)
 });
 // The viewer count (Max, 2026-11-23; src/count.js): only builds made to count (VITE_COUNT_URL), app or site; Settings →
 // Debug → "Don't count me" stops it here.
@@ -220,7 +220,10 @@ const about = createAbout({ map, panel, trains, lateness, mode: modeName, debugA
 // ---- ☰'s menu, The day, the way back ----
 const day = createDay({ map, panel, panelEl, stack: () => stack, frame, feeds: () => feeds, net: () => net, fromFiles, now, drawDelay: DRAW_DELAY_MS,
   buzz, openTrain: id => trainPages.open(id), stationName: sig => stations.name(sig),
-  stationAt: (sig) => { const st = stations.get(sig); return st ? stations.shownAt(st) : null; } });
+  stationAt: (sig) => { const st = stations.get(sig); return st ? stations.shownAt(st) : null; },
+  // (a live train for Rewind's bubble at live: its number, company, lateness and where it is drawn; its trip's ends from its route)
+  liveOf: (id) => { const r = trains.get(id), p = frame.placeNow(id); return r && p ? { id, number: r.number, brand: lateness.brand(id) ?? '', late: lateOf(id), lon: p.lon, lat: p.lat } : null; },
+  routeOf: (id) => { const m = trainPages.trainInfo(id); return m ? fetchRoute(m.operational, m.date, m.number) : Promise.resolve(null); } });
 const nav = createNavMenu({ stack: () => stack, mapEl, onDay: () => day.toggle(), onState: () => chips?.sync() });
 const back = createBack({ nav, day, stack: () => stack });
 

@@ -117,7 +117,10 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
     if (trailShown || headShown) { trailShown = null; headShown = false; map.setTrail(null); }   // (back to live: the Rewind train's line goes)
     if (tailsShown) { tailsShown = false; map.setTails(null); }   // (and the trails)
     const t = now() - drawDelay;
-    const openId = panel.openId;
+    // (Rewind open at live with a train picked, a phone: that train as the open one, placed every frame, its bubble by it;
+    // src/day-view.js setMode)
+    const pk = view?.isOpen && !panel.openId ? view.picked : null;
+    const openId = panel.openId ?? pk;
     const due = ts - lastDraw >= map.trainsEvery(Boolean(openId && map.following));
     if (due || !all.length) {
       const sun = settings.dayNight ? sunFor(t) : null;
@@ -147,7 +150,8 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
     const sel = openId && byId.get(openId);
     const r = sel && reportOf(sel.id);
     map.setSelectedPlace(sel || null, r ? propsFor(r, sel) : null);
-    route.tick(ts, sel);
+    route.tick(ts, pk ? null : sel);
+    if (pk) view.placeBubble((...a) => map.labelAt(...a));
     // (drawn in this frame only when the open train moved a tenth of a pixel or more)
     if (sel) map.drawIfMoved(sel);
     requestAnimationFrame(frame);
