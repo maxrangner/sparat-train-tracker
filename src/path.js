@@ -14,6 +14,9 @@
 // tracks first and the right track of a double track (night of 2026-11-14, docs: night-1114/yard.md; positions on
 // their train's own route track 59 -> 83 %). And a place the train only passes may also use up to PASS_FAST fast
 // tracks within PASS_M of it: the through tracks of a big station are often not among the nearest few (248 at Älvsjö).
+// Since 2026-11-29 the cheapest way also counts the tracks' design speeds (src/rail-net.js SPEED_FULL): between two
+// stops the timetable lists no passings ahead, and trains take the fastest way, not the shortest (Södertälje syd ->
+// Norrköping via Katrineholm, not Nyköping).
 
 const R = Math.PI / 180;
 const metres = (a, b) => Math.hypot((b.lon - a.lon) * Math.cos(a.lat * R), b.lat - a.lat) * R * 6371000;

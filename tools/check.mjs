@@ -301,6 +301,9 @@ else console.log(`note case 2576/2277 skipped: ${FOLLOW_CASE} is not here`);
 add(check('cases', null, plain(['tools/cases.mjs'])));
 add(check('split-check', null, plain(['tools/split-check.mjs'])));
 add(check('net-check', null, plain(['tools/net-check.mjs'])));
+// The guessed way between two stops against the places the trains really passed (13 recordings' routes; ~15 s).
+add(check('corridor-check', [...depsOf('tools/corridor-check.mjs'), 'public/rail-net.json', 'data/stations.json'],
+  plain(['tools/corridor-check.mjs'], { short: true })));
 // The public page's file reader and its boards against a pretend site (Codex's beta review, batch 1): files asked
 // again after a 404, nothing held up by a stalled file, few requests with home down, none hidden, an unknown format
 // not read, the board cut after the gone trains, the text protector.

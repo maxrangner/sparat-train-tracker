@@ -157,6 +157,55 @@ const TURNS = [['Sk', 'Bsc', 0, 130, 'Skövde C → Borås C turns at Herrljunga
   }
 }
 
-const total = CASES.length + Object.keys(TRIPS).length + TURNS.length;
+// A trip's rows in the order the train really came (src/trip.js realOrder, 2026-11-29), and runs a day apart kept
+// apart (SURE_GAP), on recorded routes (data/routes-<name>.jsonl; a case whose recording is missing is skipped).
+// km: the straight line through the places not cancelled, at most (a place out of order makes a zigzag); before:
+// these stations' first rows in this order.
+const ORDER = [
+  { rec: '2026-11-28T08-16-23-004Z', number: '344', day: '2026-11-28', tapped: '24340', km: 700, before: ['Phm', 'Lu', 'Hm', 'Nr', 'Cst'],
+    why: 'night train 3.5 h late, its passings planned anew (was 3,020 km: Nässjö -> Malmö -> Linköping)' },
+  { rec: '2026-11-19T22-28-02-750Z', number: '1165', day: '2026-11-19', tapped: '11165', pieces: 1,
+    why: 'the evening run, not joined to the night before (Hyllie 00:42, 21 h earlier)' },
+  { rec: '2026-11-19T10-30-00-013Z', number: '28805', day: '2026-11-19', tapped: '28805', km: 230,
+    why: 'Kalmar södra with no planned time, passed last (was first, 414 km)' },
+  { rec: '2026-11-28T08-16-23-004Z', number: '1706', day: '2026-11-28', tapped: '1706', before: ['Ox', 'Hie'],
+    why: 'Oxie "passed" 91 min late alone: stays first' },
+  { rec: '2026-11-28T08-16-23-004Z', number: '1711', day: '2026-11-28', tapped: '1711', before: ['Hbgb', 'Ryä', 'Glv'],
+    why: 'Helsingborg arrival and departure both reported late: stay before Rydebäck' },
+  { rec: '2026-11-28T08-16-23-004Z', number: '2046', day: '2026-11-27', tapped: '2046', before: ['A', 'Agg'],
+    why: 'Alingsås "passed" 6 h before its plan: stays first' },
+];
+let orderRun = 0;
+{
+  const stations = new Map(JSON.parse(readFileSync(new URL('../data/stations.json', import.meta.url), 'utf8')).map(s => {
+    const m = s.Geometry?.WGS84?.match(/POINT \(([\d.-]+) ([\d.-]+)\)/);
+    return [s.LocationSignature, m ? [+m[1], +m[2]] : null];
+  }));
+  const R = Math.PI / 180, recRows = new Map();
+  for (const c of ORDER) {
+    if (!recRows.has(c.rec)) {
+      try { recRows.set(c.rec, readFileSync(new URL(`../data/routes-${c.rec}.jsonl`, import.meta.url), 'utf8').split('\n').filter(Boolean).map(l => JSON.parse(l))); }
+      catch { recRows.set(c.rec, null); }
+    }
+    const all = recRows.get(c.rec);
+    if (!all) { console.log(`skip order ${c.number}: recording ${c.rec} is not here`); continue; }
+    orderRun++;
+    const rows = all.filter(a => a.AdvertisedTrainIdent === c.number && a.ScheduledDepartureDateTime?.startsWith(c.day));
+    const trip = joinPieces(rows, c.tapped), problems = [];
+    if (!trip) problems.push('no rows for the tapped piece');
+    else {
+      if (c.pieces !== undefined && trip.pieces !== c.pieces) problems.push(`${trip.pieces} pieces, not ${c.pieces}`);
+      let km = 0, p = null;
+      for (const a of trip.rows) { const q = stations.get(a.LocationSignature); if (a.Canceled || !q) continue; if (p) km += Math.hypot((q[0] - p[0]) * Math.cos(q[1] * R), q[1] - p[1]) * R * 6371; p = q; }
+      if (c.km !== undefined && km > c.km) problems.push(`${km.toFixed(0)} km through its places, more than ${c.km}`);
+      const at = (c.before ?? []).map(s => trip.rows.findIndex(a => a.LocationSignature === s));
+      if (at.some((x, i) => x < 0 || (i && x < at[i - 1]))) problems.push(`order ${c.before.join(' < ')} broken (rows ${at.join(', ')})`);
+    }
+    if (problems.length) failed++;
+    console.log(`${problems.length ? 'FAIL' : 'ok  '} order ${c.number} (${c.day}): ${c.why}${problems.length ? ': ' + problems.join('; ') : ''}`);
+  }
+}
+
+const total = CASES.length + Object.keys(TRIPS).length + TURNS.length + orderRun;
 console.log(failed ? `split-check: ${failed} of ${total} failed` : `split-check: all ${total} hold`);
 process.exit(failed ? 1 : 0);

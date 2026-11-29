@@ -12,9 +12,20 @@
 // train (src/path.js) and the track ahead of a train towards its next planned place (ahead) ask for it; the way between
 // two reports stays the plain shortest one. Measured: positions on their train's green-route track 59 -> 83 %; trains
 // drawn onto a wrong branch before their next report 70 -> 27 in five hours (with the passing limit, src/trains.js).
+//
+// The fastest way, not the shortest (Max, 2026-11-29: SJ 263 Södertälje syd → Norrköping C drawn via Nyköping, the
+// train ran via Gnesta and Katrineholm; "fix global rules"): Trafikverket lists the places a train only passes once it
+// has passed them, so ahead the way between two stops is a guess, and trains take the fastest way, not the shortest
+// (Järna → Norrköping: via Nyköping 116 km, ~54 min at the tracks' design speeds; via Katrineholm 134 km, ~45 min).
+// So a metre also counts SPEED_FULL / its design speed, at least 1 and at most SPEED_W_MAX (200 km/h: 1; 154 km/h and
+// slower: 1.3), and AGAINST_W went 1.5 -> 2 so a faster parallel track never beats the right one of a double track.
+// Measured on 13 recordings (14,644 stop-to-stop legs whose passings are known; tools/corridor-check.mjs): ways over
+// 2 km off the places the train really passed 121 -> 26 (Stockholm/Södertälje <-> Norrköping 94 -> 0), none made wrong;
+// tools/route-check.mjs on 17 and 29 Nov: own track 84.39 -> 84.35 %.
 
 const MAX_TURN = 60;       // degrees
-const SLOW_W = 3, AGAINST_W = 1.5;   // what a metre of slow or private track, and of a one-way track run against its direction, counts
+const SLOW_W = 3, AGAINST_W = 2;   // what a metre of slow or private track, and of a one-way track run against its direction, counts
+const SPEED_FULL = 200, SPEED_W_MAX = 1.3;   // a metre counts SPEED_FULL / the track's design speed, between 1 and SPEED_W_MAX
 const CELL = 0.005;        // grid cells, in degrees (about 280 x 550 m in Sweden)
 const R = Math.PI / 180;
 
@@ -99,18 +110,19 @@ export function netFromJSON(json) {
   const headingIJ = (i, j) => (Math.atan2((lon[j] - lon[i]) * Math.cos(lat[i] * R), lat[j] - lat[i]) / R + 360) % 360;
 
   // ---- Each line's cost per metre, run along (+1) or against (-1) its points (1 without the digits) ----
+  // Each line's design speed in km/h (tools/rail-net.mjs `v`; 0 or missing: not known). Not the limit right now:
+  // signals, works and lower limits through stations aren't in the open data.
+  const designSpeed = Array.isArray(json.v) && json.v.length === L && json.joined ? json.v : null;
   const costs = typeof json.c === 'string' && json.c.length === L && json.joined;
   const wAlong = new Float32Array(L).fill(1), wBack = new Float32Array(L).fill(1), fast = new Uint8Array(L).fill(1);
   if (costs) for (let li = 0; li < L; li++) {
     const v = json.c.charCodeAt(li) - 48, slow = v >= 3, flow = v % 3;
+    const speed = designSpeed?.[li] ? Math.min(SPEED_W_MAX, Math.max(1, SPEED_FULL / designSpeed[li])) : 1;
     fast[li] = slow ? 0 : 1;
-    wAlong[li] = (slow ? SLOW_W : 1) * (flow === 2 ? AGAINST_W : 1);
-    wBack[li] = (slow ? SLOW_W : 1) * (flow === 1 ? AGAINST_W : 1);
+    wAlong[li] = (slow ? SLOW_W : 1) * (flow === 2 ? AGAINST_W : 1) * speed;
+    wBack[li] = (slow ? SLOW_W : 1) * (flow === 1 ? AGAINST_W : 1) * speed;
   }
   const W = (li, d) => (d > 0 ? wAlong[li] : wBack[li]);
-  // Each line's design speed in km/h (tools/rail-net.mjs `v`; 0 or missing: not known). Not the limit right now:
-  // signals, works and lower limits through stations aren't in the open data.
-  const designSpeed = Array.isArray(json.v) && json.v.length === L && json.joined ? json.v : null;
 
   // ---- Nodes: line ends meeting at the same point ----
   const nodeOf = new Int32Array(2 * L);   // line end (li*2 + 0 start / 1 end) -> node
@@ -367,7 +379,7 @@ export function netFromJSON(json) {
     snap, snapsNear, route, ahead,
     get lines() { return L; },
     // Whether the lines carry costs; the largest cost a metre can have; whether line li is a fast public track.
-    costed: costs, maxWeight: costs ? SLOW_W * AGAINST_W : 1, isFast: li => fast[li] === 1,
+    costed: costs, maxWeight: costs ? SLOW_W * AGAINST_W * SPEED_W_MAX : 1, isFast: li => fast[li] === 1,
     // What the track nearest a place (within 30 m) is built for, km/h; null: not known.
     speedAt(place) { if (!designSpeed) return null; const s = snap(place, null, 30); return (s && designSpeed[s.li]) || null; },
     // The lines with a point inside [lon0, lat0, lon1, lat1], each as [[lon, lat], ...] (the faint tracks under the
