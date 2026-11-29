@@ -58,7 +58,8 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
       byId = new Map(all.map(x => [x.id, x]));
     }
     const moved = T !== dayDrawn, followed = moved && view.picked && map.following;
-    if (moved ? followed || ts - lastDraw >= DAY_MOVED_MS : ts - lastDraw >= Math.max(DAY_STILL_MS, map.trainsEvery())) {
+    // (paused, trails drawing back: as often as when it moves, so they draw back smoothly; src/day-view.js tailMs)
+    if (moved || view.tailsFading ? followed || ts - lastDraw >= DAY_MOVED_MS : ts - lastDraw >= Math.max(DAY_STILL_MS, map.trainsEvery())) {
       lastDraw = ts;
       dayDrawn = T;
       const near = map.nearView(), sun = settings.dayNight ? sunFor(T) : null, features = [];
