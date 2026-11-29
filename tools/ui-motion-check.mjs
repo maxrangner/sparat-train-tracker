@@ -92,6 +92,27 @@ try {
   const back = await (async () => { const rec = watchNav(2000, true); await page.click('#nav-button'); return rec; })();
   check(back.hidden && back.dy > 20 && back.op === 1 && back.past <= 1, `9: shut, it slides back (furthest ${back.dy} px, lowest opacity ${back.op}, past its edge ${back.past} px, then gone: ${back.hidden})`);
   await sleep(300);
+  // The start chips (a phone) fade back in as they faded out, played backwards (Max's phone, 2026-11-29: "the pills fades
+  // away fast, but ... fade in slower"; 'ease' both ways ended its fade in slowly): their opacity each frame, ☰ opened
+  // and shut; the fade in's curve against the fade out's reversed, at the same share of each fade's time
+  const fadeOf = () => page.evaluate(() => new Promise((done) => {
+    const pts = [], t0 = performance.now();
+    const f = () => { pts.push([performance.now() - t0, Number(getComputedStyle(document.getElementById('chips')).opacity)]); if (performance.now() - t0 < 900) requestAnimationFrame(f); else done(pts); };
+    requestAnimationFrame(f); }));
+  const between = (pts) => {   // (the part where it changes: from its first move to its end)
+    const a = pts.findIndex(([, o], i) => i > 0 && o !== pts[0][1]), z = pts.findIndex(([, o], i) => i > a && (o === 0 || o === 1) && o !== pts[0][1]);
+    return a < 1 || z < 0 ? null : pts.slice(a - 1, z + 1);
+  };
+  const at = (seg, share) => { const t0 = seg[0][0], t1 = seg.at(-1)[0], t = t0 + share * (t1 - t0); const k = seg.findIndex(([x]) => x >= t); if (k <= 0) return seg[0][1]; const [xa, ya] = seg[k - 1], [xb, yb] = seg[k]; return ya + (yb - ya) * (t - xa) / Math.max(1, xb - xa); };
+  const outRec = fadeOf(); await page.click('#nav-button'); const fout = between(await outRec);
+  await sleep(300);
+  const inRec = fadeOf(); await page.click('#nav-button'); const fin = between(await inRec);
+  if (fout && fin) {
+    const diffs = [0.2, 0.35, 0.5, 0.65, 0.8].map(s => Math.abs(at(fin, s) - at(fout, 1 - s)));   // (backwards: in at s is out at 1 - s; "ease" both ways is 0.27 apart at 0.2)
+    const ms = seg => Math.round(seg.at(-1)[0] - seg[0][0]);
+    check(Math.max(...diffs) <= 0.15 && Math.abs(ms(fin) - ms(fout)) <= 60, `the start chips fade back in as they faded out (${ms(fout)} ms out, ${ms(fin)} ms in; the curves apart by at most ${Math.max(...diffs).toFixed(2)}, want 0.15)`);
+  } else check(false, `the start chips' fades not seen (out ${Boolean(fout)}, in ${Boolean(fin)})`);
+  await sleep(300);
 
   // ---- 6: search rows ----
   await openSearch(page);

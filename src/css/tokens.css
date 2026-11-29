@@ -21,6 +21,8 @@
     --ez: cubic-bezier(.2, .85, .25, 1);      /* the sheet's curve: its glide, its page changes */
     --ez-pop: cubic-bezier(.2, .9, .25, 1);   /* the small motions: a press, a row arriving, a fold */
     --ez-ui: cubic-bezier(.2, .8, .2, 1);     /* ☰'s card, a box's height, a train card's buttons */
+    --ez-back: cubic-bezier(.75, 0, .75, .9); /* a fade in that is 'ease' going out played backwards (the start chips on a phone:
+                                                 Max, 2026-11-29, they came back slower than they went; 'ease' ends slowly) */
     /* The sheet's sizes (src/layout.js sheetGeometry reads them for src/stack.js, src/map.js, src/main.js) */
     --grab-h: 20px;        /* the handle's row (a phone; a page without a bar has only it) */
     --grab-h-wide: 28px;   /* a computer's handle band, the arrow in it, at the sheet's bottom */
