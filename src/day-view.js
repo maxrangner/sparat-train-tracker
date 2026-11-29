@@ -44,6 +44,7 @@ import { icon } from './icons.js';
 import { esc } from './html.js';
 import { ticksFor } from './day-ticks.js';
 import { ms, reduceMotion } from './motion.js';
+import { gliding } from './label-glide.js';
 import { isWide, onWideChange } from './layout.js';
 import { settings, setSetting } from './settings.js';
 
@@ -525,7 +526,7 @@ export function createDayView({ history, overview = async () => null, stationNam
     bubbleEl.hidden = false;
     bubbleFor = minuteNow();
     bubbleW = null;   // (measured again where it is placed)
-    if (!same) hold.held = null;
+    if (!same) { hold.held = null; hold.g = null; }
   }
   // The picked train's whole trip so far (Max, 2026-11-27: "Either all or nothing"): its earlier slots are fetched, newest
   // first, one at a time, until one it isn't in (or no file, or the oldest kept); meanwhile the clock says Loading and
@@ -582,7 +583,7 @@ export function createDayView({ history, overview = async () => null, stationNam
   }
   // The trail's last piece, from the train's last point to where it is drawn now: [[lon, lat], ...] or null.
   const trailHead = () => (picked && T !== null && day && !walking() && trailShown ? day.headOf(picked, T) : null);
-  function hideBubble() { bubbleIds = null; picked = null; walk = null; bubbleEl.hidden = true; hold.held = null; }
+  function hideBubble() { bubbleIds = null; picked = null; walk = null; bubbleEl.hidden = true; hold.held = null; hold.g = null; }
   bubbleEl.addEventListener('click', (e) => {
     e.stopPropagation();
     const row = e.target.closest('.db-pick');
@@ -599,6 +600,7 @@ export function createDayView({ history, overview = async () => null, stationNam
     if (station && place) {
       place(stationHold, station.lon, station.lat, station.w, station.h, false);
       put(stationEl, stationHold, station.w);
+      glideOn();
     }
     if (!bubbleIds || !place) return;
     const p = placeAt(bubbleIds[0]);
@@ -608,6 +610,15 @@ export function createDayView({ history, overview = async () => null, stationNam
     if (bubbleW === null) { bubbleW = bubbleEl.offsetWidth; bubbleH = bubbleEl.offsetHeight; }
     place(hold, p.lon, p.lat, bubbleW, bubbleH);
     put(bubbleEl, hold, bubbleW);
+    glideOn();
+  }
+  // (a bubble on its way round its train, src/label-glide.js: placed again next frame, the camera and its train maybe
+  // still)
+  let glideAsked = false;
+  function glideOn() {
+    if (glideAsked || !(gliding(hold.g) || gliding(stationHold.g))) return;
+    glideAsked = true;
+    requestAnimationFrame(() => { glideAsked = false; placeBubble(); });
   }
   // A bubble (el, w wide) where its hold says, its arrow on that side.
   function put(bel, h, w) {
@@ -615,7 +626,9 @@ export function createDayView({ history, overview = async () => null, stationNam
       bel.classList.remove('s-down', 's-up', 's-right', 's-left');
       bel.classList.add(`s-${h.side}`);
     }
-    const { x, y } = h.held, across = h.side === 'down' || h.side === 'up';
+    const { x, y } = h.shown ?? h.held, across = h.side === 'down' || h.side === 'up';
+    const moving = gliding(h.g);
+    if (moving !== bel.classList.contains('gliding')) bel.classList.toggle('gliding', moving);
     const left = across ? Math.max(8, Math.min(innerWidth - w - 8, x)) : x;
     bel.style.transform = `translate(${left}px, ${y}px)`;
     // its arrow at the train: across, where the train is along it; beside, at its middle
@@ -636,10 +649,10 @@ export function createDayView({ history, overview = async () => null, stationNam
     stationEl.innerHTML = `<div class="db-ends">${esc(st.name ?? '')}</div>${T === null ? '' : `<small>${esc(t('dayBoardLive'))}</small>`}`;
     stationEl.hidden = false;
     station = { sig: st.sig, name: st.name, lon: st.lon, lat: st.lat, w: stationEl.offsetWidth, h: stationEl.offsetHeight };
-    stationHold.held = null;
+    stationHold.held = null; stationHold.g = null;
     placeBubble();
   }
-  function hideStation() { station = null; stationEl.hidden = true; stationHold.held = null; }
+  function hideStation() { station = null; stationEl.hidden = true; stationHold.held = null; stationHold.g = null; }
   for (const type of ['pointerdown', 'wheel', 'touchstart']) stationEl.addEventListener(type, e => e.stopPropagation(), { passive: true });
 
   // ---------- open and close ----------

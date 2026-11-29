@@ -146,6 +146,10 @@ const SCENES = [
       }
       return null; }); },
     act: async (p) => { if (p.__q) { if (p.viewport()?.hasTouch) await p.touchscreen.tap(p.__q.x, p.__q.y); else await p.mouse.click(p.__q.x, p.__q.y); } }, ms: 1500, frames: 50 },
+  // (labels going round their trains and stations as the distances change: they glide there, no pop; Max, 2026-11-29:
+  // "Labels pop to their optimal location. Have them move smoothly into place")
+  { name: 'labels zoom out', setup: async (p) => { await toRest(p); await p.evaluate(() => window.__map.jumpTo({ center: [18.058, 59.331], zoom: 14.6 })); await sleep(1500); },
+    act: p => p.evaluate(() => window.__map.easeTo({ zoom: 13.1, duration: 2200 })), ms: 2600, frames: 90 },
   { name: 'menu open', setup: toRest, act: p => p.click('#nav-button') },
   { name: 'menu close by its button', setup: async (p) => { await toRest(p); await openMenu(p); }, act: p => p.click('#nav-button') },
   { name: 'menu close by the map', setup: async (p) => { await toRest(p); await openMenu(p); }, act: clickMap },

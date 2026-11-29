@@ -76,6 +76,7 @@
      src/day-view.js placeBubble), where the train is along that side (--ax) */
   .day-bubble::after { content: ''; position: absolute; left: var(--ax, 50%); bottom: -5px; width: 10px; height: 10px; margin-left: -5px; background: var(--card); transform: rotate(45deg);
     box-shadow: 2px 2px 0 0 var(--accent); border-radius: 0 0 2px 0; }
+  .day-bubble.gliding::after { opacity: 0; }   /* (on its way round its train: src/label-glide.js) */
   .day-bubble.s-down::after { bottom: auto; top: -5px; box-shadow: -2px -2px 0 0 var(--accent); border-radius: 2px 0 0 0; }
   .day-bubble.s-right::after, .day-bubble.s-left::after { bottom: auto; top: 50%; margin: -5px 0 0; }
   .day-bubble.s-right::after { left: -5px; box-shadow: -2px 2px 0 0 var(--accent); border-radius: 0 0 0 2px; }
