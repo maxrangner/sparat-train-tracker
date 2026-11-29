@@ -53,11 +53,14 @@ export const favourites = {
     return key;
   },
   removeTrip(key) { const n = fav.trips.length; fav.trips = fav.trips.filter(x => x.key !== key); if (fav.trips.length !== n) save(); },
-  // The pinned changes of day (YYYY-MM-DD, Swedish); older ones are dropped.
-  changes(day) {
-    const keep = fav.changes.filter(x => x.day >= day);
+  // The pinned changes still running (YYYY-MM-DD, Swedish): kept while their last day (the later of the day pinned and
+  // both trains' run dates) is keepFrom or later; older ones are dropped. (Until 2026-11-28 a change was dropped at
+  // midnight, even from a 23:30 train to a 00:15 one, under way; Max, 2026-11-28, "Fix all" on the code review's questions (TODO 78).)
+  changes(keepFrom) {
+    const lastDay = x => [x.day, x.a?.date, x.b?.date].filter(Boolean).sort().at(-1);
+    const keep = fav.changes.filter(x => lastDay(x) >= keepFrom);
     if (keep.length !== fav.changes.length) { fav.changes = keep; save(); }
-    return keep.filter(x => x.day === day).map(x => ({ ...x }));
+    return keep.map(x => ({ ...x }));
   },
   change: key => fav.changes.find(x => x.key === key) ?? null,
   addChange(item) {

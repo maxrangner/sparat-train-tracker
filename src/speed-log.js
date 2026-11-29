@@ -9,6 +9,8 @@ export const FRESH_MS = 60 * 1000;   // a speed counts as "now" while its report
 export function createSpeedLog() {
   const byId = new Map();   // id -> [{ time, speed, lon, lat }] oldest first (speed null: none sent)
   let since = null;         // when the first report came (the page's clock)
+  let sweptAt = -Infinity;  // (trains not heard for 10 minutes let go once a minute: a train that leaves the map without
+                            // a "gone" stayed for good, thousands a day, each looked at by moving(); the code review of 2026-11-28)
 
   // records: as src/trains.js gets them ({ id, time, speed, lon, lat, gone }).
   function add(records, at) {
@@ -25,6 +27,10 @@ export function createSpeedLog() {
       let cut = 0;
       while (cut < list.length - 1 && list[cut].time < r.time - KEEP_MS) cut++;
       if (cut) list.splice(0, cut);
+    }
+    if (at - sweptAt > 60000) {
+      sweptAt = at;
+      for (const [id, list] of byId) if (!list.length || list[list.length - 1].time < at - KEEP_MS) byId.delete(id);
     }
   }
   // The latest report at or before t (null: none).

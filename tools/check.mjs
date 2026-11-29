@@ -39,12 +39,18 @@ const RELEASE = Boolean(process.env.SPARAT_RELEASE);
 const ROUND = process.argv.includes('--round') && !RELEASE;
 const LAST = 'data/.check-last.json';   // per working folder: the names that failed in its last run
 const lastRuns = existsSync(LAST) ? JSON.parse(readFileSync(LAST, 'utf8')) : {};
-const FAILED_ONLY = process.argv.includes('--failed') && !RELEASE ? (lastRuns[process.cwd()]?.failed ?? null) : null;
+// (a recording or page problem is kept as PLAIN_RUN: --failed then runs the plain check, not "nothing to rerun"; the code review of 2026-11-28)
+const PLAIN_RUN = '(a recording or page problem)';
+let FAILED_ONLY = process.argv.includes('--failed') && !RELEASE ? (lastRuns[process.cwd()]?.failed ?? null) : null;
 if (process.argv.includes('--failed') && !RELEASE) {
   if (!FAILED_ONLY) { console.log('no earlier run recorded in this folder: run node tools/check.mjs'); process.exit(1); }
+  if (FAILED_ONLY.includes(PLAIN_RUN)) { console.log('the last run here had a recording or page problem: the plain check runs'); FAILED_ONLY = null; }
+}
+if (FAILED_ONLY) {
   if (!FAILED_ONLY.length) { console.log(`the last check here passed (${lastRuns[process.cwd()].when}): nothing to rerun`); process.exit(0); }
   console.log(`rerunning only what failed in the last run here (${lastRuns[process.cwd()].when}): ${FAILED_ONLY.join(', ')}`);
 }
+const unchecked = [];   // names whose tool had nothing to check with (exit 3): not stamped; a release fails them
 const held = [];        // [name, why]: not run this time though their inputs changed (--round, --failed)
 const wanted = (name, beforeMain) => {
   if (FAILED_ONLY && !FAILED_ONLY.includes(name)) { held.push([name, 'did not fail']); return false; }
@@ -138,14 +144,18 @@ function check(name, files, run, { wait = false, order = 0, alone = false, befor
     let ok = false;
     try { ok = await run(); } catch (e) { console.log(`FAIL ${name}: ${e.message}`); }
     times.push([name, secs(Date.now() - t)]);
+    // (a tool that had nothing to check with says so by exit 3: it was stamped as passed before; the code review of 2026-11-28)
+    if (ok === UNCHECKED) { unchecked.push(name); if (RELEASE) failures.push(name); return !RELEASE; }
     if (!ok) failures.push(name);
     else if (stamp) saveStamp(name, stamp);
     return ok;
   } };
 }
 // The usual shape: run a tool, print all it says (or only its last line), passed on exit code 0.
+const UNCHECKED = 'unchecked';
 const plain = (args, { short = false, env } = {}) => async () => {
   const r = await tool(args, { env });
+  if (r.status === 3) { console.log(`note not checked: ${lastLine(r.out)}`); return UNCHECKED; }
   console.log(short ? `${r.status === 0 ? 'ok  ' : 'FAIL'} ${lastLine(r.out)}` : r.out);
   if (r.status !== 0 && short) console.log(r.out.split('\n').filter(l => l.startsWith('FAIL')).join('\n'));
   return r.status === 0;
@@ -323,7 +333,8 @@ const formatJob = check('file formats', FORMAT_FILES, async () => {
   console.log(fmt.out);
   const read = await tool(['tools/format-read-check.mjs']);
   console.log(read.out);
-  return fmt.status !== 1 && read.status === 0;
+  // (exit 2 is "no live file": the fetcher made nothing, a crash at start; it passed and was stamped; the code review of 2026-11-28)
+  return fmt.status === 0 && read.status === 0;
 }, { wait: true });
 // The site's files too (the code running on the Linux PC; tap files only there): the site not answering is a note.
 add(check('site formats', null, async () => {
@@ -354,7 +365,7 @@ const SCREENS = [
   ['filter pills', 'tools/filter-pills-check.mjs', 25],    // two filters, two pills, each × its own (Max, 2026-11-24)
   ['home icons', 'tools/home-icons-check.mjs', 25],        // an icon before every card's title on Home, its number and colour (Max's pick A, 2026-11-25)
   ['page motion', 'tools/page-motion-check.mjs', 40, true], // Debug → Page change: each way along its axis, no fade (Max, 2026-11-24; alone: it reads pages mid-slide)
-  ['ui sweep', 'tools/ui-sweep.mjs', 600, true],         // every sheet transition frame by frame, the paths Max used, empty room, the menu's place (in every round's check since 2026-11-25: it catches what he caught; the round's check runs in the background)
+  ['ui sweep', 'tools/ui-sweep.mjs', 600, true, true],   // every sheet transition frame by frame, the paths Max used, empty room, the menu's place (before main only, as CLAUDE.md says: --round holds it back; it had no flag, so it ran in every round; the code review of 2026-11-28)
 ];
 const screenJobs = [];
 if (!pageUp) {
@@ -396,12 +407,13 @@ fetcher?.kill();
 times.sort((a, b) => b[1] - a[1]);
 console.log(`\ntimes: ${times.map(([n, s]) => `${n} ${s} s`).join(', ')}`);
 if (skipped.length) console.log(`skipped (unchanged since they passed): ${skipped.map(([n, w]) => `${n} (${w})`).join(', ')}; --full runs them anyway`);
+if (unchecked.length) console.log(`not checked (the tool had nothing to check with; not stamped${RELEASE ? '; a release fails them' : ''}): ${unchecked.join(', ')}`);
 if (held.length) console.log(`not run this time: ${held.map(([n, w]) => `${n} (${w})`).join(', ')}; a plain node tools/check.mjs runs them`);
 const total = failures.length + failed;
 // What failed, for --failed next time (per folder; written by a plain, --round or --failed run, not by a release).
 if (!RELEASE) {
   const now = existsSync(LAST) ? JSON.parse(readFileSync(LAST, 'utf8')) : {};
-  now[process.cwd()] = { failed: failures, when: new Date().toLocaleString('sv-SE', { timeZone: 'Europe/Stockholm' }).slice(0, 16) };
+  now[process.cwd()] = { failed: failed ? [...failures, PLAIN_RUN] : failures, when: new Date().toLocaleString('sv-SE', { timeZone: 'Europe/Stockholm' }).slice(0, 16) };
   writeFileSync(`${LAST}.tmp`, JSON.stringify(now, null, 1));
   renameSync(`${LAST}.tmp`, LAST);
 }

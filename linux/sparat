@@ -53,6 +53,18 @@ units() {
   return 0
 }
 
+# Restarts systemd has made of the services so far (a version that crashes after a few seconds shows "running" at
+# one look, as systemd starts it again 5 s later: compared before and after the wait; the code review of 2026-11-28).
+restarts() {
+  local s n=0 r
+  for s in "${SERVICES[@]}"; do
+    r="$("$SYSTEMCTL" show -p NRestarts --value "$s" 2>/dev/null)"
+    case "$r" in ''|*[!0-9]*) r=0 ;; esac
+    n=$((n + r))
+  done
+  echo "$n"
+}
+
 running() {
   local s ok=0
   for s in "${SERVICES[@]}"; do
@@ -75,7 +87,12 @@ status() {
 swap_and_start() {
   "$SYSTEMCTL" stop "${SERVICES[@]}"
   rm -rf "$OPT.swap"
-  mv "$OPT" "$OPT.swap" && mv "$OLD" "$OPT" && mv "$OPT.swap" "$OLD" || fail "could not swap the folders (look at $OPT, $OLD, $OPT.swap)"
+  if ! { mv "$OPT" "$OPT.swap" && mv "$OLD" "$OPT" && mv "$OPT.swap" "$OLD"; }; then
+    # (stopped halfway: the running version put back where it was and started, not nothing running)
+    [ -d "$OPT" ] || mv "$OPT.swap" "$OPT"
+    "$SYSTEMCTL" start "${SERVICES[@]}"
+    fail "could not swap the folders (look at $OPT, $OLD, $OPT.swap)"
+  fi
   units
   "$SYSTEMCTL" start "${SERVICES[@]}"
 }
@@ -97,8 +114,9 @@ case "${1:-}" in
     # The new one becomes /opt/sparat-old for a moment, then swaps in: one swap routine for update and back.
     rm -rf "$OLD" && mv "$NEW" "$OLD" || fail "can't move the new version into place: nothing changed"
     swap_and_start
-    sleep "${SPARAT_SETTLE:-5}"
-    if ! running; then
+    r0="$(restarts)"
+    sleep "${SPARAT_SETTLE:-30}"
+    if ! running || [ "$(restarts)" != "$r0" ]; then
       say "a service didn't start: going back to the previous version"
       swap_and_start
       sleep "${SPARAT_SETTLE:-5}"; running

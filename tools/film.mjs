@@ -129,6 +129,8 @@ const SCENES = [
   { name: 'menu open', setup: toRest, act: p => p.click('#nav-button') },
   { name: 'menu close by its button', setup: async (p) => { await toRest(p); await openMenu(p); }, act: p => p.click('#nav-button') },
   { name: 'menu close by the map', setup: async (p) => { await toRest(p); await openMenu(p); }, act: clickMap },
+  // (a map tap leaves Settings for Home at rest: the menu stays shut; it slid out again; the code review of 2026-11-28)
+  { name: 'settings → map click', setup: async (p) => { await openFromMenu(p, 'settings'); await sleep(800); }, act: clickMap, ms: 1500 },
   { name: 'menu → filter', setup: async (p) => { await toRest(p); await openMenu(p); }, act: p => p.click('#open-filter'), ms: 1300 },
   { name: 'filter more', setup: async (p) => { await openFromMenu(p, 'filter'); await until(p, () => Boolean(document.querySelector('#sheet [data-act="comore"]:not([hidden])')), 20000); await sleep(600 * SLOW); }, act: p => p.evaluate(() => document.querySelector('#sheet [data-act="comore"]').click()), ms: 1500 },
   { name: 'filter fewer', setup: async (p) => { await openFromMenu(p, 'filter'); await until(p, () => Boolean(document.querySelector('#sheet [data-act="comore"]:not([hidden])')), 20000); await sleep(600); await p.evaluate(() => document.querySelector('#sheet [data-act="comore"]').click()); await sleep(1500 * SLOW); }, act: p => p.evaluate(() => document.querySelector('#sheet [data-act="comore"]').click()), ms: 1500 },

@@ -158,7 +158,7 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
     get all() { return all; },
     get drawn() { return drawn; },
     get byId() { return byId; },
-    placeNow: id => (day()?.past ? dayById.get(id) ?? null : byId.get(id) ?? trains.placeOf(id, now() - drawDelay)),
+    placeNow: id => (day()?.past ? day().placeOf(id) ?? dayById.get(id) ?? null : byId.get(id) ?? trains.placeOf(id, now() - drawDelay)),
     invalidate(fresh = false) { lastDraw = 0; if (fresh) { all = []; dayDrawn = null; } },
     light(fn) { lightTest = fn; lastDraw = 0; },
     start() { requestAnimationFrame(frame); },

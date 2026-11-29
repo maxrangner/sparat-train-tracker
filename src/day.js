@@ -57,6 +57,9 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
     view.hideStation();
     map.select(id);
     view.bubble([id], id);
+    // (no place for it at that moment, no bubble: nothing picked, not a ring and a follow on nothing; the code review of
+    // 2026-11-28)
+    if (view.picked !== id) { map.select(null); return; }
     follow(id);
     stack().guard();   // (the browser's back lets it go: src/back.js)
   }
@@ -80,6 +83,7 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
         map.sunUpdate(true);
       },
       onPick: pick,
+      canCompact: () => { const st = stack(); return st.top() === 'home' && st.level === 0 && !st.searching; },
       onCompact: () => pad(),
       onGone() { map.unfollow(); map.select(null); },
       onClose: pad });

@@ -54,15 +54,20 @@ export function createDayTrains({ net = null } = {}) {
       if (h.points.length && h.points[0].time <= last) {   // a slot that came out of order: sorted again, repeats out
         tr.points.sort((a, b) => a.time - b.time);
         tr.points = tr.points.filter((p, i, l) => !i || p.time !== l[i - 1].time);
-        tr.way.clear();
       }
-      tr.spans.sort((a, b) => a.from - b.from);
+      // (by the end too: two slots of a standing train start at the same old point, and a later slot fetched first
+      // sorted before the earlier one, so the train was missing for that slot; the code review of 2026-11-28)
+      tr.spans.sort((a, b) => a.from - b.from || a.until - b.until);
     }
   }
 
   // The way along the rails from point a to point b (kept per train and point), or null: straight.
+  // (kept by the two points' times, not their place in the list: a slot added before the others shifted every index
+  // and every way was worked out again; code review 2026-11-28)
+  const wayKey = (a, b) => `${a.time}|${b.time}`;
   function wayOf(tr, i, a, b) {
-    if (tr.way.has(i)) return tr.way.get(i);
+    const key = wayKey(a, b);
+    if (tr.way.has(key)) return tr.way.get(key);
     let poly = null;
     const d = metres(a, b);
     if (net && d > 30) {
@@ -74,7 +79,7 @@ export function createDayTrains({ net = null } = {}) {
       counts.ways++;
       if (!poly) counts.straight++;
     }
-    tr.way.set(i, poly);
+    tr.way.set(key, poly);
     return poly;
   }
 
@@ -96,7 +101,7 @@ export function createDayTrains({ net = null } = {}) {
     const f = (T - a.time) / (b.time - a.time), d = metres(a, b);
     const v = d / ((b.time - a.time) / 1000);
     // (a way not worked out yet waits for a later frame when this one has spent its time: straight meanwhile)
-    const poly = tr.way.has(i) ? tr.way.get(i) : route && performance.now() < deadline ? wayOf(tr, i, a, b) : null;
+    const poly = tr.way.has(wayKey(a, b)) ? tr.way.get(wayKey(a, b)) : route && performance.now() < deadline ? wayOf(tr, i, a, b) : null;
     if (poly) {
       const p = polyAt(poly, f * poly.cum.at(-1));
       return { ...base, lon: p.lon, lat: p.lat, bearing: p.heading ?? a.bearing ?? 0, v: poly.cum.at(-1) / ((b.time - a.time) / 1000) };
@@ -111,9 +116,11 @@ export function createDayTrains({ net = null } = {}) {
   // lines.partial: some way was left straight for want of time (a later call puts it on the rails).
   function trailOf(tr, T, budgetMs) {
     const pts = tr.points, end = lastAtOrBefore(pts, T, 'time'), stop = performance.now() + budgetMs, lines = [];
+    // (partial: some way left straight for now; the line waits for it, src/day-view.js trail)
     let cur = [], partial = false;
     const wayFor = (i, a, b) => {
-      if (tr.way.has(i)) return tr.way.get(i);
+      const k = wayKey(a, b);
+      if (tr.way.has(k)) return tr.way.get(k);
       if (performance.now() < stop) return wayOf(tr, i, a, b);
       partial = true;
       return null;
@@ -169,7 +176,7 @@ export function createDayTrains({ net = null } = {}) {
     for (let k = i; k <= end; k++) {
       const a = pts[k], b = pts[k + 1], span = b.time - a.time;
       const f0 = Math.max(0, Math.min(1, (from - a.time) / span)), f1 = k === end ? Math.max(0, Math.min(1, (T - a.time) / span)) : 1;
-      const poly = tr.way.has(k) ? tr.way.get(k) : performance.now() < deadline ? wayOf(tr, k, a, b) : null;
+      const w = wayKey(a, b), poly = tr.way.has(w) ? tr.way.get(w) : performance.now() < deadline ? wayOf(tr, k, a, b) : null;
       if (poly) {
         const len = poly.cum.at(-1), l0 = f0 * len, l1 = f1 * len, p0 = polyAt(poly, l0);
         add(p0.lon, p0.lat);

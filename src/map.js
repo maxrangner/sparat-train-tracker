@@ -251,7 +251,7 @@ const empty = () => ({ type: 'FeatureCollection', features: [] });
 // Our layers on top of the base map, bottom to top. A settings change (toys, zoom, language) takes them away and
 // adds them again; light/dark swaps the base map and then adds them again (Max, 2026-11-12: no reloading).
 const OUR_LAYERS = ['sun', 'sweden-mask', 'rail-edge', 'rail-trv', 'path-edge', 'path-slide-edge', 'path-unknown', 'path-casing', 'path-slide-casing', 'path-line', 'path-slide-line', 'path-abroad', 'disruption-edge', 'disruption-lines', 'disruption-works', 'disruption-rings', 'disruption-icons','station-dots', 'path-stops', 'path-slide-stops', 'path-abroad-end', 'train-glow', 'train-dots', 'train-triangles',
-  'trains-3d', 'train-labels', 'station-names', 'route-names'];
+  'trains-3d', 'train-labels', 'station-names', 'route-names', 'day-trail-edge', 'day-trail'];
 
 // getTrains3d() -> the trains to draw as 3D models (see trains-3d.js).
 // railData: { [rail source id]: () => Promise<GeoJSON> } for rail lines that don't come from a url.
@@ -1797,9 +1797,29 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     const h = map.getContainer().clientHeight;
     flying = true;
     map.fitBounds(bounds,
-      { padding: !narrow() ? { top: TOP + 20, bottom: 30, left: cardRight() + 30, right: 80 }   // (a computer: the card at the top left)
+      // (a computer: the card at the top left; in a window under ~560 px the card's room left too little or none, and the
+      // fit did nothing at all; the code review of 2026-11-28)
+      { padding: !narrow() ? { top: TOP + 20, bottom: 30, left: Math.max(30, Math.min(cardRight() + 30, size.w - 200)), right: 80 }
         : { top: TOP + 20, bottom: Math.min(h - TOP - 80, sheetH + 30), left: 30, right: narrow() ? 60 : 80 },
         duration: 1000, maxZoom: 13 });
+  }
+
+  let swapAgain = 0;   // (applySettings: the other base map asked again while it doesn't come)
+  // Rewind's line (setTrail), kept so it is put back after a look change: it wasn't one of our layers, so it stayed under
+  // the sea's cover and the rails, in its old colour; the code review of 2026-11-28.
+  let trailNow = null;
+  function putTrail() {
+    if (!isReady) return;
+    const lines = trailNow;
+    const data = lines?.length ? { type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: lines } } : empty();
+    if (map.getSource('day-trail')) map.getSource('day-trail').setData(data);
+    else if (lines?.length) map.addSource('day-trail', { type: 'geojson', data });
+    if (!lines?.length || map.getLayer('day-trail')) return;
+    const before = ['train-glow', 'train-dots', 'trains-3d'].find(id => map.getLayer(id));
+    const accent = accentOf(dark).c;   // (as the live train's route line)
+    const round = { 'line-cap': 'round', 'line-join': 'round' };
+    map.addLayer({ id: 'day-trail-edge', type: 'line', source: 'day-trail', layout: round, paint: { 'line-color': dark ? '#0b1220' : '#ffffff', 'line-width': 8, 'line-opacity': 0.55 } }, before);
+    map.addLayer({ id: 'day-trail', type: 'line', source: 'day-trail', layout: round, paint: { 'line-color': accent, 'line-width': 4.5 } }, before);
   }
 
   return {
@@ -1938,7 +1958,9 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
         // the place shown at the focus, not the screen's middle: the centre is that much off it (flat, north up: exact;
         // turned, the offset turns with the map)
         const b = map.getBearing() * Math.PI / 180, dx = f.x - size.w / 2, dy = f.y - size.h / 2;
-        const ox = dx * Math.cos(b) + dy * Math.sin(b), oy = -dx * Math.sin(b) + dy * Math.cos(b);
+        // (screen up is the bearing's direction: turned by +bearing; it was turned the other way, right only north up or
+        // south up, so on a turned map the station landed behind the sheet; the code review of 2026-11-28)
+        const ox = dx * Math.cos(b) - dy * Math.sin(b), oy = dx * Math.sin(b) + dy * Math.cos(b);
         const centreAt = (X, Y, z) => { const k = 512 * 2 ** z; return [unx(X - ox / k), uny(Y - oy / k)]; };
         const px = total * 512 * 2 ** Math.min(z0, z1);
         const lift = Math.max(0, Math.min(4.4, Math.log2(px / (size.w * 1.3))));
@@ -2279,18 +2301,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
             'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, rgba(cols[k], 0), 0.5, rgba(cols[k], 0.45), 1, rgba(cols[k], 1)] } }, before);
       }
     },
-    setTrail(lines) {
-      if (!isReady) return;
-      const data = lines?.length ? { type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: lines } } : empty();
-      if (map.getSource('day-trail')) { map.getSource('day-trail').setData(data); return; }
-      if (!lines?.length) return;
-      map.addSource('day-trail', { type: 'geojson', data });
-      const before = ['train-glow', 'train-dots', 'trains-3d'].find(id => map.getLayer(id));
-      const accent = accentOf(dark).c;   // (as the live train's route line)
-      const round = { 'line-cap': 'round', 'line-join': 'round' };
-      map.addLayer({ id: 'day-trail-edge', type: 'line', source: 'day-trail', layout: round, paint: { 'line-color': dark ? '#0b1220' : '#ffffff', 'line-width': 8, 'line-opacity': 0.55 } }, before);
-      map.addLayer({ id: 'day-trail', type: 'line', source: 'day-trail', layout: round, paint: { 'line-color': accent, 'line-width': 4.5 } }, before);
-    },
+    setTrail(lines) { trailNow = lines; putTrail(); },
     // fn(id) -> { company, ends } or null: more for the label under the mouse (Rewind: the train as it was then)
     hoverMore(fn) { hoverMoreOf = fn; hoverId = null; },
     // fn() after every move of the camera, before the map draws it (a label kept with its train); -> stop
@@ -2306,6 +2317,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
         if (!isReady) return;   // a base map swap is under way; it adds the layers as they should be
         removeLayers();
         addLayers();
+        putTrail();
         return;
       }
       dark = want;
@@ -2317,8 +2329,14 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
         addSources();
         addLayers();
         isReady = true;
+        putTrail();
       });
       map.setStyle(styleUrl(dark), { diff: false });
+      // (a base map that doesn't come (no signal as Look on Auto turns dark at sunset) left the map without trains until
+      // a reload: asked again every 15 s until it comes; the code review of 2026-11-28)
+      clearTimeout(swapAgain);
+      const again = () => { if (isReady) return; map.setStyle(styleUrl(dark), { diff: false }); swapAgain = setTimeout(again, 15000); };
+      swapAgain = setTimeout(again, 15000);
     },
   };
 }

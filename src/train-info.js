@@ -140,7 +140,9 @@ export function drawInfo(box, ctx) {
   // ---- The trip ----
   const shape = path ? shapeOf(path, net) : null;
   const sm = path ? stopMetres(path, stops, ctx.station) : [];
-  const nextIdx = stops.findIndex(s => { const x = s.dep ?? s.arr; return !x.actual && !x.canceled; });
+  // (a stop whose departure alone is cancelled is where a train cut short ends: its arrival counts, as src/panel.js
+  // momentOf; the code review of 2026-11-28)
+  const nextIdx = stops.findIndex(s => { const x = s.dep?.canceled && s.arr && !s.arr.canceled ? s.arr : s.dep ?? s.arr; return !x.actual && !x.canceled; });
   let km = null;
   if (path && place) km = alongOf(path, place);
   else if (path && nextIdx !== 0) { const i = nextIdx === -1 ? stops.length - 1 : nextIdx - 1; km = sm[i]; }

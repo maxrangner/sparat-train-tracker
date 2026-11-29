@@ -502,7 +502,9 @@ export function createTrains(options = {}) {
       // A held jump that the next report comes back from (it lands between the last kept place and the jump) was a
       // bad fix too (550 and 17614 at Nässjö, 2026-11-12: reports without a speed 2-5 km north, then back).
       if (metres(last, r) < metres(last, p) - 50) { tr.pending = null; counts.jumpsDropped++; tr.bounced = r.time; tr.raw = null; tr.seen.delete(key); return take(tr, r); }
-      if (!isJump(p, r)) { tr.pending = null; counts.jumpsKept++; append(tr, p, true); return take(tr, r); }
+      // (its own place cleared first, as above: else the confirming report was taken for a repeat of itself and
+      // dropped; the code review of 2026-11-28)
+      if (!isJump(p, r)) { tr.pending = null; counts.jumpsKept++; append(tr, p, true); tr.raw = null; tr.seen.delete(key); return take(tr, r); }
       if (!isJump(last, r)) { tr.pending = null; counts.jumpsDropped++; tr.bounced = r.time; }
       else { tr.pending = r; return; }
     }
@@ -856,6 +858,8 @@ export function createTrains(options = {}) {
           tr.hist.pop();
           counts.passingsReplaced++;
         }
+        // (Putting them back when the report isn't taken in after all, a re-sent old fix or a repeat, was tried in the code
+        // review of 2026-11-28 and dropped: 2 more turn-backs and 0.1 % more drives through stops on the morning of 12 Nov.)
         if (tr?.hist.length && tr.hist[tr.hist.length - 1].time >= r.time) continue;   // older than a passing kept
         if (!tr) {
           tr = { latest: r, hist: [], pending: null, against: 0, raw: null, sim: null, heard: 0, stood: false };

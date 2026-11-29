@@ -72,7 +72,10 @@ export function createTimetable({ log, onChange = () => {}, onLoaded = () => {},
   // A row in; never over a newer version of it (a change that came while its day was loading). loading: days being
   // loaded, whose changes are kept meanwhile (measured 2026-11-17: rows changed during the 16 s of a load were lost).
   const loadingDays = new Set();
-  function put(a) {
+  // at: when it came from the changes stream (taps-add picks rows by it too: a stream silent for 3 minutes, opened again,
+  // brings changes stamped minutes back, older than the oldest group file, so neither carried them; the code review of 2026-11-28). Loaded
+  // rows get none: the full round covers them.
+  function put(a, at = null) {
     const day = (a.ScheduledDepartureDateTime ?? '').slice(0, 10), mod = Date.parse(a.ModifiedTime ?? '') || Date.now();
     // (every day's stops taken out or put back, before the days held are looked at: fetcher/deleted.mjs)
     deletedStops.see(a, mod);
@@ -82,7 +85,7 @@ export function createTimetable({ log, onChange = () => {}, onLoaded = () => {},
     const r = encodeRow(a, w, 0), k = rowKey(r);
     const had = rows.get(k);
     if (had && had.mod > mod) return false;
-    rows.set(k, { r, mod, day });
+    rows.set(k, at === null ? { r, mod, day } : { r, mod, day, at });
     return true;
   }
   // A deleted stop that came without its internal number (Skövde's, 28 Nov) has another row key than the stop it takes
@@ -205,7 +208,8 @@ export function createTimetable({ log, onChange = () => {}, onLoaded = () => {},
       lastChange = Date.now();
       if (gap > CHANGES_BACK_MS - MIN) backfill(before - CHANGES_BACK_MS);   // (the stops taken out meanwhile, every day)
       let n = 0;
-      for (const a of r.TrainAnnouncement ?? []) if (put(a)) n++;
+      const came = Date.now();
+      for (const a of r.TrainAnnouncement ?? []) if (put(a, came)) n++;
       counts.changes += n;
       if (gap > CHANGES_BACK_MS - MIN && days.size) { log(`timetable: changes missed for ${Math.round(gap / MIN)} min: every day held loaded again`); for (const d of days) again.add(d); keepDays(); }   // (every day: until 2026-11-22 only today, so yesterday's night trains and tomorrow kept what they missed)
       if (n) onChange();
@@ -312,7 +316,7 @@ export function createTimetable({ log, onChange = () => {}, onLoaded = () => {},
     ends: id => endsMap().get(id) ?? null,
     // Rows as they come (a replay's later rows, fetcher/replay.mjs): put in like the changes stream's.
     add(list) { let n = 0; for (const a of list) if (put(a)) n++; if (n) onChange(); return n; },
-    changes: (since, t) => out(all().filter(x => x.mod >= since), { kind: 'taps-add', t, since }),
+    changes: (since, t) => out(all().filter(x => x.mod >= since || (x.at ?? 0) >= since), { kind: 'taps-add', t, since }),
     index: t => { const ops = {}; for (const x of rows.values()) if (x.r[1] && x.r[0]) ops[x.r[0]] = x.r[1]; return { kind: 'taps-index', t, groups: GROUPS, ops }; },
     messages: t => ({ kind: 'messages', t, at: messagesAt, messages: messages.map(m => [m.LocationCode, m.FreeText, m.StartDateTime ?? null, m.EndDateTime ?? null, m.Status ?? null]) }),
     stats: () => ({ ...counts, rows: rows.size, days: [...days], words: w.list.length, messages: messages.length, lastChangeAgo: Math.round((Date.now() - lastChange) / 1000), deleted: deletedStops.size }),

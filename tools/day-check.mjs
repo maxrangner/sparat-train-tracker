@@ -415,6 +415,9 @@ try {
   const small = await page.evaluate(() => { const d = document.getElementById('day').getBoundingClientRect(), v = s => getComputedStyle(document.querySelector(s)).visibility;
     return { compact: window.__day.state().compact, h: Math.round(d.height), sheet: v('#sheet'), chips: v('#chips') }; });
   expect(small.compact && small.h <= 80 && small.sheet === 'hidden' && small.chips === 'hidden', `playing, compact: ${JSON.stringify(small)}`);
+  // (measured once the moment's file is there: waiting for it the clock holds, and on a busy PC that read as slow;
+  // the code review of 2026-11-28)
+  await until(page, () => !window.__day.state().waiting, 8000);
   const a = (await day()).T; await sleep(2000); const b = (await day()).T;
   expect(b - a > 1000 && b - a < 4000, `×1 moved ${Math.round((b - a) / 100) / 10} s in 2 s`);
   await clickPlay();
@@ -480,6 +483,18 @@ try {
   const thumb = await page.evaluate(() => ({ f: Number(getComputedStyle(document.querySelector('.scale')).getPropertyValue('--f')), z: window.__map.getZoom(), min: window.__map.getMinZoom() }));
   const want = (thumb.z - thumb.min) / (11 - thumb.min) * 0.5;
   expect(Math.abs(thumb.f - want) < 0.02, `the thumb didn't follow a zoom by other means (${thumb.f}, wanted ${want.toFixed(3)})`);
+  // a plain press on the thumb leaves the map where it is, and a tilt made with two fingers below the tilt part is kept
+  // (the code review of 2026-11-28; Max, "Fix all", TODO 78d)
+  await page.evaluate(() => window.__map.jumpTo({ pitch: 40 }));
+  await sleep(300);
+  const tb = await page.evaluate(() => { const r = document.querySelector('.scale-thumb').getBoundingClientRect(); return { x: r.x + r.width / 2, y: r.y + r.height / 2 }; });
+  const z0 = (await camera()).z;
+  await page.mouse.click(tb.x, tb.y);
+  await sleep(600);
+  const pressed = await camera();
+  expect(Math.abs(pressed.z - z0) < 0.05, `a press on the slider's thumb zoomed the map (${z0.toFixed(2)} -> ${pressed.z.toFixed(2)})`);
+  expect(Math.abs(pressed.p - 40) < 1, `a press on the slider below its tilt part flattened a two-finger tilt (40° -> ${pressed.p.toFixed(0)}°)`);
+  await page.evaluate(() => window.__map.jumpTo({ pitch: 0 }));
   // a followed train stays where it is held while the slider zooms (on its focus: src/map.js window.__followFocus)
   const fol = await page.evaluate(() => window.__trains.reports().filter(r => !r.gone && (r.speed ?? 0) > 20).map(r => r.id));
   const offFocus = id => page.evaluate((id) => {

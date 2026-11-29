@@ -375,7 +375,8 @@ peek = createPeek({ box: mapEl, stationAt: (x, y) => map.stationAt(x, y), load: 
   blocked: () => Boolean(shop?.running) });
 // The shop window (src/shop-window.js; Settings → Shop window).
 shop = createShopWindow({ map, enabled: () => settings.shopWindow,
-  busy: () => stack.level > 0 || stack.searching || nav.shown || day.busy,
+  // (any page up counts, a train's card collapsed low too: it toured off and unfollowed a followed train; Max, 2026-11-28, "Fix all" on the code review's questions (TODO 78))
+  busy: () => stack.level > 0 || stack.top() !== 'home' || stack.searching || nav.shown || day.busy,
   trains() {
     const said = new Map(speedLog.moving(now()));
     return frame.all.filter(x => !x.stale).map(x => ({ id: x.id, number: trains.get(x.id)?.number ?? '', brand: x.brand, lon: x.lon, lat: x.lat,

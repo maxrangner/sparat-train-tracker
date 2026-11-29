@@ -32,7 +32,7 @@ const git = (...a) => execFileSync('git', a, { encoding: 'utf8' }).trim();
 const ver = tag => tag.slice(1).split('.').map(Number);
 const newer = (a, b) => { const x = ver(a), y = ver(b); for (let i = 0; i < 3; i++) if (x[i] !== y[i]) return x[i] > y[i]; return false; };
 const tags = git('tag', '--list', 'v*').split('\n').filter(t => /^v\d+\.\d+\.\d+$/.test(t)).sort((a, b) => (newer(a, b) ? 1 : -1));
-if (!tags.length) { console.log('format-read-check: no version tag: skipped'); process.exit(0); }
+if (!tags.length) { console.log('format-read-check: no version tag: skipped'); process.exit(3); }   // (3: not checked; tools/check.mjs)
 const from = list.releasedFrom ?? tags.at(-1);
 const released = tags.filter(t => !newer(from, t));
 

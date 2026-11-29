@@ -90,7 +90,11 @@ function stopsOf(route) {
 }
 // The next stop: the first with no actual time that isn't cancelled (a cancelled stop never gets one, so every
 // stop after it stayed "not passed": 1141 on 13 Nov, Ronneby cancelled, Max's note). -1: arrived.
-const nextOf = stops => stops.findIndex(s => { const m = s.dep ?? s.arr; return !m.actual && !m.canceled; });
+// A stop's moment: its departure, but its arrival where only the departure is cancelled (a train cut short ends there:
+// Trafikverket cancels the departure there, not the arrival; 35 such stops in the 17, 21 and 24 Nov routes, 1373 at
+// Malmö C on 17 Nov. It was taken for a cancelled stop: "Arrived" on the way there, the stop crossed out; the code review of 2026-11-28).
+const momentOf = s => (s.dep?.canceled && s.arr && !s.arr.canceled ? s.arr : s.dep ?? s.arr);
+const nextOf = stops => stops.findIndex(s => { const m = momentOf(s); return !m.actual && !m.canceled; });
 // Standing at stop s: arrived there, not left.
 const standing = s => Boolean(s?.arr?.actual && s.dep && !s.dep.actual);
 // The lateness the route tells (a train not on the map): the last actual time against its plan.
@@ -339,10 +343,10 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
       }
     }
     if (nextIdx === -1) {   // arrived
-      const end = stops.at(-1), x = end.arr ?? end.dep;
+      const end = stops.findLast(s => !momentOf(s).canceled) ?? stops.at(-1), x = end.arr ?? end.dep;
       return { tiles: lateTile + `<div class="cd-stop tile"><b>${t('arrived')}</b><small><span>${esc(stationName(end.station))} ${time(x.actual)}</span></small></div>`, list: '', trip: '' };
     }
-    const ahead = stops.map((s, i) => ({ s, i })).filter(({ s, i }) => i >= nextIdx && !(s.dep ?? s.arr).canceled);
+    const ahead = stops.map((s, i) => ({ s, i })).filter(({ s, i }) => i >= nextIdx && !momentOf(s).canceled);
     if (!ahead.length) return { tiles: lateTile, list: '', trip: '' };
     if (!ahead.some(a => a.s.station === target)) target = null;   // passed (or gone): back to the end station
     const goal = ahead.find(a => a.s.station === target) ?? ahead.at(-1);
@@ -539,12 +543,12 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
     // stops, they are named: "(Göteborg C)", "(from Alingsås)", "(Herrljunga, Vårgårda +3)". Only on the full card, in
     // Läget (notesBox): the problems and the cancelled stops are its warnings (red), the rest its notes. A note named by
     // its stops (not a stretch "from" or "until") is also put under each of them in the stop list (atStop).
-    const cancelled = stops.filter(s => (s.dep ?? s.arr).canceled).map(s => stationName(s.station));
+    const cancelled = stops.filter(s => momentOf(s).canceled).map(s => stationName(s.station));
     const warn = [], notes = [], atStop = new Map();   // atStop: stop index -> [{ text, problem }]
     // ahead: a warning that still matters, at a stop not yet passed (as the compact card's red line said until
     // 2026-11-25); the red "!" by "More" is for these only (counting passed stops it was on 51 of 64 trains with a sign)
     const next = nextOf(stops);
-    let ahead = next !== -1 && stops.some((s, i) => i >= next && (s.dep ?? s.arr).canceled);
+    let ahead = next !== -1 && stops.some((s, i) => i >= next && momentOf(s).canceled);
     for (const kind of ['problems', 'notes']) {
       const at = new Map();   // text -> indices of the stops it is given at
       stops.forEach((s, i) => {
@@ -592,7 +596,7 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
     }
     const rows = stops.map((s, i) => {
       const a = s.arr, d = s.dep;
-      const main = d ?? a;
+      const main = momentOf(s);
       const seen = main.actual ?? main.estimated;
       const state = main.canceled ? 'canceled' : i < nextIdx || nextIdx === -1 ? 'passed' : i === nextIdx ? 'next' : '';
       const m = seen && main.planned ? Math.round((seen - main.planned) / 60000) : null;
@@ -609,7 +613,9 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
       // (showGlance; Max, 2026-11-15: "Nu · nästa station X" said nothing new).
       const now = i === nextIdx && i > 0 && !between ? nowLine : '';
       // (a note of Trafikverket's about particular stops also under each of them: "Ingen påstigning" at Mora C)
-      const said = (atStop.get(i) ?? []).map(n => `<small class="tl-note${n.problem ? ' problem' : ''}">${esc(n.text)}</small>`).join('');
+      // (a train cut short: its departure here cancelled, its arrival not: "Trip ends here" under the name, in red; Max, 2026-11-28, "Fix all" on the code review's questions (TODO 78))
+      const endsHere = d?.canceled && !main.canceled ? `<small class="tl-note problem">${t('tripEndsHere')}</small>` : '';
+      const said = endsHere + (atStop.get(i) ?? []).map(n => `<small class="tl-note${n.problem ? ' problem' : ''}">${esc(n.text)}</small>`).join('');
       return now + (goneAt.get(i) ?? '') + `<div class="tl-row ${state}" data-sig="${esc(s.station)}"><span class="tl-time">${time(main.planned)}${offText}</span>` +
         `<span class="tl-node">${dot}</span><span class="tl-name">${esc(stationName(s.station))}${dwell}${said}</span>` +
         `<span class="tl-trk">${esc(d?.track || a?.track || '')}</span></div>` +

@@ -14,7 +14,7 @@ import { filesTapAsker } from '../src/files-source.js';
 import { groupOf, BOARD_BACK_MS } from '../src/tap-files.js';
 
 const file = existsSync('data/measure') && readdirSync('data/measure').filter(n => /^day-.*\.json$/.test(n)).sort().at(-1);
-if (!file) { console.log('board-check: no saved day (data/measure/day-*.json): skipped'); process.exit(0); }
+if (!file) { console.log('board-check: no saved day (data/measure/day-*.json): skipped'); process.exit(3); }   // (3: not checked; tools/check.mjs)
 const raw = JSON.parse(readFileSync(`data/measure/${file}`, 'utf8')).filter(a => a.AdvertisedTimeAtLocation && a.LocationSignature);
 const day = file.slice(4, 14);
 const days = [...new Set(raw.map(a => (a.ScheduledDepartureDateTime ?? '').slice(0, 10)))];

@@ -11,7 +11,7 @@ import { join, relative } from 'node:path';
 import { tmpdir } from 'node:os';
 
 const bash = spawnSync('bash', ['-c', 'command -v tar sha256sum cmp >/dev/null && echo ok'], { encoding: 'utf8' });
-if (bash.status !== 0 || !bash.stdout.includes('ok')) { console.log('linux-update-check: no bash with tar, sha256sum and cmp here: skipped'); process.exit(0); }
+if (bash.status !== 0 || !bash.stdout.includes('ok')) { console.log('linux-update-check: no bash with tar, sha256sum and cmp here: skipped'); process.exit(3); }   // (3: not checked; tools/check.mjs)
 const posix = p => p.replaceAll('\\', '/').replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`);
 
 const T = join(tmpdir(), `sparat-update-check-${process.pid}`);

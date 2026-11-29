@@ -169,9 +169,10 @@ function historyTick(t) {
       const file = buildHistory(historyAt, trains);
       shelf.put('history', historyAt * HISTORY_MS, file);
       daySums.set(historyAt, historyCounts(file.trains));
-      for (const s of daySums.keys()) if (historyUntil(s * HISTORY_MS) < t) daySums.delete(s);
-      shelf.put('daysum', t, buildDaySum(t, daySums));
     }
+    // (the overview with every slot's end, also one without trains: it says the history goes on; lateKinds watches it)
+    for (const s of daySums.keys()) if (historyUntil(s * HISTORY_MS) < t) daySums.delete(s);
+    shelf.put('daysum', t, buildDaySum(t, daySums));
   }
   historyAt = slot;
   state.sampleHistory(t, endsOf);
