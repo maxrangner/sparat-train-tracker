@@ -22,7 +22,7 @@ const RECORDINGS = ['2026-11-13T04-00-00-000Z', '2026-11-13T10-30-00-013Z', '202
   '2026-11-17T15-00-00-001Z', '2026-11-18T14-01-14-329Z', '2026-11-19T10-30-00-013Z', '2026-11-19T22-28-02-750Z',
   '2026-11-21T12-38-00-336Z', '2026-11-24T18-16-04-654Z', '2026-11-24T20-13-23-163Z', '2026-11-28T08-16-23-004Z',
   '2026-11-29T09-10-39-067Z'];
-const FAR_M = 2000, MAX_WRONG = 15;
+const FAR_M = 2000, MAX_WRONG = 12;
 const GUARD = ['Söö>Nr', 'Nr>Söö', 'Cst>Nr', 'Nr>Cst'];   // Södertälje syd / Stockholm C <-> Norrköping C: via Katrineholm
 
 const files = RECORDINGS.map(n => `data/routes-${n}.jsonl`).filter(existsSync);
