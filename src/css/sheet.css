@@ -177,6 +177,8 @@
      search bar is also hit by the search bars shadow". Stepped aside, under it again at once, as the card grows over
      them) */
   html:not(.chips-off) #chips { z-index: 7; }
+  /* (☰'s menu sliding away as they fade back in: under it until it is gone, src/nav-menu.js; over it they cut its card) */
+  html.nav-closing #chips { z-index: 5; }
   /* (stepped aside: a page, the search or ☰'s menu open) */
   .chips-off #chips { opacity: 0; visibility: hidden; pointer-events: none; transition: transform calc(var(--t-glide) * var(--mk, 1)) var(--ez), top calc(var(--t-glide) * var(--mk, 1)) var(--ez), opacity .18s, visibility 0s .18s; }
 
@@ -187,7 +189,7 @@
     #sheet-grip { display: none; }
     /* (the chips under the search box at rest; in a chip's card the box keeps its search field, the chips under it) */
     #chips { left: calc(var(--sheet-inset) + env(safe-area-inset-left, 0px)); right: auto; max-width: var(--sheet-w); bottom: auto; transform: none; top: calc(var(--sheet-shown, 72px) + 20px + env(safe-area-inset-top, 0px));
-      transition: top calc(var(--t-glide) * var(--mk, 1)) var(--ez), opacity .18s, visibility 0s; }
+      transition: top calc(var(--t-glide) * var(--mk, 1)) var(--ez), opacity .18s var(--ez-back), visibility 0s; }
     #sheet[data-root] .sh-head { height: calc(var(--head-h) + var(--chips-row)); }
     #sheet[data-root] .sh-search { bottom: auto; height: var(--head-h); opacity: 1; pointer-events: auto; transform: none; visibility: visible; transition: opacity .2s, transform .28s var(--ez); }
     /* (always under the box, also while they fade as the card closes: back at the head's top they lay over the search

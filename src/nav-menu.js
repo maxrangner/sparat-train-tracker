@@ -51,6 +51,8 @@ export function createNavMenu({ stack, mapEl, onDay, onState = () => {} }) {
     // (opening, not placed yet: not shown, where it was, until it slides out from its place once the sheet stands)
     navEl.style.visibility = next === 'opening' && !placed ? 'hidden' : '';
     if (next === 'closed' || next === 'open') navEl.getAnimations().forEach(x => x.cancel());
+    // (sliding away: the start chips already fade back in, under it: src/css/sheet.css .nav-closing)
+    document.documentElement.classList.toggle('nav-closing', next === 'closing');
     onState();
   }
   function place() {
@@ -216,6 +218,9 @@ export function createNavMenu({ stack, mapEl, onDay, onState = () => {} }) {
     // it; they came over it and then went under it at once: Max, 2026-11-28, "When clicking back from 'om spårat' or
     // settings or filter ... The pills show on top of menu but then pops below")
     get returning() { return state === 'parked' && !navEl.hidden; },
+    // What keeps the start chips aside: the menu coming out, out, or back on Home waiting to come out again; not as it
+    // slides away (Max, 2026-11-29: "have the pills start fading in at the same time as menu is sliding away")
+    get holding() { return state === 'opening' || state === 'open' || (state === 'parked' && !navEl.hidden); },
     open, close, toggle, reopenOnHome,
     // A map tap: everything goes, the menu too, and Home doesn't open it again (only ‹ goes back to it; Max, 2026-11-28:
     // "When filter or settings or about is open and you click the map, all should be dismissed, including menu. Only
