@@ -1,7 +1,7 @@
 // Everything that talks to Trafikverket lives here (and in trains-source.js, which uses it).
 // Plain JavaScript that runs in the page and in Node: the fetcher (fetcher/) uses these same queries for the public
 // version, so the page and the fetcher ask Trafikverket the same things.
-import { joinPieces, tripsOf, NUMBER_FIELDS } from './trip.js';
+import { joinPieces, tripsOf, planChanges, NUMBER_FIELDS } from './trip.js';
 import { swedishDay, addDays, midnightOf } from './clock.js';
 
 const API = 'https://api.trafikinfo.trafikverket.se/v2/data.json';
@@ -247,8 +247,10 @@ export function passingsOf(rows) {
 export const ROUTE_FIELDS = ['OperationalTrainNumber', 'LocationSignature', 'ActivityType', 'Advertised', 'AdvertisedTimeAtLocation',
   'EstimatedTimeAtLocation', 'TimeAtLocation', 'Canceled', 'Deleted', 'TrackAtLocation', 'FromLocation', 'ToLocation',
   'ProductInformation', 'Deviation', 'OtherInformation', 'Booking', 'Service', 'TrainComposition'];
+// Deleted rows too (includedeletedobjects, 2026-11-28, TODO 77): a stop taken out of the plan says the trip runs
+// another way (src/trip.js planChanges); joinPieces leaves them out of the stops.
 export const routeQuery = (field, value, day) =>
-  `<QUERY objecttype="TrainAnnouncement" namespace="rail.trafficinfo" schemaversion="1.9" orderby="AdvertisedTimeAtLocation">` +
+  `<QUERY objecttype="TrainAnnouncement" namespace="rail.trafficinfo" schemaversion="1.9" includedeletedobjects="true" orderby="AdvertisedTimeAtLocation">` +
   `<FILTER><EQ name="${field}" value="${value}"/><EQ name="ScheduledDepartureDateTime" value="${day}"/></FILTER>` +
   ROUTE_FIELDS.map(f => `<INCLUDE>${f}</INCLUDE>`).join('') + `</QUERY>`;
 // A replay answers the route question itself (src/replay-source.js, from data/routes-<name>.jsonl saved by
@@ -272,8 +274,9 @@ export async function fetchRoute(operationalNumber, departureDate, number = null
     asOf = r.asOf ?? asOf;
     return r;
   };
-  if (publicNumber) trip = joinPieces((await askRoute('number', 'AdvertisedTrainIdent', publicNumber)).TrainAnnouncement ?? [], operationalNumber);
-  if (!trip) trip = joinPieces((await askRoute('train', 'OperationalTrainNumber', operationalNumber)).TrainAnnouncement ?? [], operationalNumber);
+  let all = [];
+  if (publicNumber) trip = joinPieces(all = (await askRoute('number', 'AdvertisedTrainIdent', publicNumber)).TrainAnnouncement ?? [], operationalNumber);
+  if (!trip) trip = joinPieces(all = (await askRoute('train', 'OperationalTrainNumber', operationalNumber)).TrainAnnouncement ?? [], operationalNumber);
   const texts = list => (list ?? []).map(x => x.Description).filter(Boolean);
   const rows = trip?.rows ?? [];
   return {
@@ -281,6 +284,9 @@ export async function fetchRoute(operationalNumber, departureDate, number = null
     to: trip?.to ?? null,
     product: rows.find(a => a.ProductInformation?.[0])?.ProductInformation[0].Description ?? null,
     pieces: trip?.pieces ?? 1,
+    ops: trip?.ops ?? [],   // the trip's internal numbers, in trip order
+    // What Trafikverket took out of its plan: { gone, old, retimed } or null (src/trip.js planChanges)
+    changed: planChanges(all, trip),
     asOf,   // from files: when they were made (null: asked Trafikverket now)
     stops: rows.map(a => ({
       station: a.LocationSignature,

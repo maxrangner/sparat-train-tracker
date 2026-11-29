@@ -142,6 +142,11 @@ for (const tz of [null, 'UTC', 'America/New_York']) {
   const summer = ticksFor(Z('2026-07-01T10:00:00Z'), Z('2026-07-02T10:00:00Z'), 300, words);
   const at = summer.ticks.find(t => t.kind === 'today');
   ok(at && Math.abs(at.x - (Z('2026-07-01T22:00:00Z') - Z('2026-07-01T10:00:00Z')) / 864e5 * 300) < 0.01, `summer time: "Idag" at Swedish midnight (${at?.x.toFixed(1)} px)`);
+  // (Max, 2026-11-28: midnight just after the ribbon's start printed "Igår" on "Idag"; just before "nu" the same)
+  const early = ticksFor(Z('2026-11-26T22:40:00Z'), Z('2026-11-27T18:20:00Z'), 300, words);
+  ok(early.midnight !== null && !show(early).includes('Igår') && show(early).startsWith('Idag'), `midnight just after the start: ${show(early)} (no "Igår" on "Idag")`);
+  const late = ticksFor(Z('2026-11-26T00:30:00Z'), Z('2026-11-26T23:40:00Z'), 300, words);
+  ok(late.midnight !== null && late.midnight > 280 && !show(late).includes('Idag') && show(late).startsWith('Igår') && show(late).endsWith('nu'), `midnight just before now: ${show(late)}, its line at ${late.midnight?.toFixed(1)} px`);
 }
 
 // ---------- 3. the page's reader ----------

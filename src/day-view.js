@@ -27,7 +27,11 @@
 //   day.setSpeed(i) (SPEEDS[i]); day.compact: the bar in its compact stage (onCompact(on) when it changes)
 //   day.tick(ts) each frame: moves the moment on while playing; true when it moved
 //   day.at(T, near) the trains at T (src/day-trains.js at; near(lon, lat): only those are routed along the rails)
-//   day.trail(): the picked train's trip so far as lines [[lon, lat], ...] (the same array while unchanged), or null
+//   day.trail(): the picked train's trip so far as lines [[lon, lat], ...] (the same array while unchanged), or null;
+//   day.trailHead(): its last piece up to the train, new each frame ([[lon, lat], ...] or null)
+//   day.station(st) / day.hideStation() / day.stationShown: a station's bubble (its name, its board live only)
+//   day.trails / day.tailMs() / day.tailOf(id, L): trails behind the moving trains (the bar's button; drawn by
+//   src/frame.js, src/map.js setTails)
 //   day.bubble(ids, picked) / day.hideBubble() / day.placeBubble(place) / day.picked: the small bubble by a tapped
 //   train (picked: that train is ringed and its bubble has Follow); place(hold, lon, lat, w, h): src/map.js labelAt
 import { createDayTrains } from './day-trains.js';
@@ -41,6 +45,7 @@ import { esc } from './html.js';
 import { ticksFor } from './day-ticks.js';
 import { ms, reduceMotion } from './motion.js';
 import { isWide, onWideChange } from './layout.js';
+import { settings, setSetting } from './settings.js';
 
 // The play speeds: real time, then ten minutes a minute, an hour a minute, three hours a minute, ten hours a minute.
 export const SPEEDS = [1, 10, 60, 180, 600];
@@ -51,6 +56,14 @@ const RETRY_MS = 30000;               // a slot just finished whose file isn't t
 const FRESH_MS = 8 * 60000;           // ... for this long after its end (the fetcher writes it, then uploads it)
 const AHEAD_S = 25;                   // a play fetches the slots it reaches within this many seconds
 const TRAIL_MS = 200;                 // the picked train's line worked out again at most this often
+// Trails (Max, 2026-11-28: "Give all moving trains a little trail that fades out after a while"; "this has to be tuned,
+// and should look good at all speeds"): as long as the speed chosen plays in TAIL_WATCH_S seconds of watching, at least
+// TAIL_MIN_MS and at most TAIL_MAX_MS of the trains' time (×1, ×10: 2 min; ×60: 4; ×180: 12; ×600: 40). Paused, the
+// length of the speed chosen. A train that went less than TAIL_MIN_M in it gets none (standing).
+const TAIL_WATCH_S = 4;
+const TAIL_MIN_MS = 2 * 60000;
+const TAIL_MAX_MS = 40 * 60000;
+const TAIL_MIN_M = 50;
 
 export function createDayView({ history, overview = async () => null, stationName = sig => sig, now, delay, net, onMode = () => {}, onClose = () => {}, onPick = () => {}, onGone = () => {}, onCompact = () => {}, canCompact = () => true }) {
   const root = document.documentElement;
@@ -68,7 +81,8 @@ export function createDayView({ history, overview = async () => null, stationNam
   el.setAttribute('role', 'group');
   el.innerHTML = '<div class="day-row"><button type="button" class="day-play"></button>' +
     `<input type="range" class="day-speed" min="0" max="${SPEEDS.length - 1}" step="1" value="${FIRST_SPEED}"><output class="day-rate"></output>` +
-    `<i class="day-grow"></i><button type="button" class="day-x">${icon('close', 18)}</button></div>` +
+    `<i class="day-grow"></i><button type="button" class="day-trails" aria-pressed="false">${icon('trail', 16)}<span></span></button>` +
+    `<button type="button" class="day-x">${icon('close', 18)}</button></div>` +
     '<div class="day-track-row"><div class="day-track" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100"><canvas></canvas><b class="day-handle"></b></div>' +
     '<button type="button" class="day-live"><i></i><span></span></button></div><div class="day-ticks"></div>' +
     // the compact stage while it plays (Max, 2026-11-27: "Needs a compact view stage. Most compact can remove search, and
@@ -80,11 +94,13 @@ export function createDayView({ history, overview = async () => null, stationNam
   const ticksEl = el.querySelector('.day-ticks'), liveBtn = el.querySelector('.day-live');
   const miniPlay = el.querySelector('.day-mini-play'), miniTrack = el.querySelector('.day-mini-track');
   const playBtn = el.querySelector('.day-row .day-play'), speedEl = el.querySelector('.day-speed'), rateEl = el.querySelector('.day-rate');
+  const trailsBtn = el.querySelector('.day-trails');
   const clock = Object.assign(document.createElement('div'), { id: 'day-clock', hidden: true });
   clock.setAttribute('aria-live', 'polite');
   const frameEl = Object.assign(document.createElement('div'), { id: 'day-frame', hidden: true });
-  const bubbleEl = Object.assign(document.createElement('div'), { id: 'day-bubble', hidden: true });
-  document.body.append(frameEl, clock, el, bubbleEl);
+  const bubbleEl = Object.assign(document.createElement('div'), { id: 'day-bubble', className: 'day-bubble', hidden: true });
+  const stationEl = Object.assign(document.createElement('div'), { id: 'day-station', className: 'day-bubble', hidden: true });
+  document.body.append(frameEl, clock, el, bubbleEl, stationEl);
 
   // ---------- the time line ----------
   const edge = () => now() - delay;                                     // the live map's moment
@@ -182,7 +198,7 @@ export function createDayView({ history, overview = async () => null, stationNam
     frameEl.hidden = !past;
     clock.hidden = !past;
     const pick = picked;   // (back to live: the train picked then, src/day.js follows it on live if it is there)
-    if (!past) hideBubble();
+    if (!past) { hideBubble(); hideStation(); }
     if (was !== past) onMode(past, pick);
   }
   function seek(at, { keep = false } = {}) {
@@ -328,6 +344,8 @@ export function createDayView({ history, overview = async () => null, stationNam
     if (rateEl.textContent !== word) rateEl.textContent = word;
     speedEl.setAttribute('aria-valuetext', word);
     speedEl.style.setProperty('--f', String(speed / (SPEEDS.length - 1)));
+    const tr = String(settings.dayTrails);
+    if (trailsBtn.getAttribute('aria-pressed') !== tr) { trailsBtn.setAttribute('aria-pressed', tr); trailsBtn.classList.toggle('on', settings.dayTrails); }
     liveBtn.classList.toggle('on', T === null);
     liveBtn.setAttribute('aria-pressed', String(T === null));
     showClock();
@@ -344,6 +362,8 @@ export function createDayView({ history, overview = async () => null, stationNam
     speedEl.setAttribute('aria-label', t('daySpeed'));
     delete playBtn.dataset.on;   // (its name again in the new language)
     liveBtn.lastElementChild.textContent = t('dayLive');
+    trailsBtn.lastElementChild.textContent = t('dayTrails');
+    trailsBtn.setAttribute('aria-label', t('dayTrailsAria'));
     liveBtn.setAttribute('aria-label', t('dayBackLive'));
     draw();
   }
@@ -376,6 +396,7 @@ export function createDayView({ history, overview = async () => null, stationNam
   el.querySelector('.day-mini').addEventListener('click', (e) => { e.stopPropagation(); setCompact(false); });
   speedEl.addEventListener('input', () => setSpeed(Number(speedEl.value)));
   liveBtn.addEventListener('click', (e) => { e.stopPropagation(); live(); });
+  trailsBtn.addEventListener('click', (e) => { e.stopPropagation(); setSetting('dayTrails', !settings.dayTrails); draw(); });
   el.querySelector('.day-x').addEventListener('click', (e) => { e.stopPropagation(); close(); });
   // (the ribbon is over the map: its touches are its own)
   for (const type of ['pointerdown', 'wheel', 'touchstart']) el.addEventListener(type, e => e.stopPropagation(), { passive: true });
@@ -440,21 +461,28 @@ export function createDayView({ history, overview = async () => null, stationNam
   const walking = () => Boolean(picked && walk && (!walk.done || forwardGap() !== null));
   // The line for the map: worked out again when its files change, else at most every TRAIL_MS (the line's end follows
   // the train); null while its earlier slots come, or when no train is picked.
-  let trailKey = null, trailLines = null, trailAt = 0;
+  // Up to the train's last point only: worked out again when it passes a point (or the files change, or a way was left
+  // straight for want of time: then at most every TRAIL_MS); its last piece up to the train is trailHead(), every frame
+  // (Max, 2026-11-28: it "fills in in large sections leaving gaps behind the trains rythimcally").
+  let trailKey = null, trailLines = null, trailAt = 0, trailShown = null, trailShownFor = null;
   function trail() {
-    if (!picked || T === null || !day || walking()) { trailKey = null; trailLines = null; return null; }
-    // (worked out again only when the train, its files or the moment changed, at most every TRAIL_MS; paused, the same
-    // line, not a new one 5 times a second; shown only with every piece along the rails, not straight first: the code
-    // review of 2026-11-28)
-    const key = `${picked}|${day.slots.length}|${T}`, now = performance.now();
-    if (key === trailKey && trailLines?.complete !== false) return trailLines;
-    if (trailKey !== null && now - trailAt < TRAIL_MS) return trailLines?.complete === false ? null : trailLines;
-    trailKey = key; trailAt = now;
-    const lines = day.trailOf(picked, T, { budgetMs: 6 });
-    if (lines.complete === false && !(trailLines?.complete)) { trailLines = lines; return null; }
-    trailLines = lines;
-    return lines.complete === false ? null : lines;
+    if (!picked || T === null || !day || walking()) { trailKey = null; trailLines = null; trailShown = null; return null; }
+    const upTo = day.pointBefore(picked, T);
+    if (upTo === null) { trailKey = null; trailLines = null; trailShown = null; return null; }
+    const key = `${picked}|${day.slots.length}|${upTo}`, now = performance.now();
+    if (!(key === trailKey && (!trailLines?.partial || now - trailAt < TRAIL_MS))) {
+      trailKey = key; trailAt = now;
+      trailLines = day.trailOf(picked, upTo, { budgetMs: 6 });
+      // (shown only with every piece along the rails, not straight first: while a way waits, this train's last whole
+      // line stays, or none; the code review of 2026-11-28)
+      if (!trailLines.partial) trailShown = trailLines;
+      else if (trailShown && trailShownFor !== picked) trailShown = null;
+      trailShownFor = picked;
+    }
+    return trailShown;
   }
+  // The trail's last piece, from the train's last point to where it is drawn now: [[lon, lat], ...] or null.
+  const trailHead = () => (picked && T !== null && day && !walking() && trailShown ? day.headOf(picked, T) : null);
   function hideBubble() { bubbleIds = null; picked = null; walk = null; bubbleEl.hidden = true; hold.held = null; }
   bubbleEl.addEventListener('click', (e) => {
     e.stopPropagation();
@@ -469,25 +497,49 @@ export function createDayView({ history, overview = async () => null, stationNam
   let lastPlace = null;
   function placeBubble(place = lastPlace) {
     lastPlace = place;
+    if (station && T !== null && place) {
+      place(stationHold, station.lon, station.lat, station.w, station.h, false);
+      put(stationEl, stationHold, station.w);
+    }
     if (!bubbleIds || T === null || !place) return;
     const p = day.placeOf(bubbleIds[0], T);
     if (!p) { const was = picked; hideBubble(); if (was) onGone(); return; }
     if (bubbleFor !== Math.floor(T / 60000)) bubble(bubbleAll, picked);
     if (bubbleW === null) { bubbleW = bubbleEl.offsetWidth; bubbleH = bubbleEl.offsetHeight; }
-    const was = hold.side;
     place(hold, p.lon, p.lat, bubbleW, bubbleH);
-    if (hold.side !== was || !bubbleEl.classList.contains(`s-${hold.side}`)) {
-      bubbleEl.classList.remove('s-down', 's-up', 's-right', 's-left');
-      bubbleEl.classList.add(`s-${hold.side}`);
-    }
-    const { x, y } = hold.held, across = hold.side === 'down' || hold.side === 'up';
-    const left = across ? Math.max(8, Math.min(innerWidth - bubbleW - 8, x)) : x;
-    bubbleEl.style.transform = `translate(${left}px, ${y}px)`;
-    // its arrow at the train: across, where the train is along it; beside, at its middle
-    const ax = across ? Math.round(Math.max(14, Math.min(bubbleW - 14, x + bubbleW / 2 - left))) : null;
-    const axText = ax === null ? '' : `${ax}px`;
-    if (bubbleEl.style.getPropertyValue('--ax') !== axText) { if (ax === null) bubbleEl.style.removeProperty('--ax'); else bubbleEl.style.setProperty('--ax', axText); }
+    put(bubbleEl, hold, bubbleW);
   }
+  // A bubble (el, w wide) where its hold says, its arrow on that side.
+  function put(bel, h, w) {
+    if (!bel.classList.contains(`s-${h.side}`)) {
+      bel.classList.remove('s-down', 's-up', 's-right', 's-left');
+      bel.classList.add(`s-${h.side}`);
+    }
+    const { x, y } = h.held, across = h.side === 'down' || h.side === 'up';
+    const left = across ? Math.max(8, Math.min(innerWidth - w - 8, x)) : x;
+    bel.style.transform = `translate(${left}px, ${y}px)`;
+    // its arrow at the train: across, where the train is along it; beside, at its middle
+    const ax = across ? Math.round(Math.max(14, Math.min(w - 14, x + w / 2 - left))) : null;
+    const axText = ax === null ? '' : `${ax}px`;
+    if (bel.style.getPropertyValue('--ax') !== axText) { if (ax === null) bel.style.removeProperty('--ax'); else bel.style.setProperty('--ax', axText); }
+  }
+
+  // ---------- a station tapped at an earlier moment ----------
+  // Its name and that its board is for live only, in a bubble by it like a train's, instead of its page (Max,
+  // 2026-11-28: the "Only live" page had "no way back from this screen except dismissing the train you have"). The
+  // picked train, its bubble and the following stay. st: { name, lon, lat } (where its ring is drawn) or null.
+  let station = null;
+  const stationHold = { side: 'down', sideAt: 0, held: null };
+  function showStation(st) {
+    if (!day || T === null || !st || st.lon === null || st.lon === undefined) { hideStation(); return; }
+    stationEl.innerHTML = `<div class="db-ends">${esc(st.name ?? '')}</div><small>${esc(t('dayBoardLive'))}</small>`;
+    stationEl.hidden = false;
+    station = { sig: st.sig, lon: st.lon, lat: st.lat, w: stationEl.offsetWidth, h: stationEl.offsetHeight };
+    stationHold.held = null;
+    placeBubble();
+  }
+  function hideStation() { station = null; stationEl.hidden = true; stationHold.held = null; }
+  for (const type of ['pointerdown', 'wheel', 'touchstart']) stationEl.addEventListener(type, e => e.stopPropagation(), { passive: true });
 
   // ---------- open and close ----------
   function open() {
@@ -515,7 +567,13 @@ export function createDayView({ history, overview = async () => null, stationNam
   }
 
   return {
-    el, open, close, live, seek, play, setSpeed, tick, relabel, draw, bubble, hideBubble, placeBubble, trail,
+    el, open, close, live, seek, play, setSpeed, tick, relabel, draw, bubble, hideBubble, placeBubble, trail, trailHead,
+    station: showStation, hideStation,
+    // Rewind's trails: on (the button in the bar), their length now (ms of the trains' time), a train's
+    get trails() { return Boolean(settings.dayTrails); },
+    tailMs: () => Math.max(TAIL_MIN_MS, Math.min(TAIL_MAX_MS, SPEEDS[speed] * TAIL_WATCH_S * 1000)),
+    tailOf: (id, L) => (day && T !== null ? day.tailOf(id, T, L, TAIL_MIN_M) : null),
+    get stationShown() { return Boolean(station); },
     at: (at, near) => (day ? day.at(at, { near, budgetMs: 6 }) : []),   // (6 ms a frame for new ways along the rails)
     placeOf: id => (day && T !== null ? day.placeOf(id, T) : null),     // (one train at the moment shown)
     get isOpen() { return shown; },

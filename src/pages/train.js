@@ -254,7 +254,8 @@ export function createTrainPages(ctx) {
     info(box, c) {
       const r = trains.get(c.id);
       drawInfo(box, { ...c, t: now() - drawDelay, now: now(), log: speedLog, net: ctx.net(), stationName: stations.name, station: stations.get,
-        path: route.pathOf(c.id), place: frame.byId.get(c.id) ?? null, late: r ? minutesOf(c.id) : null });
+        // (a way not known: no km, share or distance to the next stop worked out on the guessed line; Codex, 2026-11-28)
+        path: route.wayUnknown(c.id)?.legs.length ? null : route.pathOf(c.id), place: frame.byId.get(c.id) ?? null, late: r ? minutesOf(c.id) : null });
     },
     // What a page of the sheet's ideas needs to know about a train: its numbers (and its route, while its card has it).
     trainInfo(id) {
@@ -267,7 +268,7 @@ export function createTrainPages(ctx) {
       const to = panel.openId && !trains.get(panel.openId) ? trains.handedTo(panel.openId) : null;
       if (!to) return;
       const stack = ctx.stack, wasFollowing = map.following, key = `train:${panel.openId}`;
-      if (stack.top() === key) stack.replace(`train:${to}`);
+      if (stack.top() === key) { route.handover(panel.openId, to); stack.replace(`train:${to}`); }
       else stack.close(key);
       if (!wasFollowing && panel.openId === to) { map.unfollow(); panel.setFollowing(false); }
     },

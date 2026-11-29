@@ -25,14 +25,16 @@ export function createFilter() {
       if (set.has(v)) set.delete(v); else set.add(v);
       changed();
     },
-    // one lateness at a time (Home's bar: a colour tapped again lets go); null: none
+    // the lateness colours stack (Max, 2026-11-28: "All filters can stack, like yellow and red"): toggle('late', k)
+    // lights or lets go of one; setLate(null) lets go of them all
     setLate(k) {
       if (chosen.late.size === (k ? 1 : 0) && (!k || chosen.late.has(k))) return;
       chosen.late.clear();
       if (k) chosen.late.add(k);
       changed();
     },
-    get late() { return [...chosen.late][0] ?? null; },
+    // the lit ones, in the bar's order
+    get lates() { return ['ontime', 'some', 'late', 'unknown'].filter(k => chosen.late.has(k)); },
     clear() { chosen.brand.clear(); chosen.kind.clear(); chosen.late.clear(); changed(); },
     // the companies and kinds only (their pill's ×), the lateness kept
     clearCo() { if (!coActive()) return; chosen.brand.clear(); chosen.kind.clear(); changed(); },

@@ -250,6 +250,35 @@ try {
     most = Math.max(most, d);
   }
   expect(steps <= 3 && most <= 2 && flips <= 2, `the bubble of a followed train playing ×10 moved in ${steps} of ${moves.length} frames, at most ${most.toFixed(2)} px; changed sides ${flips} times`);
+  // its line reaches the train in every frame while it plays (Max, 2026-11-28: it "fills in in large sections leaving
+  // gaps behind the trains"; it was worked out 5 times a second: at ×180 up to a kilometre behind)
+  const momentWas = await page.evaluate(() => window.__day.moment);   // (put back after: the checks below are where it was)
+  await page.evaluate(() => { const el = document.querySelector('#day .day-speed'); el.value = '3'; el.dispatchEvent(new Event('input', { bubbles: true })); });
+  await clickPlay();
+  // (and the other moving trains moved on in every frame while the camera follows: Max, 2026-11-28, "When following one
+  // train, other trains moving are often jittery"; they were drawn 30 times a second, standing still every other frame)
+  const { gaps, held: othersHeld, moving } = await page.evaluate(id => new Promise((res) => {
+    const seen = []; const t0 = performance.now(), was = new Map();
+    let held = 0, moving = 0;
+    const f = () => {
+      const d = window.__map.getSource('day-trail')?.serialize?.().data, end = d?.geometry?.coordinates?.at(-1)?.at(-1), x = (window.__last3d ?? []).find(t => t.id === id);
+      if (end && x) seen.push(Math.hypot((end[0] - x.lon) * Math.cos(x.lat * Math.PI / 180), end[1] - x.lat) * 111195);
+      for (const o of window.__last3d ?? []) {
+        if (o.id === id) continue;
+        const p = was.get(o.id);
+        if (p && o.v > 3 && p.T !== window.__day.moment) { moving++; if (p.lon === o.lon && p.lat === o.lat) held++; }
+        was.set(o.id, { lon: o.lon, lat: o.lat, T: window.__day.moment });
+      }
+      if (performance.now() - t0 < 1200) requestAnimationFrame(f); else res({ gaps: seen, held, moving });
+    };
+    requestAnimationFrame(f);
+  }), pick.h.id);
+  await clickPlay();
+  await page.evaluate((t) => { window.__day.seek(t); const el = document.querySelector('#day .day-speed'); el.value = '1'; el.dispatchEvent(new Event('input', { bubbles: true })); }, momentWas);
+  await sleep(800);
+  const gapMost = gaps.length ? Math.max(...gaps) : null;
+  expect(gaps.length >= 10 && gapMost < 20, `the picked train's line playing ×180: its end ${gapMost === null ? 'not seen' : `up to ${Math.round(gapMost)} m`} behind the train over ${gaps.length} frames`);
+  expect(moving >= 20 && othersHeld === 0, `while a train is followed playing ×180, other moving trains stood still in ${othersHeld} of ${moving} frames (none wanted)`);
   // one tap on the map lets it go (its label and line go, the map stops following)
   const emptyAt = await page.evaluate(() => (innerWidth > 600 ? { x: innerWidth - 120, y: innerHeight - 120 } : { x: 30, y: 120 }));
   await page.mouse.click(emptyAt.x, emptyAt.y);
@@ -266,6 +295,73 @@ try {
   await page.keyboard.press('Escape');
   await sleep(200);
   expect(await page.evaluate(() => document.getElementById('day-bubble').hidden && !window.__day.picked && !window.__followFocus?.()), 'Esc did not take the bubble away and let the train go');
+
+  // ---- A station tapped at an earlier moment: its bubble, not its page; the followed train stays (Max, 2026-11-28:
+  // the "Only live" page had "no way back from this screen except dismissing the train you have") ----
+  await page.mouse.click(at2.x, at2.y);
+  await sleep(500);
+  const nameAt = () => page.evaluate(() => {
+    const els = [...document.querySelectorAll('.station-name')].filter((e) => { const r = e.getBoundingClientRect(); return r.width && r.top > 120 && r.bottom < innerHeight - 260 && r.left > 10 && r.right < innerWidth - 10; });
+    const e = els[0], r = e?.getBoundingClientRect();
+    return e ? { sig: e.dataset.sig, name: e.textContent, x: r.left + r.width / 2, y: r.top + r.height / 2 } : null;
+  });
+  let named = await nameAt();
+  if (!named) { await page.evaluate(() => window.__map.zoomTo(13, { duration: 0 })); await sleep(900); named = await nameAt(); }
+  expect(named, 'a station tapped at an earlier moment: no station name on the screen to tap');
+  if (named) {
+    for (let k = 0; k < 2; k++) {   // (twice: the second time as the first)
+      await page.mouse.click(named.x, named.y);
+      await sleep(400);
+      const st = await page.evaluate(() => ({ shown: !document.getElementById('day-station').hidden, text: document.getElementById('day-station').textContent, top: window.__stack.top(),
+        picked: window.__day.picked, following: Boolean(window.__followFocus?.()), train: !document.getElementById('day-bubble').hidden, past: window.__day.past }));
+      expect(st.shown && st.text.includes(named.name) && /live only/.test(st.text) && st.top === 'home' && st.past,
+        `a station tapped at an earlier moment (${k + 1}): ${JSON.stringify(st)} (its bubble with "${named.name}" and "live only" wanted, no page)`);
+      expect(st.picked === pick.h.id && st.following && st.train, `the picked train after a station tap (${k + 1}): ${JSON.stringify(st)} (still picked, followed, its bubble)`);
+      // the bubble clear of the station's name it came from
+      const clearOf = await page.evaluate((sig) => {
+        const b = document.getElementById('day-station').getBoundingClientRect(), n = document.querySelector(`.station-name[data-sig="${sig}"]`)?.getBoundingClientRect();
+        return n ? !(b.left < n.right && b.right > n.left && b.top < n.bottom && b.bottom > n.top) : true;
+      }, named.sig);
+      expect(clearOf, `the station's bubble covers its name (${k + 1})`);
+      // a tap on the map takes the station's bubble away first, the train stays; Esc the same
+      if (k === 0) { await page.mouse.click(emptyAt.x, emptyAt.y); } else { await page.keyboard.press('Escape'); }
+      await sleep(400);
+      const gone = await page.evaluate(() => ({ station: !document.getElementById('day-station').hidden, picked: window.__day.picked, following: Boolean(window.__followFocus?.()) }));
+      expect(!gone.station && gone.picked === pick.h.id && gone.following, `${k === 0 ? 'a tap on the map' : 'Esc'} after a station's bubble: ${JSON.stringify(gone)} (the station's bubble gone, the train kept)`);
+    }
+  }
+  await page.keyboard.press('Escape');
+  await sleep(200);
+
+  // ---- Trails: the bar's button, twice on and off (Max, 2026-11-28: "Give all moving trains a little trail that
+  // fades out after a while"; Rewind only) ----
+  await page.evaluate(p => { window.__day.expand(); window.__map.jumpTo({ center: [p.lon, p.lat], zoom: 9 }); }, pick.p);   // (the whole bar: compact has no button)
+  await sleep(400);
+  const trailsNow = () => page.evaluate(() => ({ pressed: document.querySelector('#day .day-trails').getAttribute('aria-pressed'),
+    tails: window.__map.getSource('day-tails')?.serialize?.().data?.features ?? [], moving: (window.__last3d ?? []).filter(x => x.v > 3).length }));
+  for (let k = 0; k < 2; k++) {
+    await page.click('#day .day-trails');
+    await sleep(700);
+    const on = await trailsNow();
+    const fit = on.tails.every(f => f.geometry.coordinates.length > 1 && ['ontime', 'some', 'late', 'unknown'].includes(f.properties.late));
+    expect(on.pressed === 'true' && on.tails.length >= 3 && fit, `trails on (${k + 1}): button ${on.pressed}, ${on.tails.length} trails for ${on.moving} moving trains`);
+    await page.click('#day .day-trails');
+    await sleep(700);
+    const off = await trailsNow();
+    expect(off.pressed === 'false' && off.tails.length === 0, `trails off (${k + 1}): button ${off.pressed}, ${off.tails.length} trails left`);
+  }
+  // on, then back to live: no trails on the live map; back at an earlier moment they are there again
+  await page.click('#day .day-trails');
+  await sleep(500);
+  await page.evaluate(() => window.__day.live());
+  await sleep(700);
+  const liveTails = await trailsNow();
+  expect(liveTails.tails.length === 0, `trails on the live map: ${liveTails.tails.length} (Rewind only)`);
+  await page.evaluate(t => window.__day.seek(t), pick.p.time);
+  await sleep(900);
+  expect((await trailsNow()).tails.length >= 3, 'trails not back at an earlier moment after live');
+  await page.click('#day .day-trails');
+  await sleep(300);
 
   // ---- The gap: no trains ----
   await page.evaluate(t => window.__day.seek(t), GAP * HISTORY_MS + 7 * 60000);
@@ -286,7 +382,14 @@ try {
   await sleep(500);
   const only = await page.evaluate(() => { const el = document.querySelector('#sheet .pg:last-child .only-live'); return { text: el?.textContent ?? '', top: window.__stack.top() }; });
   expect(/Only live/.test(only.text), `a train's page at an earlier moment: "${only.text}" (${only.top})`);
-  await page.evaluate(() => document.querySelector('#sheet .only-live-go')?.click());
+  // "Stay in Rewind": the page goes, the earlier moment stays (Max, 2026-11-28: "no way back from this screen")
+  await page.evaluate(() => document.querySelector('#sheet .pg:last-child .only-live-stay')?.click());
+  await sleep(800);
+  const stay = await page.evaluate(() => ({ past: window.__day.past, top: window.__stack.top() }));
+  expect(stay.past && stay.top === 'home', `"Stay in Rewind": ${JSON.stringify(stay)} (home at the earlier moment wanted)`);
+  await page.evaluate(id => window.__stack.open(`train:${id}`), liveId);
+  await sleep(500);
+  await page.evaluate(() => document.querySelector('#sheet .pg:last-child .only-live-go')?.click());
   await sleep(800);
   const real = await page.evaluate(() => ({ past: window.__day.past, top: window.__stack.top(), panel: Boolean(document.querySelector('#sheet .pg #panel')) }));
   expect(!real.past && real.top === `train:${liveId}` && real.panel, `"Back to live": ${JSON.stringify(real)}`);

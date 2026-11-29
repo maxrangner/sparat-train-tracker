@@ -51,7 +51,8 @@ try {
       newTrip: Boolean(home.querySelector('[data-saved="trips"] + .rows [data-go="newtrip"]')) };
   });
   const s0 = await saved();
-  ok(s0.lab === 'Saved' && s0.newTrip && !s0.heads.includes('trains') && !s0.heads.includes('stations'), `Sparade's "${s0.lab}": headings ${s0.heads.join(', ')}; "New trip" under Trips: ${s0.newTrip}`);
+  // (no title of its own since 2026-11-28, Max's UI review fix 6: the lit chip names it)
+  ok(s0.lab === null && s0.newTrip && !s0.heads.includes('trains') && !s0.heads.includes('stations'), `Sparade's "${s0.lab}": headings ${s0.heads.join(', ')}; "New trip" under Trips: ${s0.newTrip}`);
   // (the card draws itself again each second: no reopening needed)
   await page.evaluate(() => { window.__ideas.favourites.toggle('station', 'Lu'); window.__ideas.favourites.toggle('train', '1041'); });
   await until(page, () => document.querySelectorAll('.pg[data-key="saved"] [data-saved]').length === 3, 4000);

@@ -135,8 +135,9 @@ function savedPage(d) {
     } });
     const mt = d.myTrains?.() ?? { rows: [], add: '' };
     const group = (k, rows) => (rows.length ? `<h5 class="lab2" data-saved="${k}">${t({ trips: 'savedTrips', trains: 'savedTrains', stations: 'savedStations' }[k])}</h5><div class="rows">${rows.join('')}</div>` : '');
-    return `<h4 ${titleAttrs('lab')}>${titleIcon('star')}${t('mine')}${titleChip(savedCount(d))}</h4>` +
-      (trains.length || stations.length ? '' : `<p class="empty">${t('favouritesHint')}</p>`) +
+    // (plain like Störningar: no box, no title of its own under the lit chip; the empty text says where the star is (Max,
+    // 2026-11-28, UI review fix 6))
+    return (trains.length || stations.length ? '' : `<p class="empty">${t('savedEmptyHint')}</p>`) +
       `${group('trips', [...mt.rows, mt.add].filter(Boolean))}${group('trains', trains)}${group('stations', stations)}`;
   }
   function nearHtml() {
@@ -151,12 +152,12 @@ function savedPage(d) {
   }
   function draw() {
     if (!put) return;
-    put('mine', mineHtml(d.frame()));
-    put('near', nearHtml());
+    put('mine', mineHtml(d.frame()), 'plain');
+    put('near', nearHtml(), 'plain');
   }
   return {
     name: () => t('mine'), kind: 'saved',
-    mount(el) { put = parts(el); put('mine', ''); put('near', ''); },
+    mount(el) { put = parts(el); put('mine', '', 'plain'); put('near', '', 'plain'); },
     unmount() { put = null; },
     show: () => draw(), every: () => draw(), redraw: () => draw(),
   };
@@ -268,9 +269,11 @@ function filterPage(d) {
     const on = d.legend.get(), total = LG.reduce((a, k) => a + c[k], 0);
     if (!total) return '';
     const words = { ontime: t('onTime'), some: t('stKeySome'), late: t('stKeyLate'), unknown: t('stNoNews') };
+    // (only "I tid" has words; the yellow and red only their count: Max, 2026-11-28, "too much visual noise and I dont
+    // want any wrap. The info is visible on the pill when filter is activated": the line's pill, src/filter-pills.js)
     // (no line of words over it since 2026-11-24, Max: 'Remove the "just nu tryck..." line'; a lit colour shows as its pill)
-    return `<div class="lg"${on ? ' data-on' : ''}>${LG.filter(k => c[k] > 0).map(k => `<button type="button" class="lg-p t-${k}${on === k ? ' on' : ''}" ` +
-      `style="flex-grow:${c[k]}" data-legend="${k}" aria-pressed="${on === k}" aria-label="${esc(`${c[k]} · ${words[k]}`)}"><i></i>` +
+    return `<div class="lg"${on.length ? ' data-on' : ''}>${LG.filter(k => c[k] > 0).map(k => `<button type="button" class="lg-p t-${k}${on.includes(k) ? ' on' : ''}" ` +
+      `style="flex-grow:${c[k]}" data-legend="${k}" aria-pressed="${on.includes(k)}" aria-label="${esc(`${c[k]} · ${words[k]}`)}"><i></i>` +
       `${k === 'ontime' ? `<span>${esc(words.ontime)}</span>` : ''}<b>${c[k]}</b></button>`).join('')}</div>`;
   }
   function filterHtml(frame) {

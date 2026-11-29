@@ -3,16 +3,21 @@
 // out numbered on one picture per scene, its name burned in. The numbers the tests read miss what only shows on screen
 // (a corner showing through, rows sliding under the search box); a film shows it. Every change to a move or a look:
 // the scenes it touches, both sizes, looked at frame by frame.
-//   node tools/film.mjs [--only <name part>] [--size phone|pc] [--slow 4] [--live | --files <address>] [--out <folder>]   (with npm run dev; PAGE= for another port)
+//   node tools/film.mjs [--only <name part>] [--size phone|pc] [--slow 4] [--live | --files <address> | --replay <name>] [--out <folder>]   (with npm run dev; PAGE= for another port)
+//   (--replay 2026-11-28T08-16-23-004Z-handover: the number change's scene, on its own short replay made by
+//   tools/handover-fixture.mjs; it waits about four minutes for the change)
+//   (--replay 2026-11-28T08-16-23-004Z-detour: the way not known's scenes, on the replay made by tools/detour-fixture.mjs)
 //   (--live: today's trains instead of the replay; Störningar's scenes need it. --files /fetcher/: the fetcher's files,
 //   a fetcher on this PC with --serve 8097 behind the dev page's /fetcher/ (vite.config.js); Rewind's scenes need them)
 // Pictures: shots/film/<size> <scene>.png (not in git). The scenes: SCENES below; add one for each new move.
 import { mkdirSync } from 'node:fs';
 import { launch, sleep, PHONE, CARD_HOUR, address } from './lib/browser.mjs';
-import { toRest, until, openMenu, openChip, openFromMenu, openTrainByNumber } from './lib/screen.mjs';
+import { toRest, until, openMenu, openChip, openFromMenu, openTrainByNumber, openSearch, typeSearch } from './lib/screen.mjs';
 
 const args = process.argv.slice(2), opt = k => (args.includes(k) ? args[args.indexOf(k) + 1] : null);
-const ONLY = opt('--only'), OUT = opt('--out') ?? 'shots/film', SLOW = Number(opt('--slow') ?? 1), FILES = opt('--files');   // --slow 4: the CPU four times slower (a slow phone)
+const ONLY = opt('--only'), OUT = opt('--out') ?? 'shots/film', SLOW = Number(opt('--slow') ?? 1), FILES = opt('--files'), REPLAY = opt('--replay');
+// A fixture's own scenes run only on it, and only they there (scene.only: its name's ending)
+const FIXTURE = ['-handover', '-detour'].find(x => REPLAY?.endsWith(x)) ?? null;   // --slow 4: the CPU four times slower (a slow phone)
 const SIZES = { phone: PHONE, pc: { width: 1400, height: 900, deviceScaleFactor: 1 } };
 mkdirSync(OUT, { recursive: true });
 
@@ -25,6 +30,12 @@ const emptyMap = p => p.evaluate(() => {
   }
   return null;
 });
+// 2021 searched, its row there to tap (the way not known's scenes: the opening alone is filmed)
+const searched2021 = async (p) => {
+  await toRest(p); await openSearch(p); await typeSearch(p, '2021');
+  await until(p, () => Boolean(document.querySelector('#search-results [data-go^="train:"]')) && !document.querySelector('#search-results .state.loading'), 8000);
+  await sleep(600);
+};
 const clickMap = async (p) => { const q = await emptyMap(p); if (q) await p.mouse.click(q.x, q.y); };
 const station = p => p.evaluate(() => window.__stack.open('station:Cst', { go: true, fromMap: true }));
 // A train's card at full with its status box (Läget), its messages open or shut: the first train in view that has one
@@ -40,6 +51,25 @@ async function trainWithStatus(p, open) {
     return true;
   }
   return false;
+}
+
+// A train's card well into its trip (its place below the shown edge at full: More then glides down to it, Max, 2026-11-28):
+// the train in view with the most stops behind it
+async function trainMidTrip(p) {
+  // (from the train list, not the map's dots: close in the trains are 3D models, no dots to ask)
+  const nums = await p.evaluate(() => [...new Set(window.__trains.reports().map(x => String(x?.number ?? '')).filter(Boolean))].slice(0, 12));
+  let best = null;
+  for (const n of nums) {
+    await toRest(p);
+    if (!(await openTrainByNumber(p, n))) continue;
+    await sleep(800 * SLOW);
+    const behind = await p.evaluate(() => { const rows = [...document.querySelectorAll('#panel .tl-row, #panel .tl-now')], i = rows.findIndex(r => r.matches('.tl-now, .next')); return i; });
+    if (!best || behind > best.behind) best = { n, behind };
+    if (behind >= 8) return true;
+  }
+  if (!best) return false;
+  await toRest(p);
+  return openTrainByNumber(p, best.n);
 }
 
 // Rewind (☰ → Rewind; Max, 2026-11-27): open, at an earlier moment (30 min back, paused), a train picked there
@@ -72,9 +102,30 @@ const playClick = async p => p.click(await p.evaluate(() => (document.getElement
 const speedTo = (p, i) => p.evaluate((i) => { const el = document.querySelector('#day .day-speed'); el.value = String(i); el.dispatchEvent(new Event('input', { bubbles: true })); }, i);
 const dayClosed = async (p) => { if (await p.evaluate(() => window.__day?.isOpen)) { await p.click('#day .day-x'); await sleep(800); } };
 
+// The open train's trip goes on under its next internal number (VR 2021 at Nässjö, 23001 -> 23002, 2026-11-28): the card
+// follows it and its line stays (src/route-overlay.js handover). setup: the card open, the new number's first report in
+// (the change comes at the next second's tick); act: until the card has changed.
+const handoverSetup = async (p) => {
+  await toRest(p);
+  const key = await openTrainByNumber(p, '2021');
+  p.__from = key;
+  if (!await until(p, k => window.__trains.reports().some(r => String(r.number) === '2021' && `train:${r.id}` !== k), 400000, key))
+    throw new Error('train number change: no report of the next number came (the fixture: tools/handover-fixture.mjs)');
+};
+const handoverAct = p => until(p, k => window.__stack.top() !== k, 4000, p.__from);
+
 // name, setup (to the moment before), act (the move filmed), ms (how long after it), live (only with --live), files
-// (only with --files)
+// (only with --files), handover (only on the number change's replay), frames (most kept, 40 if not given)
 const SCENES = [
+  { name: 'train number change', only: '-handover', frames: 150, setup: handoverSetup, act: handoverAct, ms: 2500 },
+  // (the way ahead not known, TODO 77: VR 2021 at 09:17 with Skövde taken out; the line dashed straight to Alingsås, the
+  // card's box on the full card)
+  { name: 'way not known open', only: '-detour', frames: 120, setup: searched2021,
+    act: p => p.evaluate(() => document.querySelector('#search-results [data-go^="train:"]')?.click()), ms: 4500 },
+  { name: 'way not known full', only: '-detour', frames: 60, setup: async (p) => { await toRest(p); await openTrainByNumber(p, '2021'); await sleep(2500); },
+    act: p => p.evaluate(() => document.querySelector('#panel .panel-more')?.click()), ms: 1600 },
+  { name: 'way not known close', only: '-detour', frames: 60, setup: async (p) => { await toRest(p); await openTrainByNumber(p, '2021'); await sleep(2500); },
+    act: clickMap, ms: 1600 },
   { name: 'menu open', setup: toRest, act: p => p.click('#nav-button') },
   { name: 'menu close by its button', setup: async (p) => { await toRest(p); await openMenu(p); }, act: p => p.click('#nav-button') },
   { name: 'menu close by the map', setup: async (p) => { await toRest(p); await openMenu(p); }, act: clickMap },
@@ -83,13 +134,20 @@ const SCENES = [
   { name: 'menu → filter', setup: async (p) => { await toRest(p); await openMenu(p); }, act: p => p.click('#open-filter'), ms: 1300 },
   { name: 'filter more', setup: async (p) => { await openFromMenu(p, 'filter'); await until(p, () => Boolean(document.querySelector('#sheet [data-act="comore"]:not([hidden])')), 20000); await sleep(600 * SLOW); }, act: p => p.evaluate(() => document.querySelector('#sheet [data-act="comore"]').click()), ms: 1500 },
   { name: 'filter fewer', setup: async (p) => { await openFromMenu(p, 'filter'); await until(p, () => Boolean(document.querySelector('#sheet [data-act="comore"]:not([hidden])')), 20000); await sleep(600); await p.evaluate(() => document.querySelector('#sheet [data-act="comore"]').click()); await sleep(1500 * SLOW); }, act: p => p.evaluate(() => document.querySelector('#sheet [data-act="comore"]').click()), ms: 1500 },
-  { name: 'filter → back', setup: async (p) => { await openFromMenu(p, 'filter'); await sleep(800); }, act: p => p.keyboard.press('Escape'), ms: 1300 },
+  // (a lateness lit, back on the map: its pill above the bar in that lateness's colour; Max, 2026-11-28)
+  { name: 'filter late → map', setup: async (p) => { await openFromMenu(p, 'filter'); await sleep(800); await p.evaluate(() => document.querySelector('#sheet .lg-p.t-late, #sheet .lg-p.t-some')?.click()); await sleep(800 * SLOW); }, act: p => p.keyboard.press('Escape'), ms: 1300 },
+  { name: 'filter → back', setup: async (p) => { await p.evaluate(() => document.querySelector('#line [data-ln^="filter-late"] .line-x')?.click()); await openFromMenu(p, 'filter'); await sleep(800); }, act: p => p.keyboard.press('Escape'), ms: 1300 },
   { name: 'menu → settings', setup: async (p) => { await toRest(p); await openMenu(p); }, act: p => p.click('#open-settings'), ms: 1300 },
   { name: 'settings → back', setup: async (p) => { await openFromMenu(p, 'settings'); await sleep(800); }, act: p => p.keyboard.press('Escape'), ms: 1300 },
+  // (a map tap: the page and the menu go, Home doesn't open the menu again; Max, 2026-11-28)
+  { name: 'settings → map click', setup: async (p) => { await openFromMenu(p, 'settings'); await sleep(800); }, act: clickMap, ms: 1500 },
+  // (a station opened from the map: on a computer it opens tall, 2026-11-28, UI review question 6)
+  { name: 'station open', setup: toRest, act: station, ms: 1600 },
   { name: 'station → map click', setup: async (p) => { await toRest(p); await station(p); await sleep(2000); }, act: clickMap },
   { name: 'station → back', setup: async (p) => { await toRest(p); await station(p); await sleep(2000); }, act: p => p.keyboard.press('Escape') },
   { name: 'chip → statistik', setup: toRest, act: p => p.evaluate(() => document.querySelector('#chips [data-chip="stats"]').click()), ms: 1300 },
-  { name: 'chip → sparade', setup: toRest, act: p => p.evaluate(() => document.querySelector('#chips [data-chip="saved"]').click()), ms: 1300 },
+  { name: 'chip → störningar', live: true, setup: toRest, act: p => p.evaluate(() => document.querySelector('#chips [data-chip="dislist"]').click()), ms: 1300 },
+  { name: 'chip → sparade',setup: toRest, act: p => p.evaluate(() => document.querySelector('#chips [data-chip="saved"]').click()), ms: 1300 },
   // (each of Home's three cards closed every way: its chip again, Esc, a map click; Max, 2026-11-26: "When closing either
   // störningar, sparade or statistik the card visually buggs out when closing. Clipping the search bar")
   ...[['stats', 'statistik'], ['saved', 'sparade'], ['dislist', 'störningar']].flatMap(([chip, word]) => [
@@ -107,6 +165,10 @@ const SCENES = [
   { name: 'train i on', setup: p => trainWithStatus(p, false), act: p => p.evaluate(() => document.querySelector('#panel .panel-info')?.click()) },
   // (full to compact by "Mindre ⌃"; Max, 2026-11-26: "after the contration the small card jumps a few pixels up and down")
   { name: 'train less', setup: p => trainWithStatus(p, false), act: p => p.evaluate(() => document.querySelector('#panel .panel-more')?.click()), ms: 1600 },
+  // (compact → full by "Mer": 2026-11-28)
+  { name: 'train more', setup: p => trainMidTrip(p).then(async () => { await p.evaluate(() => window.__stack.setLevel(1)); await sleep(1200 * SLOW); }), act: p => p.evaluate(() => document.querySelector('#panel .panel-more')?.click()), ms: 1600 },
+  // (full to compact after the glide to the train's place: the page was scrolled; the round's check, 2026-11-28)
+  { name: 'train less after glide', setup: p => trainMidTrip(p).then(async () => { await p.evaluate(() => window.__stack.setLevel(1)); await sleep(1200 * SLOW); await p.evaluate(() => document.querySelector('#panel .panel-more')?.click()); await sleep(2500 * SLOW); }), act: p => p.evaluate(() => document.querySelector('#panel .panel-more')?.click()), ms: 1600 },
   { name: 'search open', setup: toRest, act: p => p.evaluate(() => document.querySelector('#sheet .sh-field input, #sheet .sh-field')?.click()) },
   // (Rewind: the bar in its place at once, the chips with it; Max, 2026-11-27: "after a short moment the störningar,
   // sparade and statistik pills reappear and push it down")
@@ -115,6 +177,8 @@ const SCENES = [
   { name: 'rewind loading', files: true, setup: async (p) => { await dayOpen(p); }, act: p => p.evaluate(() => { const s = window.__day.state(); window.__day.seek(s.start + 5 * 60000); }), ms: 1500 },
   // (☰'s menu over the bar: Max, 2026-11-27, "Menu is hidden behind the rewind UI")
   { name: 'menu over rewind', files: true, setup: async (p) => { await dayOpen(p); }, act: p => p.click('#nav-button'), ms: 900 },
+  // (Rewind's × with the menu open: Rewind closes, the menu too; Max, 2026-11-28: "the x to close rewind doesnt work")
+  { name: 'rewind × with the menu open', files: true, setup: async (p) => { await dayOpen(p); await p.click('#nav-button'); await sleep(900); }, act: p => p.click('#day .day-x'), ms: 1200 },
   { name: 'rewind play', files: true, setup: async (p) => { await dayBack(p); await speedTo(p, 2); }, act: p => playClick(p), ms: 1500 },
   { name: 'rewind speed', files: true, setup: async (p) => { await dayBack(p); await speedTo(p, 1); await playClick(p); await sleep(800); await p.click('#day .day-mini-track'); await sleep(600); }, act: p => speedTo(p, 4), ms: 1200 },
   // (the compact row while it plays, and a tap on it: the whole bar back; Max, 2026-11-27: "Yes")
@@ -138,7 +202,7 @@ try {
     if (opt('--size') && opt('--size') !== size) continue;
     const page = await browser.newPage();
     await page.setViewport(view);
-    await page.goto(address({ ...(args.includes('--live') ? {} : FILES ? { files: FILES } : { replay: CARD_HOUR }), view: '13/59.33/18.06' }), { waitUntil: 'domcontentloaded' });
+    await page.goto(address({ ...(args.includes('--live') ? {} : FILES ? { files: FILES } : { replay: REPLAY ?? CARD_HOUR }), view: '13/59.33/18.06' }), { waitUntil: 'domcontentloaded' });
     await until(page, () => Boolean(window.__stack?.top()), 30000);
     // (--live: today's trains, for what a replay lacks: Störningar's chip waits for the disruptions)
     if (args.includes('--live')) await until(page, () => Boolean(document.querySelector('#chips [data-chip="dislist"]')), 60000);
@@ -150,6 +214,7 @@ try {
       if (ONLY && !sc.name.includes(ONLY)) continue;
       if (sc.live && !args.includes('--live') && !FILES) continue;   // (Störningar: only with today's trains)
       if (sc.files && !FILES) continue;   // (Rewind: only with the fetcher's files)
+      if ((sc.only ?? null) !== FIXTURE) continue;   // (a fixture's scenes: only on it, and only they there)
       await sc.setup(page);
       await sleep(400);
       const frames = [];
@@ -166,11 +231,11 @@ try {
       // (the frames up to the last one that differs, at most 40: the rest is the same still picture)
       let last = shown.length - 1;
       while (last > 0 && shown[last].data === shown[last - 1].data) last--;
-      const keep = shown.slice(0, Math.min(last + 2, 40));
+      const keep = shown.slice(0, Math.min(last + 2, sc.frames ?? 40));
       const cols = size === 'pc' ? 4 : 6, cw = size === 'pc' ? 460 : 260, ch = size === 'pc' ? 300 : Math.round(260 * view.height / view.width);
       const html = `<body style="margin:0;padding:10px;background:#fff;font:600 15px 'Segoe UI',sans-serif;width:${cols * (cw + 6)}px">
         <div style="font:800 26px 'Segoe UI',sans-serif;margin-bottom:6px">${size === 'pc' ? 'Computer' : 'Phone'}: ${sc.name}</div>
-        <div style="color:#57606a;margin-bottom:8px">every painted frame, numbered (about 16 ms apart when the PC keeps up); ${args.includes('--live') ? 'live' : FILES ? "the fetcher's files" : 'replay 17 Nov 15:00'}${size === 'pc' ? '; the sheet\'s corner of the screen' : ''}</div>
+        <div style="color:#57606a;margin-bottom:8px">every painted frame, numbered (about 16 ms apart when the PC keeps up); ${args.includes('--live') ? 'live' : FILES ? "the fetcher's files" : REPLAY ? `replay ${REPLAY}` : 'replay 17 Nov 15:00'}${size === 'pc' ? '; the sheet\'s corner of the screen' : ''}</div>
         <div style="display:grid;grid-template-columns:repeat(${cols},${cw}px);gap:6px">${keep.map((f, i) => `<div><div>${i + 1}</div><div style="width:${cw}px;height:${ch}px;overflow:hidden;border:2px solid #1b1f24;border-radius:4px"><img style="display:block;width:${size === 'pc' ? 920 : cw}px" src="data:image/jpeg;base64,${f.data}"></div></div>`).join('')}</div></body>`;
       const sheet = await browser.newPage();
       await sheet.setViewport({ width: cols * (cw + 6) + 20, height: 400 });

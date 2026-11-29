@@ -7,10 +7,10 @@ import { splitLabel, minutesText } from './tag.js';
 import { lateClass } from './lateness.js';
 import { modelZoom, modelsAt as modelsAtZoom, symbolOnly, isToy } from './model-zoom.js';
 import { settings, isDark } from './settings.js';
-import { t } from './i18n.js';
+import { t, lang } from './i18n.js';
 import { progressAlong } from './path.js';
 import { drawFlag, hasFlag, isAbroad } from './abroad.js';
-import { restyleBase } from './map-look.js';
+import { restyleBase, placeNames } from './map-look.js';
 import { reduceMotion } from './motion.js';
 import { isWide, sheetGeometry } from './layout.js';
 import { lateSet, tagSet, ACCENTS, DEFAULT_ACCENT, DISRUPTION, MAP, PAGE, STATION_SMALL } from './colours.js';
@@ -152,7 +152,10 @@ const LABEL_GROUP_PX = 22;
 
 // A train further out (with Settings → Trains → Symbol, at every zoom) is a triangle pointing the way it goes, or
 // (Settings → Debug → Train symbol, Max 2026-11-13) a circle, in the same colours. Drawn once per colour, white-edged, sharp on a phone's screen (4 pixels per screen pixel).
-const dotColours = dark => lateSet(dark, settings.colourBlind);   // src/colours.js (Settings → Colour-blind mode)
+const dotColours = dark => lateSet(dark, settings.colourBlind);
+// Rewind's trails (setTails): one layer per lateness, each a gradient to its colour.
+const TAIL_KINDS = ['ontime', 'some', 'late', 'unknown'];
+const rgba = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16}, ${(n >> 8) & 255}, ${n & 255}, ${a})`; };   // src/colours.js (Settings → Colour-blind mode)
 // The arrow's shape in a 64 x 64 picture, pointing up (north); middle (32, 32). Max, 2026-11-15, from four sketches
 // ("Change to A, but put a toggle under debug to toggle to C"): 'triangle' wider than before (base 44, was 34: hard
 // to read), 'dart' (Settings → Debug → Train symbol → Dart) wide with a notch at the back.
@@ -247,7 +250,7 @@ const startView = () => {
 const empty = () => ({ type: 'FeatureCollection', features: [] });
 // Our layers on top of the base map, bottom to top. A settings change (toys, zoom, language) takes them away and
 // adds them again; light/dark swaps the base map and then adds them again (Max, 2026-11-12: no reloading).
-const OUR_LAYERS = ['sun', 'sweden-mask', 'rail-edge', 'rail-trv', 'path-edge', 'path-slide-edge', 'path-casing', 'path-slide-casing', 'path-line', 'path-slide-line', 'path-abroad', 'disruption-edge', 'disruption-lines', 'disruption-works', 'disruption-rings', 'disruption-icons','station-dots', 'path-stops', 'path-slide-stops', 'path-abroad-end', 'train-glow', 'train-dots', 'train-triangles',
+const OUR_LAYERS = ['sun', 'sweden-mask', 'rail-edge', 'rail-trv', 'path-edge', 'path-slide-edge', 'path-unknown', 'path-casing', 'path-slide-casing', 'path-line', 'path-slide-line', 'path-abroad', 'disruption-edge', 'disruption-lines', 'disruption-works', 'disruption-rings', 'disruption-icons','station-dots', 'path-stops', 'path-slide-stops', 'path-abroad-end', 'train-glow', 'train-dots', 'train-triangles',
   'trains-3d', 'train-labels', 'station-names', 'route-names', 'day-trail-edge', 'day-trail'];
 
 // getTrains3d() -> the trains to draw as 3D models (see trains-3d.js).
@@ -291,6 +294,10 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   // While a stretch of the route slides to its new place (setPath with a slide; Max, 2026-11-19: "Can it be
   // animated?"), the line leaves it out (see-through from slideGap.a to .b, in line progress) and path-slide draws it.
   let slideGap = null;
+  // The stretches whose way is not known (setUnknown; TODO 77, Max's pick 2026-11-28: "E, with C as a debug toggle"):
+  // [{ a, b }] in line progress; the line is left out from a (src/route-overlay.js: the last place known passed) to b,
+  // and path-unknown draws a dashed line there instead.
+  let unknownGaps = [];
   const CLEAR = 'rgba(0,0,0,0)';
   // A line-gradient: colourAt(x) for x in 0..1, changing only at the cuts.
   const rampOf = (colourAt, cuts) => {
@@ -337,8 +344,10 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   }
   const pathColours = () => {
     const C = colours(dark), g = slideGap;
-    const inGap = x => g && x >= g.a && x < g.b;
-    const cuts = g ? [pathProgress, g.a, g.b] : [pathProgress];
+    const gaps = unknownGaps.filter(u => u.b > u.a);
+    // (x below 0 is the ramp's first colour: a gap from the line's very start covers it too; Codex, 2026-11-28)
+    const inGap = x => (g && x >= g.a && x < g.b) || gaps.some(u => Math.max(x, 0) >= u.a && x < u.b);
+    const cuts = [pathProgress, ...(g ? [g.a, g.b] : []), ...gaps.flatMap(u => [u.a, u.b])];
     // The sliding stretch's own colours: its line progress runs 0..1 over a..b of the route's.
     const p = g && g.b > g.a ? (pathProgress - g.a) / (g.b - g.a) : 0;
     return { line: rampOf(x => (inGap(x) ? CLEAR : x < pathProgress ? C.routeDone : C.route), cuts),
@@ -474,7 +483,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   if (import.meta.env.DEV) window.__map = map;   // lets tools/shot.mjs find and tap a train; not in a build
 
   // What our sources show, kept so it can be put back after the base map is swapped (light/dark).
-  const data = { path: empty(), 'path-slide': empty(), abroad: empty(), stations: empty(), trains: empty(), disruptions: empty(), 'route-names': empty(), 'train-groups': empty() };
+  const data = { path: empty(), 'path-slide': empty(), unknown: empty(), abroad: empty(), stations: empty(), trains: empty(), disruptions: empty(), 'route-names': empty(), 'train-groups': empty() };
   let routeSigs = [];   // the open train's stations (setRouteStations): their names in pills
   let abroadNames = [];   // the open train's ends abroad (setAbroad): their names in pills too
   let marchTimer = null, marchStep = 0;   // the leg abroad's dashes marching (setAbroad)
@@ -485,6 +494,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     for (const id of Object.keys(RAIL_SOURCES)) add(`rail-${id}`);
     add('path', { lineMetrics: true });   // line progress: the travelled part's colour (pathColours)
     add('path-slide', { lineMetrics: true });   // a stretch of it sliding to its new place (setPath)
+    add('unknown');   // the open train's stretches whose way is not known (setUnknown)
     add('abroad');   // the open train's leg abroad and its flag (setAbroad)
     add('stations');
     // The dots' tiles are made no finer than zoom 12 (about a metre's precision; closer in they are enlarged): the
@@ -574,6 +584,11 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: { 'line-color': ROUTE_EDGE, 'line-width': edgeWidth } });
     }
+    // A stretch whose way is not known (setUnknown): dashed, as wide as the line, in the colour ahead, under the line
+    // where they cross (the look in Max's pick, 2026-11-28).
+    map.addLayer({ id: 'path-unknown', type: 'line', source: 'unknown',
+      layout: { 'line-cap': 'butt', 'line-join': 'round' },
+      paint: { 'line-color': C.route, 'line-width': lineWidth, 'line-dasharray': [1.4, 1.6] } });
     map.addLayer({ id: 'path-casing', type: 'line', source: 'path', filter: ['==', ['geometry-type'], 'LineString'],
       layout: { 'line-cap': 'round', 'line-join': 'round' },
       paint: { 'line-gradient': pathColours().casing, 'line-width': casingWidth } });
@@ -870,6 +885,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
 
   const ready = new Promise(resolve => map.on('load', () => {
     restyleBase(map, dark);
+    placeNames(map, lang() === 'sv');
     addSources();
     addLayers();
     map.on('zoom', switchModels);   // drops, far-out labels and names switch with the camera's zoom (switchModels)
@@ -1171,6 +1187,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   // dy, dx: how far below/beside the point it starts (clear of the ring). onScreen: a side that would leave the screen
   // isn't free either (under or over it, the owner slides it along the screen; beside it, it can't: Rewind's bubble
   // ran off the right edge, 2026-11-27).
+  let tailsLook = null;   // (the look Rewind's trails were made in: setTails)
   function placeBy(hold, p, w, h, dy, dx, onScreen = false) {
     const now = performance.now();
     const { clientWidth: W, clientHeight: H } = box;
@@ -1352,12 +1369,44 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     const l = side === 'right' ? x + SIDE_DX - BUBBLE_MARGIN : x - SIDE_DX - bw - BUBBLE_MARGIN;
     return { l, r: l + bw + 2 * BUBBLE_MARGIN, t, b: t + h };
   }
-  // How much of the stations' names a bubble at a side would cover (square pixels; pad: grown by that much).
+  // The bubbles already placed in this frame (their boxes without the margin): a bubble steps aside from them as from
+  // the names (Max, 2026-11-28, UI review picture 2: trains 40-100 px apart each had a bubble, and those lay on top of
+  // each other, "3900 7919 2 tåg").
+  let bubbleBoxes = [];
+  // Close trains share "N trains" only when their own bubbles can't each find a side free of the names and the bubbles
+  // placed before (Max, 2026-11-28: "The merge to 'n tåg' is a bit hard. A lot of times it looks like there is plenty
+  // of room to show all labels"; his yes to the pictures, the downsides accepted: two trains almost on one spot get two
+  // bubbles pointing there, a bubble may lie partly over the trains). A hold so a pair doesn't flip as its trains move:
+  // merged, they part only with SPARE_PX to spare; parted, they merge only when there is no room at all.
+  let parted = new Set(), partedNow = new Set();   // (the groups shown parted: their trains' ids)
+  const bubbleW = pr => (String(pr.label).length * 8 + 30) / 2 + 10;   // (half a bubble's width and its margin)
+  function partsOf(g) {
+    if (g.length < 2) return [g];
+    const key = g.map(o => o.id).join('|'), pad = parted.has(key) ? 0 : SPARE_PX, n0 = bubbleBoxes.length;
+    const fits = g.every((o) => {
+      const w = bubbleW(o.pr), side = SIDES.find(sd => coveredAt(sd, o.x, o.y, w, 26, pad) === 0);
+      if (!side) return false;
+      const b = bubbleBox(side, o.x, o.y, w, 26);
+      bubbleBoxes.push({ l: b.l + BUBBLE_MARGIN, r: b.r - BUBBLE_MARGIN, t: b.t, b: b.b });
+      return true;
+    });
+    bubbleBoxes.length = n0;
+    if (!fits) return [g];
+    partedNow.add(key);
+    return g.map(o => [o]);
+  }
+  // How much of the stations' names and the bubbles placed before a bubble at a side would cover (square pixels; pad:
+  // grown by that much).
   function coveredAt(side, x, y, w, h, pad = 0) {
     const b = bubbleBox(side, x, y, w, h);
     let a = 0;
     for (const o of nameBoxes) {
       const dx = Math.min(b.r + pad, o.r) - Math.max(b.l - pad, o.l), dy = Math.min(b.b + pad, o.bt) - Math.max(b.t - pad, o.t);
+      if (dx > 0 && dy > 0) a += dx * dy;
+    }
+    const l = b.l + BUBBLE_MARGIN, r = b.r - BUBBLE_MARGIN;
+    for (const o of bubbleBoxes) {
+      const dx = Math.min(r + pad, o.r) - Math.max(l - pad, o.l), dy = Math.min(b.b + pad, o.b) - Math.max(b.t - pad, o.t);
       if (dx > 0 && dy > 0) a += dx * dy;
     }
     return a;
@@ -1389,10 +1438,13 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     // Groups: the trains within GROUP_PX of the first one not yet in a group, in a fixed order (so groups don't swap).
     pts.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     const used = new Set(), keep = new Set();
+    bubbleBoxes = [];
+    partedNow = new Set();
     for (const p of pts) {
       if (used.has(p.id)) continue;
-      const g = pts.filter(o => !used.has(o.id) && Math.hypot(o.x - p.x, o.y - p.y) <= GROUP_PX);
-      for (const o of g) used.add(o.id);
+      const near = pts.filter(o => !used.has(o.id) && Math.hypot(o.x - p.x, o.y - p.y) <= GROUP_PX);
+      for (const o of near) used.add(o.id);
+      for (const g of partsOf(near)) {
       const one = g.length === 1, key = one ? g[0].id : `g:${g.map(o => o.id).join('|')}`;
       let n = nearEls.get(key);
       if (!n) {
@@ -1421,7 +1473,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       }
       const x = g.reduce((s, o) => s + o.x, 0) / g.length, y = g.reduce((s, o) => s + o.y, 0) / g.length;
       // Its box, guessed from its text (reading the page's sizes every frame would make it lay out again).
-      const w = (one ? String(g[0].pr.label).length * 8 + 30 : 70) / 2 + 10;
+      const w = one ? bubbleW(g[0].pr) : 70 / 2 + 10;
       const h = 26;
       // The station's name stays readable, the bubble moves (Max, 2026-11-19: "B", after the "2 trains" bubble lay under
       // "Stockholm C"): placeBubble.
@@ -1432,9 +1484,12 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
         n.side = side;
       }
       const b = bubbleBox(side, x, y, w, h);
+      bubbleBoxes.push({ l: b.l + BUBBLE_MARGIN, r: b.r - BUBBLE_MARGIN, t: b.t, b: b.b });
       n.el.style.transform = side === 'down' || side === 'up' ? `translate(${x.toFixed(1)}px, ${b.t.toFixed(1)}px) translateX(-50%)`
         : `translate(${(b.l + BUBBLE_MARGIN).toFixed(1)}px, ${b.t.toFixed(1)}px)`;
+      }
     }
+    parted = partedNow;
     // A bubble that goes fades out (round 4; it fades in by CSS), then is removed.
     for (const [key, n] of nearEls) if (!keep.has(key)) { n.el.classList.add('out'); setTimeout(() => n.el.remove(), 160); nearEls.delete(key); }
   }
@@ -2077,6 +2132,18 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       else stepSlide(performance.now());
       paintPath();
     },
+    // The open train's stretches whose way is not known (src/route-overlay.js; TODO 77): [{ a, b, coords }] (a, b: where
+    // it lies on the shown path, in line progress; coords: the dashed line to draw, [[lon, lat]]), or null: none.
+    // The path is left out from a to b.
+    async setUnknown(list) {
+      unknownGaps = (list ?? []).map(u => ({ a: u.a, b: u.b }));
+      data.unknown = { type: 'FeatureCollection', features: (list ?? []).filter(u => u.coords?.length > 1)
+        .map(u => ({ type: 'Feature', properties: {}, geometry: { type: 'LineString', coordinates: u.coords } })) };
+      await ready;
+      if (!isReady) return;
+      map.getSource('unknown')?.setData(data.unknown);
+      paintPath();
+    },
     // How far along the shown path the train is (0 to 1, as path.js progressAt): the darker green ends there.
     setPathProgress(f) {
       // Only when the change shows: half a pixel along the path at this zoom. The colours were set again in every
@@ -2186,6 +2253,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       await ready;
       relabelControls();
       nameCompass();
+      placeNames(map, lang() === 'sv');
       slider.relabel();
       map.triggerRepaint();
     },
@@ -2199,15 +2267,40 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     // whole ring as drawn (tilted with the map): a bubble taller than the label would cover a 3D train from 16 px
     // (Max, 2026-11-27: "Following label covers the train"). hold is that label's { side, sideAt, held }, kept by its
     // owner (Rewind's bubble, src/day-view.js). -> hold
-    labelAt(hold, lon, lat, w, h) {
+    // ring false: not by the picked train (a station's bubble, src/day-view.js): no room for its ring.
+    labelAt(hold, lon, lat, w, h, ring = true) {
       const p = map.project([lon, lat]);
       let { dy, dx } = labelGap();
-      if (selShown) { const r = selEl.getBoundingClientRect(); dy = Math.max(dy, r.height / 2 + 6); dx = Math.max(dx, r.width / 2 + 6); }
+      if (ring && selShown) { const r = selEl.getBoundingClientRect(); dy = Math.max(dy, r.height / 2 + 6); dx = Math.max(dx, r.width / 2 + 6); }
       return placeBy(hold, p, w, h, dy, dx, true);
     },
     // Rewind: the picked train's trip so far (src/day-view.js trail): lines [[lon, lat], ...] in the accent with a soft
     // edge, under the trains; null takes it away. Its layers come with the first line (and again after the map's style
     // was swapped, light/dark).
+    // Rewind's trails (src/frame.js): a FeatureCollection of lines, each from its tail to its train, properties.late its
+    // lateness ('ontime', 'some', 'late', 'unknown'); null takes them away. Each fades from clear at its tail to its
+    // lateness's colour at the train (one layer per colour: a gradient can't read a line's own properties), under the
+    // picked train's line and the trains. Made with the first trails, again after light/dark or colour-blind changed.
+    setTails(fc) {
+      if (!isReady) return;
+      const look = `${dark}|${settings.colourBlind}`;
+      if (map.getSource('day-tails') && tailsLook !== look) {
+        for (const k of TAIL_KINDS) if (map.getLayer(`day-tails-${k}`)) map.removeLayer(`day-tails-${k}`);
+        map.removeSource('day-tails');
+      }
+      if (map.getSource('day-tails')) { map.getSource('day-tails').setData(fc ?? empty()); return; }
+      if (!fc?.features.length) return;
+      tailsLook = look;
+      map.addSource('day-tails', { type: 'geojson', data: fc, lineMetrics: true });
+      const before = ['day-trail-edge', 'train-glow', 'train-dots', 'trains-3d'].find(l => map.getLayer(l));
+      const cols = dotColours(dark);
+      for (const k of TAIL_KINDS) {
+        map.addLayer({ id: `day-tails-${k}`, type: 'line', source: 'day-tails', filter: ['==', ['get', 'late'], k],
+          layout: { 'line-cap': 'round', 'line-join': 'round' },
+          paint: { 'line-width': ['interpolate', ['linear'], ['zoom'], 5, 2.5, 10, 3.5, 14, 5],
+            'line-gradient': ['interpolate', ['linear'], ['line-progress'], 0, rgba(cols[k], 0), 0.5, rgba(cols[k], 0.45), 1, rgba(cols[k], 1)] } }, before);
+      }
+    },
     setTrail(lines) { trailNow = lines; putTrail(); },
     // fn(id) -> { company, ends } or null: more for the label under the mouse (Rewind: the train as it was then)
     hoverMore(fn) { hoverMoreOf = fn; hoverId = null; },
@@ -2231,6 +2324,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       isReady = false;
       map.once('style.load', () => {
         restyleBase(map, dark);
+        placeNames(map, lang() === 'sv');
         removeLayers();
         addSources();
         addLayers();

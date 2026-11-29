@@ -11,7 +11,7 @@
 //
 // createDay({ map, panel, panelEl, stack, frame, feeds, net, fromFiles, now, drawDelay, buzz, openTrain, stationName }) -> { view
 //   (null until opened), past, toggle(), tap(id) (a tap on the map at an earlier moment: true when it was The day's),
-//   bubble(ids) (a group tapped), back() (Esc's step: its bubble, then the ribbon at Home at rest), held(), pad(h)
+//   bubble(ids) (a group tapped), station(sig) (a station tapped: its bubble), back() (Esc's step: its bubble, then the ribbon at Home at rest), held(), pad(h)
 //   (the sheet's resting height came) }; stack and feeds are getters; openTrain(id) -> bool: its live card, followed.
 import { createDayView } from './day-view.js';
 import { isWide } from './layout.js';
@@ -19,7 +19,7 @@ import { t } from './i18n.js';
 
 const SQUEEZE = { over: 74, slider: 190, room: 52 };   // the scale slider (74 px over the sheet, 190 tall) goes when it would reach the live mark
 
-export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromFiles, now, drawDelay, buzz = () => {}, openTrain = () => false, stationName = sig => sig }) {
+export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromFiles, now, drawDelay, buzz = () => {}, openTrain = () => false, stationName = sig => sig, stationAt = () => null }) {
   let view = null, sheetPad = 0;
 
   // A computer: the bar inside the search card, under the search box (src/css/day.css; Max, 2026-11-27: "always sit on
@@ -54,6 +54,7 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
   const follow = id => map.follow(() => frame.placeNow(id), () => unpick());
   function pick(id) {
     buzz();
+    view.hideStation();
     map.select(id);
     view.bubble([id], id);
     // (no place for it at that moment, no bubble: nothing picked, not a ring and a follow on nothing; the code review of
@@ -114,18 +115,28 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
     tap(id) {
       if (!view?.past) return false;
       if (id) { pick(id); return true; }
+      if (view.stationShown) { view.hideStation(); return true; }   // (the station's bubble first: the train stays)
       if (view.bubbleShown) { unpick(); return true; }
       return false;
+    },
+    // A station tapped at an earlier moment: its bubble (src/day-view.js station), not its page. false: live.
+    station(sig) {
+      if (!view?.past) return false;
+      buzz();
+      view.station(stationAt(sig));
+      stack().guard();   // (the browser's back takes it away: src/back.js)
+      return true;
     },
     // A group tapped at an earlier moment: a row each in the bubble (a row picks that train).
     bubble(ids) { unpick(); view.bubble(ids); stack().guard(); },
     back() {
+      if (view?.stationShown) { view.hideStation(); return true; }
       if (view?.bubbleShown) { unpick(); return true; }
       const st = stack();
       if (view?.isOpen && st.top() === 'home' && !st.searching && st.level === 0) { view.close(); return true; }
       return false;
     },
-    held: () => Boolean(view?.bubbleShown || view?.isOpen),
+    held: () => Boolean(view?.bubbleShown || view?.stationShown || view?.isOpen),
     pad(h) { sheetPad = h; pad(); },
     relabel() { view?.relabel(); },
     draw() { view?.draw(); },

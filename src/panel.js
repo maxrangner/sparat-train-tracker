@@ -45,8 +45,29 @@ const notesBox = ({ warn, state, notes }) => {
     (notesOpen ? `<div class="panel-tvnotes board-msg-list">${warn.join('')}<div class="tv-state">${state.join('')}</div>${notes.join('')}</div>` : '') + '</div>';
 };
 const stateLine = text => `<p class="panel-tvnote board-msg tv-st">${esc(text)}</p>`;
-// The compact card's sign beside "More": a red "!" for a warning, a grey "i" for a state note or old data.
-const signHtml = k => (k === 'warn' ? icon('info', 16) : k === 'note' ? icon('about', 16) : '');
+// The way not known (TODO 77; Max, 2026-11-28: "I want reality to be clear to the user"; his picks: a box of its own
+// above Läget, and the same on the compact card). w: src/route-overlay.js wayUnknown ({ legs, gone, retimed }), name: a
+// station's name. What we know, not a guess at the cause (the UX review): a leg not known names its two stops (also
+// before the train gets there; Codex), the stops Trafikverket took out, and that the dashed line is ours while stops
+// and times are Trafikverket's. With no leg left: another way today, or only a stop not called at.
+const dash = '<svg class="way-dash" width="22" height="8" viewBox="0 0 22 8" aria-hidden="true"><line x1="1" y1="4" x2="21" y2="4" stroke="currentColor" stroke-width="3" stroke-dasharray="4 3"/></svg>';
+function wayText(w, name) {
+  if (!w || (!w.legs.length && !w.gone.length)) return null;
+  const gone = w.gone.map(name);
+  if (w.legs.length) {
+    const l = w.legs[0];
+    return { title: t('wayTitle', name(l.from), name(w.legs.at(-1).to)), short: t('wayTitle', name(l.from), name(w.legs.at(-1).to)),
+      lines: [...(gone.length ? [t('wayGone', gone)] : []), ...(w.legs.some(x => x.left) ? [t('wayLeft')] : []), t('wayLine')], legs: true };
+  }
+  return w.retimed ? { title: t('wayOther'), short: `${t('wayOther')} · ${t('wayNoStop', gone)}`, lines: [t('wayGone', gone)], legs: false }
+    : { title: t('wayNoStop', gone), short: t('wayNoStop', gone), lines: [], legs: false };
+}
+const wayBox = x => `<div class="way-box"><p class="way-title">${dash}<span>${esc(x.title)}</span></p>` +
+  x.lines.map(s => `<p class="way-why">${esc(s)}</p>`).join('') + '</div>';
+const wayRow = x => `<button type="button" class="way-row">${dash}<span>${esc(x.short)}</span>${icon('chevronUp', 16)}</button>`;
+// The compact card's sign beside "More": a red "!" for a warning, the dashed line for a way not known, a grey "i" for a
+// state note or old data.
+const signHtml = k => (k === 'warn' ? icon('info', 16) : k === 'way' ? dash : k === 'note' ? icon('about', 16) : '');
 
 // "12 min", "1 h 5 min" (both languages: "tim" made the tile overflow, Max 2026-11-15); 0 or less: "Now".
 const inText = ms => {
@@ -100,7 +121,7 @@ const tripShape = route => JSON.stringify([route?.from, route?.to, route?.pieces
 // In the one sheet (2026-11-22, src/stack.js; its ‹, star and Follow are the sheet's): onMore(full) is what "All
 // stops" / "Fewer" ask for (the sheet to full or half; the page then sets .full); onStop(sig): a stop in the timeline
 // tapped (its station's page); onFold(open, box): its messages opened or shut (box: their part).
-export function createPanel(el, { stationName, station = () => undefined, onSelect, onFollow, onRoute, lateOf, info, places, statusOf, onMore, onStop, onFold, extra = null, onHead }) {
+export function createPanel(el, { stationName, station = () => undefined, onSelect, onFollow, onRoute, onTimes = null, lateOf, info, places, statusOf, onMore, onStop, onFold, extra = null, onHead, wayOf = null, settled = () => Promise.resolve() }) {
   let openId = null;
   let following = false;
   let canFollow = true;   // false for a train that isn't on the map
@@ -173,6 +194,7 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
         const changed = first || tripShape(shown.route) !== tripShape(route);
         shown = { train, route };
         if (changed) onRoute?.(train.id, route);
+        else onTimes?.(train.id, route);   // (passed stops and Trafikverket's changes: the way not known again, TODO 77)
         draw(train, route, { keepScroll: !first });
       } catch (e) {
         console.warn('route refresh:', e.message);
@@ -494,6 +516,12 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
         run.forEach((p, k) => {
           const r = p.row, m = r?.actual && r.planned ? Math.round((r.actual - r.planned) / 60000) : null;
           const edge = (k === 0 ? ' first' : '') + (k === run.length - 1 ? ' last' : '');
+          // (a way not known: no places worked out from the guessed line, one quiet row instead; src/places-ahead.js)
+          if (p.unknown) {
+            parts.push(`<div class="tl-row place ahead way-places${edge}"><span class="tl-time"></span><span class="tl-node"><span class="tl-dot"></span></span>` +
+              `<span class="tl-pbox"><span>${esc(t('wayPlaces'))}</span></span></div>`);
+            return;
+          }
           parts.push(`<div class="tl-row place ${p.passed ? 'passed' : 'ahead'}${edge}"><span class="tl-time"></span>` +
             `<span class="tl-node"><span class="tl-dot"></span></span><span class="tl-pbox">` +
             (p.passed ? `<b>${r?.actual ? time(r.planned) : ''}</b>` : '') + `<span>${esc(stationName(p.sig))}</span>` +
@@ -529,8 +557,10 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
           at.get(text).add(i);
         }
       });
-      const problem = kind === 'problems';
       for (const [text, set] of at) {
+        // (which doors open, "Dörr 2-13": Trafikverket files it among the problems, but it is a note: grey, not red,
+        // no red "!" by "More" (Max, 2026-11-28, UI review fix 3: red is for late and for real problems))
+        const problem = kind === 'problems' && !/^dörr/i.test(text);
         // ("Inställt" itself is said by the cancelled stops' names: Max, 2026-11-15, VR 2047)
         if (problem && cancelled.length && /^inställ/i.test(text)) continue;
         const idx = [...set].sort((a, b) => a - b);
@@ -551,6 +581,19 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
     // (from files more than 2 minutes old (home down, plan step 4; Max 2026-11-17: yes): when they were made, in Läget)
     laget = { warn, notes, ahead, asOf: route.asOf ?? null };
 
+    // The stops Trafikverket took out (TODO 77; Max's pick B, 2026-11-28): a struck-through row at the old time, "Tas
+    // inte i dag", put before the end of the leg not known it falls in (src/route-overlay.js wayUnknown), else by its old
+    // time among the stops (a stop skipped on the same way). goneAt: stop index -> rows to put before it.
+    const way = wayOf?.(openId, route) ?? null, goneAt = new Map();
+    for (const g of route.changed?.gone ?? []) {
+      const leg = way?.legs.find(l => l.gone.includes(g.sig));
+      const from = leg ? stops.findIndex(s => s.station === leg.from) : -1;
+      let at = leg ? stops.findIndex((s, k) => k > from && s.station === leg.to) : -1;
+      if (at < 0) at = stops.findIndex(s => ((s.arr ?? s.dep).planned ?? 0) > g.t);
+      if (at <= 0) continue;
+      goneAt.set(at, (goneAt.get(at) ?? '') + `<div class="tl-row gone" data-gone="${esc(g.sig)}"><span class="tl-time">${time(g.t)}</span>` +
+        `<span class="tl-node"><span class="tl-dot"></span></span><span class="tl-name">${esc(stationName(g.sig))}<small class="tl-gone">${esc(t('stopGone'))}</small></span><span class="tl-trk"></span></div>`);
+    }
     const rows = stops.map((s, i) => {
       const a = s.arr, d = s.dep;
       const main = momentOf(s);
@@ -573,7 +616,7 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
       // (a train cut short: its departure here cancelled, its arrival not: "Trip ends here" under the name, in red; Max, 2026-11-28, "Fix all" on the code review's questions (TODO 78))
       const endsHere = d?.canceled && !main.canceled ? `<small class="tl-note problem">${t('tripEndsHere')}</small>` : '';
       const said = endsHere + (atStop.get(i) ?? []).map(n => `<small class="tl-note${n.problem ? ' problem' : ''}">${esc(n.text)}</small>`).join('');
-      return now + `<div class="tl-row ${state}" data-sig="${esc(s.station)}"><span class="tl-time">${time(main.planned)}${offText}</span>` +
+      return now + (goneAt.get(i) ?? '') + `<div class="tl-row ${state}" data-sig="${esc(s.station)}"><span class="tl-time">${time(main.planned)}${offText}</span>` +
         `<span class="tl-node">${dot}</span><span class="tl-name">${esc(stationName(s.station))}${dwell}${said}</span>` +
         `<span class="tl-trk">${esc(d?.track || a?.track || '')}</span></div>` +
         (between ? placeRows(between[i], i === nextIdx - 1 && nextIdx > 0) : '');
@@ -588,9 +631,9 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
     el.innerHTML =
       head(train, route.product) +
       (stops.length
-        ? `<div class="cd"></div><div class="cd cd-tb"></div>` +
+        ? `<div class="cd"></div><div class="way-row-slot"></div><div class="cd cd-tb"></div>` +
           `<button class="panel-more" type="button"><span class="more"><span class="more-sign"></span>${t('allStops')}${icon('chevronUp', 16)}</span><span class="less">${t('fewerStops')}${icon('chevronDown', 16)}</span></button>` +
-          '<div class="tv-slot"></div>' +
+          '<div class="way-slot"></div><div class="tv-slot"></div>' +
           `<div class="panel-table tl"><div class="tl-head">` +
           // ("All places" back on the card, left of "Track": Max, 2026-11-23; the same setting as Settings → All places)
           `<span class="tl-all"><button type="button" class="tl-places" data-act="allplaces" aria-pressed="${Boolean(settings.allPlaces)}">${icon(settings.allPlaces ? 'check' : 'plus', 14)}${esc(t('allPlaces'))}</button></span><span>${t('track')}</span></div>${tlRows}</div>` +
@@ -603,6 +646,9 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
     const more = el.querySelector('.panel-more');
     if (more) more.onclick = () => onMore(!el.classList.contains('full'));
     foldNow = null;
+    wayHtml = '';
+    putWay(route);
+    dashLegs(way);
     putLaget();
     if (onStop) for (const row of el.querySelectorAll('.tl-row[data-sig]')) row.onclick = () => onStop(row.dataset.sig);
     showGlance();
@@ -611,7 +657,7 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
     if (scrolled !== undefined) { const box = el.querySelector('.panel-table'); if (box) box.scrollTop = scrolled; } else toNext();
   }
   // Scroll the timeline (only it) so the train's place is in view; it shows only on the full card.
-  function toNext() {
+  function toNext(glide = false) {
     const box = el.querySelector('.panel-table'), next = el.querySelector('.tl-now') ?? el.querySelector('.tl-row.next');
     if (!box || !next) return;
     // In the sheet the page scrolls, not the timeline (src/stack.js): the page, so the train's place is in its middle.
@@ -619,7 +665,7 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
     // (only when the train's place is below the fold: the card's head and tiles stay in view when they can)
     if (page) {
       const at = next.getBoundingClientRect().top - page.getBoundingClientRect().top;
-      if (page.clientHeight && el.classList.contains('full') && at > page.clientHeight - 60) page.scrollTop += at - page.clientHeight * 0.6;
+      if (page.clientHeight && el.classList.contains('full') && at > page.clientHeight - 60) page.scrollTo({ top: page.scrollTop + at - page.clientHeight * 0.6, behavior: glide && !reduceMotion() ? 'smooth' : 'auto' });
       return;
     }
     if (box.clientHeight) box.scrollTop = next.offsetTop - box.clientHeight / 2;
@@ -632,8 +678,51 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
     // or arrives (Max, 2026-11-25: "Expanding a train card redraws the portion that is already visible. Only the new
     // part should be revealed through the expanding card, not all of it slide in. Same in reverse")
     if (full && !wasFull && infoOn) requestAnimationFrame(drawInfo);
+    // compact → full: once the sheet stands at its full height, the page glides down to the train's place when it is
+    // below the shown edge (Max, 2026-11-28: "intended behavior as I said before is to focus on where the train is!
+    // Not first station"). The grow itself stays as 2026-11-25 asked; the glide comes after it.
+    if (full && !wasFull && !infoOn) settled().then(() => { if (el.classList.contains('full') && !infoOn) toNext(true); });
     wasFull = full;
   }).observe(el, { attributes: true, attributeFilter: ['class'] });
+
+  // The way not known: the compact card's row (a tap: the full card) and the full card's box (wayText). Drawn with the
+  // card (from its route, so the row is there at once and the card doesn't grow later), and again when the line's legs
+  // change (wayChanged).
+  let wayHtml = '', wayLegs = false;
+  function putWay(route) {
+    const row = el.querySelector('.way-row-slot'), box = el.querySelector('.way-slot');
+    if (!row || !box) return;
+    const x = wayText(wayOf?.(openId, route) ?? null, stationName);
+    const html = x ? wayBox(x) + wayRow(x) : '';
+    wayLegs = Boolean(x?.legs);
+    if (html === wayHtml) return;
+    wayHtml = html;
+    box.innerHTML = x ? wayBox(x) : '';
+    row.innerHTML = x ? wayRow(x) : '';
+    const r = row.querySelector('.way-row');
+    if (r) r.onclick = () => onMore(true);
+  }
+  function wayChanged(id) {
+    if (id !== openId || !shown?.route) return;
+    putWay(shown.route);
+    dashLegs(wayOf?.(openId, shown.route) ?? null);
+    putLaget();
+  }
+  // The stop list's line dashed over each leg not known, as on the map (Max's pick B, 2026-11-28): below the leg's
+  // first stop (way-out), every row between (way-mid: the now line, places, stops taken out), above its last (way-in).
+  function dashLegs(way) {
+    const list = el.querySelector('.panel-table.tl');
+    if (!list) return;
+    for (const r of list.querySelectorAll('.way-out, .way-mid, .way-in')) r.classList.remove('way-out', 'way-mid', 'way-in');
+    for (const leg of way?.legs ?? []) {
+      const kids = [...list.children], from = kids.findIndex(r => r.dataset?.sig === leg.from);
+      const to = from < 0 ? -1 : kids.findIndex((r, k) => k > from && r.dataset?.sig === leg.to);
+      if (to < 0) continue;
+      kids[from].classList.add('way-out');
+      for (let k = from + 1; k < to; k++) kids[k].classList.add('way-mid');
+      kids[to].classList.add('way-in');
+    }
+  }
 
   // The open train's route is drawn (main.js): with "All places" on, the places worked out from it come in.
   function placesReady(id) {
@@ -665,7 +754,7 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
   function putLaget(again = false) {
     const slot = el.querySelector('.tv-slot'), state = stateLines();
     if (!slot || !laget) return;
-    const k = laget.ahead ? 'warn' : laget.warn.length || state.length ? 'note' : '';
+    const k = laget.ahead ? 'warn' : wayLegs ? 'way' : laget.warn.length || state.length || wayHtml ? 'note' : '';
     const sign = el.querySelector('.more-sign');
     if (sign && (sign.dataset.k ?? '') !== k) { sign.dataset.k = k; sign.className = `more-sign${k ? ` ${k}` : ''}`; sign.innerHTML = signHtml(k); }
     const n = laget.warn.length + state.length + laget.notes.length;
@@ -719,5 +808,5 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
     showGlance();
   }
   const toggleFollow = () => { if (!openId || !canFollow) return; setFollowing(!following); onFollow?.(openId, following); };
-  return { open, close, hide, show, setFollowing, toggleFollow, closePick, get following() { return following && canFollow; }, get canFollow() { return Boolean(openId) && canFollow; }, get number() { return number; }, get route() { return shown?.train?.id === openId ? shown.route ?? null : null; }, setStatus, relabel, wake, reroute, placesReady, get openId() { return openId; }, get hidden() { return el.hidden; } };
+  return { open, close, hide, show, setFollowing, toggleFollow, closePick, get following() { return following && canFollow; }, get canFollow() { return Boolean(openId) && canFollow; }, get number() { return number; }, get route() { return shown?.train?.id === openId ? shown.route ?? null : null; }, setStatus, relabel, wake, reroute, placesReady, wayChanged, get openId() { return openId; }, get hidden() { return el.hidden; } };
 }

@@ -16,7 +16,7 @@ User=sparat
 Group=sparat
 WorkingDirectory=/opt/sparat
 Environment=NODE_OPTIONS=--dns-result-order=ipv4first
-ExecStart=/usr/bin/node fetcher/main.mjs --env /etc/sparat/fetcher.env --upload --status-socket /run/sparat/status.sock --self-check-file /etc/sparat/self-check
+ExecStart=/usr/bin/node fetcher/main.mjs --env /etc/sparat/fetcher.env --upload --status-socket /run/sparat/status.sock --self-check-file /etc/sparat/self-check --state-dir /var/lib/sparat
 Restart=always
 RestartSec=5
 # The self-check's own exit codes (78 all as expected, 79 not): never restarted.
@@ -26,9 +26,14 @@ MemoryMax=600M
 # Its status for the monitor, as a local socket file (no network address): /run/sparat/status.sock, group sparat.
 RuntimeDirectory=sparat
 RuntimeDirectoryMode=0750
+# Its one folder on disk (2026-11-28, TODO 77; Max: "Ja, på disk"): /var/lib/sparat, the stops taken out of trains'
+# plans (deleted.json, a few hundred kB at most, rewritten at most every 5 minutes); systemd makes it, owned by sparat.
+StateDirectory=sparat
+StateDirectoryMode=0700
 UMask=0077
 
-# The box: nothing written to disk, home folders hidden, no devices, no way to change the system or gain powers.
+# The box: nothing written to disk but its own folder above, home folders hidden, no devices, no way to change the
+# system or gain powers.
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true
