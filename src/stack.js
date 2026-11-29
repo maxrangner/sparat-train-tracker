@@ -942,7 +942,6 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     if (isRoot(pg)) { openRoot(pg, prev, opts); return true; }
     stack.push(pg);
     while (stack.length > MAX_PAGES + 1) { const gone = stack.splice(1, 1)[0]; gone.def.unmount?.(); gone.el.remove(); }
-    recent(key);
     show(pg, prev, 1, opts);
     return true;
   }
@@ -1072,7 +1071,9 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     return true;
   }
 
-  // The pages opened lately (the empty search's "Recent"), newest first.
+  // The pages picked lately from a typed search (the empty search's "Recent"), newest first: src/main.js adds one when a
+  // row of the search's results is tapped with text in the box (Max, 2026-11-29: '"senaste" should only be actively
+  // searched for, not the ones I clicked'). A map tap, a board, Home or a link adds nothing.
   const lately = [];
   function recent(key) {
     if (key === 'home' || key.startsWith('page:') || key.startsWith('pick:')) return;
@@ -1209,7 +1210,7 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     get target() { return { ...target }; },
     whenSettled: () => (gliding ? new Promise((r) => { waiters.push(r); }) : Promise.resolve({ ...target })),
     onSettled(fn) { settledFns.add(fn); return () => settledFns.delete(fn); },
-    openSearch, closeSearch, refreshBar: syncBar, recent: () => [...lately],
+    openSearch, closeSearch, refreshBar: syncBar, recent: () => [...lately], remember: recent,
     onSearch(fn) { onSearch = fn; },
     pageEl: key => stack.find(p => p.key === key)?.el ?? null,
     pageDef: key => stack.find(p => p.key === key)?.def ?? null,
