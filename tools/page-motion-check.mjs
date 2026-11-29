@@ -1,16 +1,16 @@
-// How a page comes into the sheet (Debug → Page change; Max, 2026-11-24: "Do A, B and F and put them in debug
-// options"; "They slide in AND fade in. Remove the fade on all"): for each way ('side', 'rise', 'strip'), on a phone and
-// a computer, a train opened from Home at rest and Störningar opened by its chip (live only): the pages move along their way's axis (sideways for side,
-// up and down for rise and strip), nothing in them fades while they come in, the page arrives. Replay CARD_HOUR.
+// How a page comes into the sheet (Max, 2026-11-24: "They slide in AND fade in. Remove the fade on all"; the other two
+// ways, 'rise' and 'strip', were Debug → Page change until 2026-11-29, Max: "Remove from debug settings ... page
+// change"): on a phone and a computer, a train opened from Home at rest, Störningar (live only) and Statistik opened by
+// their chips: the pages move sideways, nothing in them fades while they come in, the page arrives. Replay CARD_HOUR.
 // node tools/page-motion-check.mjs (with npm run dev; PAGE= for another port).
 import { launch, sleep, CARD_HOUR } from './lib/browser.mjs';
 import * as S from './lib/screen.mjs';
 const browser = await launch();
 const fails = [];
 const ok = (c, w) => { console.log(c ? 'ok  ' : 'FAIL', w); if (!c) fails.push(w); };
-for (const motion of ['side', 'rise', 'strip']) {
+for (const motion of ['side']) {
   for (const pc of [false, true]) {
-    const page = await S.waitForMap(browser, { replay: CARD_HOUR, theme: 'dark', lang: 'sv', motion, ...(pc ? { size: { width: 1280, height: 800 } } : {}) });
+    const page = await S.waitForMap(browser, { replay: CARD_HOUR, theme: 'dark', lang: 'sv', ...(pc ? { size: { width: 1280, height: 800 } } : {}) });
     await sleep(2500);
     // (from Home at rest: Home has no other height since the start chips, 2026-11-25; at half until then)
     await S.toRest(page);
@@ -43,7 +43,7 @@ for (const motion of ['side', 'rise', 'strip']) {
         on = false;
         return { fades: [...fades].slice(0, 5), axes: [...axes].join(''), top: window.__stack.top() };
       }, what, id);
-      const want = motion === 'side' ? 'x' : 'y';
+      const want = 'x';
       const arrived = what === 'train' ? r.top.startsWith('train:') : r.top === (what === 'list' ? 'dislist' : 'stats');
       if (what === 'list' && r.top === 'home') { console.log(`note ${motion} ${pc ? 'PC' : 'phone'}: no Störningar chip now (live only; not checked)`); continue; }
       ok(arrived && r.axes === want && !r.fades.length, `${motion} ${pc ? 'PC' : 'phone'} ${what}: on ${r.top}, moved along ${r.axes || 'nothing'} (want ${want}), fading: ${r.fades.join(', ') || 'none'}`);
@@ -69,5 +69,5 @@ for (const speed of ['fast', 'calm']) {
   await page.close();
 }
 await browser.close();
-console.log(fails.length ? `page-motion-check: ${fails.length} failed` : 'page-motion-check ok: each way moves along its axis, nothing fades');
+console.log(fails.length ? `page-motion-check: ${fails.length} failed` : 'page-motion-check ok: pages move sideways, nothing fades; Calmer takes 4/3');
 process.exit(fails.length ? 1 : 0);

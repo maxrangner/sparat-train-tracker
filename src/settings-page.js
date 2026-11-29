@@ -7,7 +7,7 @@ import { settings, setSetting, onSettingChange } from './settings.js';
 import { translatePage, lang } from './i18n.js';
 import { ACCENTS, DEFAULT_ACCENT } from './colours.js';
 
-const MAP_LOOK = new Set(['theme', 'trainStyle', 'toyZoom', 'trainSymbol', 'accent', 'routeNames', 'nameSide', 'pillSide', 'routeEdge', 'colourBlind']);
+const MAP_LOOK = new Set(['theme', 'trainStyle', 'toyZoom', 'accent', 'routeNames', 'nameSide', 'pillSide', 'routeEdge', 'colourBlind']);
 const MODEL_SIZE = new Set(['toySize', 'modelSize', 'toyClose', 'realClose', 'trueSize']);   // read each frame (trains-3d.js): drawn once now
 
 export function createSettingsPage(ctx) {
@@ -76,10 +76,8 @@ export function createSettingsPage(ctx) {
       if (top !== 'home') stack.pageDef(top)?.redraw?.();
       stack.refreshBar();
     }
-    if (key === 'boardRows') board.relabel();
     if (key === 'allPlaces') panel.relabel();
-    if (key === 'homeLegend') { if (!settings.homeLegend) filter.setLate(null); home.redraw(); }   // (Debug → Lateness colours in Filter)
-    if (key === 'pageMotion' || key === 'motionSpeed' || key === 'morePill') markMotion();
+    if (key === 'motionSpeed' || key === 'morePill') markMotion();
     if (key === 'disruptionsMap') map.showDisruptions();
     if (key === 'dayNight') { map.sunShow(); frame.invalidate(true); }   // (the sun's line, the glow and the lit windows)
     if (key === 'scaleSlider') map.sliderShow();

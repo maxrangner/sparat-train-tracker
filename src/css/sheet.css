@@ -149,24 +149,6 @@
   .sh-pages > .pg.out-fade { animation: pg-out-fade calc(.12s * var(--mk, 1)) linear both; pointer-events: none; z-index: 3; }
   .sh-pages:has(> .pg.out-fade) { overflow: visible; }   /* (its title line lies above the pages' top now, where the head came back; the sheet's own edge still cuts) */
   @keyframes pg-out-fade { to { opacity: 0; } }
-  /* The other two ways (Debug → Page change, src/settings.js pageMotion): 'rise', the new page comes as a card from the
-     sheet's edge over the one before, which stays still (back: away the same way); 'strip', the pages one strip along
-     the sheet. The sheet's edge (--edge): the bottom on a phone, the top on a computer. */
-  :root[data-motion="rise"] .sh-pages > .pg { background: var(--bg); }
-  :root[data-motion="rise"] .pg.in-r { animation: pg-rise-in calc(var(--t-page-long) * var(--mk, 1)) var(--ez) both; z-index: 2; }
-  :root[data-motion="rise"] .pg.out-r { animation: pg-rise-out calc(.26s * var(--mk, 1)) cubic-bezier(.4, 0, .8, .4) both; z-index: 2; }
-  :root[data-motion="rise"] :is(.pg.out-l, .pg.in-l) { animation: pg-still calc(var(--t-page-long) * var(--mk, 1)) both; }
-  :root[data-motion="strip"] .pg.in-r { animation: pg-strip-in-r calc(var(--t-page-long) * var(--mk, 1)) var(--ez) both; }
-  :root[data-motion="strip"] .pg.out-l { animation: pg-strip-out-l calc(var(--t-page-long) * var(--mk, 1)) var(--ez) both; }
-  :root[data-motion="strip"] .pg.in-l { animation: pg-strip-in-l calc(var(--t-page-long) * var(--mk, 1)) var(--ez) both; }
-  :root[data-motion="strip"] .pg.out-r { animation: pg-strip-out-r calc(var(--t-page-long) * var(--mk, 1)) var(--ez) both; }
-  @keyframes pg-still { to { transform: none; } }
-  @keyframes pg-rise-in { from { transform: translateY(var(--edge, 100%)); } }
-  @keyframes pg-rise-out { to { transform: translateY(var(--edge, 100%)); } }
-  @keyframes pg-strip-in-r { from { transform: translateY(var(--edge, 100%)); } }
-  @keyframes pg-strip-out-l { to { transform: translateY(calc(-1 * var(--edge, 100%))); } }
-  @keyframes pg-strip-in-l { from { transform: translateY(calc(-1 * var(--edge, 100%))); } }
-  @keyframes pg-strip-out-r { to { transform: translateY(var(--edge, 100%)); } }
 
   /* The start's chips (src/start-chips.js): a row of named buttons, an icon and a number each (as Home's card titles
      were: src/css/page.css .ct-ic, .ct-n); floating over the map just above the bar at rest, in the card's head while
@@ -244,7 +226,6 @@
     #sheet .sh-fade { bottom: var(--grab-h-wide); height: 32px; background: linear-gradient(to bottom, color-mix(in srgb, var(--bg) 0%, transparent), var(--bg) 40%); }
     #sheet[data-page="train"] .sh-fade { bottom: 8px; }
     #sheet .sh-more { display: none; }
-    .sh-pages { --edge: -100%; }
   }
 
   @media (prefers-reduced-motion: reduce) {

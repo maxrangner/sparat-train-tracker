@@ -97,7 +97,7 @@ const MAX_PAGES = 12;          // pages over Home at most (the oldest go)
 // padding på 'mer' pillret"; the pill 24 px tall, 4 px over the bottom bar); a computer's sign has its own band under
 // the page. geo.topRoom: full height leaves this much at the top (the live mark).
 const PAGE_LOW_PX = 140;       // a page resting low: its bar and its first line
-// A page change's end: the longest of them (src/css/tokens.css --t-page-long; Debug → Page change), at the chosen speed (Debug →
+// A page change's end: the longest of them (src/css/tokens.css --t-page-long), at the chosen speed (Debug →
 // Animation speed). The leaving page's picture goes then; the page coming in keeps its class 100 ms more (it surely stands).
 const pageDone = () => Math.max(ms('page'), ms('page-long'));
 const TAP_PX = 14;             // a tap on the handle: the finger moved less than this (a real finger wanders)...

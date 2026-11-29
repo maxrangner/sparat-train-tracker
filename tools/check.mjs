@@ -364,7 +364,7 @@ const SCREENS = [
   ['taps', 'tools/tap-check.mjs', 45],                   // the tap rules: one map tap always does something, trains and stations open at once, Show only stays (Max, 2026-11-23)
   ['filter pills', 'tools/filter-pills-check.mjs', 25],    // two filters, two pills, each × its own (Max, 2026-11-24)
   ['home icons', 'tools/home-icons-check.mjs', 25],        // an icon before every card's title on Home, its number and colour (Max's pick A, 2026-11-25)
-  ['page motion', 'tools/page-motion-check.mjs', 40, true], // Debug → Page change: each way along its axis, no fade (Max, 2026-11-24; alone: it reads pages mid-slide)
+  ['page motion', 'tools/page-motion-check.mjs', 40, true], // pages sideways, no fade; Calmer 4/3 as long (Max, 2026-11-24; alone: it reads pages mid-slide)
   ['ui sweep', 'tools/ui-sweep.mjs', 600, true, true],   // every sheet transition frame by frame, the paths Max used, empty room, the menu's place (before main only, as CLAUDE.md says: --round holds it back; it had no flag, so it ran in every round; the code review of 2026-11-28)
 ];
 const screenJobs = [];

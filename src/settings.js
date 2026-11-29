@@ -19,12 +19,9 @@ const DEFAULTS = {
   toyClose: 6,
   realClose: 2.5,
   trueSize: false,      // "Realistic size": real size at every zoom, the sizes above not used
-  boardRows: 12,        // trains on a station's board (Max, 2026-11-12: "a certain amount of trains")
-  // A train further out: 'circle', or 'triangle' pointing the way it goes (Max, 2026-11-13, a debug setting; the
-  // triangle the default since 2026-11-14, Max: "make triangles default"); 'dart', a wide arrow with a notch at the
-  // back, to try (Max, 2026-11-15: option C of the arrow sketches, under Debug).
-  // Since 2026-11-15 'drop' (the Soft look, Max: "Drops"): a circle with a point showing the way.
-  trainSymbol: 'drop',
+  // (Removed from Debug 2026-11-29, Max: "Remove from debug settings: train shape, positions arriving, station board,
+  // lateness color in filter, page change"; each kept as it was: the drop, 12 trains on a board, Filter's lateness bar,
+  // pages sideways; a value a phone saved before is left unread. pageOverTrain went too: read nowhere.)
   // The accent colour: buttons, the chosen train's route (Max, 2026-11-15: a setting, a few curated colours;
   // src/colours.js ACCENTS).
   accent: DEFAULT_ACCENT,
@@ -44,25 +41,13 @@ const DEFAULTS = {
   // A stretch of the open train's way that is not known (TODO 77; Debug, Max 2026-11-28: "E, with C as debug toggle"):
   // 'straight' (E: dashed straight to each known stop) or 'rails' (C: dashed along the rails, the way the line guessed).
   unknownWay: 'straight',
-  // Home's lateness colours at the top (Debug, Max 2026-11-23: "Add debug toggle to remove the first colored keys in main
-  // card"): on, as before.
-  homeLegend: true,
   // The grey pill behind the sheet's "More ⌄" at its bottom edge (Debug, Max 2026-11-26: "remove the little pill around
   // 'More v' etc. Put in as a debug toggle"): off. src/css/sheet.css .sh-more.
   morePill: false,
-  // How a page comes into the sheet (Debug, Max 2026-11-24: "Do A, B and F and put them in debug options"; "Remove the
-  // fade on all"; the motion lab https://claude.ai/artifact/EtVxL1BiRBaYbgocQSw7xS): 'side' (A, sideways, as since the
-  // push of 2026-11-24), 'rise' (B, a card from the sheet's edge over the page before) or 'strip' (F, one strip along the
-  // sheet). src/css/sheet.css :root[data-motion].
-  pageMotion: 'side',
   // How fast a page change and the sheet's glide go (Debug, Max 2026-11-24: "add setting for animation speed. Use current
   // speed as fast, and add a slower at 75%"): 'fast' (as before) or 'calm' (75 % of the speed: 4/3 of the time).
   // src/css/tokens.css :root[data-mspeed]; src/motion.js speed().
   motionSpeed: 'fast',
-  // A menu screen opened over an open train's card (Debug, Max 2026-11-20: "Make a debug toggle for the three
-  // options"; src/main.js openPage): 'card' (the card waits under it), 'follow' (the card goes, the train stays
-  // followed) or 'clear' (card and train let go).
-  pageOverTrain: 'card',
   // The open train's station names (Debug, Max 2026-11-21: "C, but put all three in a debug setting"): 'contrast' (a
   // pill the other way from the trains' labels: light on the dark map, dark on the light), 'pill' (the trains' own
   // pill, as before) or 'plain' (bold text, no pill).
@@ -103,19 +88,14 @@ const KEYS = {
   toyClose: { param: 'toyclose' },
   realClose: { param: 'realclose' },
   trueSize: { param: 'truesize' },
-  boardRows: { param: 'boardrows' },
-  trainSymbol: { param: 'symbol' },
   accent: { param: 'accent' },
   noEstimate: { param: 'noest' },
   disruptionsMap: { param: 'dis' },
   routeEdge: { param: 'routeedge' },
   dayTrails: { param: 'trails' },
   unknownWay: { param: 'unknownway' },
-  homeLegend: { param: 'legend' },
   morePill: { param: 'morepill' },
-  pageMotion: { param: 'motion' },
   motionSpeed: { param: 'mspeed' },
-  pageOverTrain: { param: 'overtrain' },
   routeNames: { param: 'routenames' },
   nameSide: { param: 'nameside' },
   pillSide: { param: 'pillside' },
@@ -146,19 +126,14 @@ const valid = {
   toyClose: halves(1, 6),
   realClose: halves(1, 6),
   trueSize: v => (v === true || v === 'true' || v === '1' ? true : v === false || v === 'false' || v === '0' ? false : undefined),
-  boardRows: v => (v !== null && v !== undefined && Number.isFinite(Number(v)) ? Math.max(4, Math.min(40, Number(v))) : undefined),
-  trainSymbol: v => (['circle', 'triangle', 'dart', 'drop'].includes(v) ? v : undefined),
   accent: v => (typeof v === 'string' && Object.hasOwn(ACCENTS, v) ? v : undefined),
   noEstimate: v => (['guess', 'planned'].includes(v) ? v : undefined),
   disruptionsMap: v => (['all', 'problems', 'off'].includes(v) ? v : undefined),
   routeEdge: v => (v === true || v === 'true' || v === '1' ? true : v === false || v === 'false' || v === '0' ? false : undefined),
   dayTrails: v => (v === true || v === 'true' || v === '1' ? true : v === false || v === 'false' || v === '0' ? false : undefined),
   unknownWay: v => (['straight', 'rails'].includes(v) ? v : undefined),
-  homeLegend: v => (v === true || v === 'true' || v === '1' ? true : v === false || v === 'false' || v === '0' ? false : undefined),
   morePill: v => (v === true || v === 'true' || v === '1' ? true : v === false || v === 'false' || v === '0' ? false : undefined),
-  pageMotion: v => (['side', 'rise', 'strip'].includes(v) ? v : undefined),
   motionSpeed: v => (['fast', 'calm'].includes(v) ? v : undefined),
-  pageOverTrain: v => (['card', 'follow', 'clear'].includes(v) ? v : undefined),
   routeNames: v => (v === 'contrast' ? v : undefined),   // (fixed since 2026-11-23: Max, 'Remove debug settings'; a value saved before is ignored)
   nameSide: v => (v === 'auto' ? v : undefined),   // (fixed, as routeNames)
   pillSide: v => (v === 'auto' ? v : undefined),   // (fixed, as routeNames)
