@@ -168,6 +168,27 @@ try {
     ok(d0.keys.includes('pick:') && d0.top.startsWith('train:') && !dTops.some(k => k?.startsWith('pick:')) && d1.keys === 'home' && dTops.length === 1,
       `${dev} R1d: ${d0.keys}, map taps: ${dTops.join(' -> ')} (want Home in one tap, never the list again)`);
 
+    // ---- R1 (e): a page at full (Settings), one tap on the map left beside or above it: closed (a phone: only the
+    // strip at the top is map; it lowered the page to half until Max's question 2 of 2026-11-29) ----
+    await toRest(p);
+    await openFromMenu(p, 'settings');
+    await setLevel(p, 2);
+    await sleep(400);
+    const f0 = await state();
+    const strip = await p.evaluate(() => {
+      const top = document.getElementById('sheet').getBoundingClientRect().top, wide = innerWidth >= 440;
+      for (let y = wide ? 300 : 6; y < (wide ? innerHeight - 60 : top - 4); y += 6) for (let x = wide ? 600 : 100; x < innerWidth - 80; x += 20) {
+        if (document.elementFromPoint(x, y)?.tagName === 'CANVAS' && !window.__map.queryRenderedFeatures([[x - 30, Math.max(0, y - 30)], [x + 30, y + 30]]).some(f => /train|station/.test(f.layer.id) || f.layer.type === 'symbol')) return { x, y };
+      }
+      return null;
+    });
+    if (!strip) notes.push(`${dev} R1e: no empty map beside the page at full (not checked)`);
+    else {
+      await tap(strip);
+      const f1 = await state();
+      ok(f0.level === 2 && f1.keys === 'home' && f1.level === 0, `${dev} R1e: Settings at full, one tap on the map (${strip.x}, ${strip.y}): ${say(f0)} -> ${say(f1)} (want Home at rest)`);
+    }
+
     // ---- R4: Esc one page back (the list); no Home chip (2026-11-23): a pull down below low goes home ----
     await toRest(p);
     await openPickTrain();
