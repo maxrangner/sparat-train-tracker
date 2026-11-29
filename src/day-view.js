@@ -58,9 +58,13 @@ const AHEAD_S = 25;                   // a play fetches the slots it reaches wit
 const TRAIL_MS = 200;                 // the picked train's line worked out again at most this often
 // Trails (Max, 2026-11-28: "Give all moving trains a little trail that fades out after a while"; "this has to be tuned,
 // and should look good at all speeds"): as long as the speed chosen plays in TAIL_WATCH_S seconds of watching, at least
-// TAIL_MIN_MS and at most TAIL_MAX_MS of the trains' time (×1, ×10: 2 min; ×60: 4; ×180: 12; ×600: 40). Paused, the
-// length of the speed chosen. A train that went less than TAIL_MIN_M in it gets none (standing).
+// TAIL_MIN_MS and at most TAIL_MAX_MS of the trains' time (×1, ×10: 2 min; ×60: 4; ×180: 12; ×600: 40). A train that went
+// less than TAIL_MIN_M in it gets none (standing).
+// They fade with time (Max, 2026-11-29: "Rewind trails should fade with time. Now they seem to stay when stopped"): never
+// longer than what has played since the last jump (a scrub, a seek: they grow from nothing), and paused they draw back
+// into their trains in TAIL_FADE_MS of watching.
 const TAIL_WATCH_S = 4;
+const TAIL_FADE_MS = 4000;
 const TAIL_MIN_MS = 2 * 60000;
 const TAIL_MAX_MS = 40 * 60000;
 const TAIL_MIN_M = 50;
@@ -69,6 +73,8 @@ export function createDayView({ history, overview = async () => null, stationNam
   const root = document.documentElement;
   let day = null;                     // src/day-trains.js, made at the first open (the rail network is there by then)
   let shown = false, T = null, rate = 0, speed = FIRST_SPEED, lastTs = null, waiting = false, timer = null;
+  // the trails' length: the trains' time played since the last jump (ms), and, paused, the length then and when
+  let played = 0, stillFrom = null, stillLen = 0;
   const slots = new Map();            // slot -> { state: 'loading' | 'ok' | 'gap', n, c: { ontime, some, late, unknown }, at }
   let sum = null, sumFirst = null, sumAt = 0;   // the day's overview: slot -> { n, c } (null: none yet), its first slot, made when
   const queue = [];
@@ -215,6 +221,7 @@ export function createDayView({ history, overview = async () => null, stationNam
     if (at >= end - 1000) { live(); return; }
     T = Math.max(startT(), at);
     if (!keep) rate = 0;
+    played = 0; stillFrom = null;   // (a jump: the trails grow again from nothing)
     need(T);
     setMode(true);
     draw();
@@ -247,8 +254,10 @@ export function createDayView({ history, overview = async () => null, stationNam
     if (!day) return;
     if (rate) { rate = 0; draw(); return; }
     const at = Math.max(startT(), T ?? edge() - BACK_FROM_LIVE);
+    const from = T === null ? 0 : tailMs();   // (on again: the trails go on from the length they had drawn back to)
     rate = SPEEDS[speed]; lastTs = null;
     seek(at, { keep: true });
+    played = from;
     // (only at Home at rest: over an open page Play hid it; the code review of 2026-11-28)
     if (!isWide() && canCompact()) setCompact(true);
   }
@@ -267,8 +276,21 @@ export function createDayView({ history, overview = async () => null, stationNam
     const next = T + dt * rate;
     if (next >= upTo() - 1000) { live(); return true; }
     if (historySlot(next) !== historySlot(T)) need(next);
+    played = Math.min(TAIL_MAX_MS, played + (next - T));
     T = next;
     return dt > 0;
+  }
+
+  // The trails' length now (ms of the trains' time): the speed's, up to what has played since the last jump; paused, it
+  // draws back to nothing in TAIL_FADE_MS of watching.
+  function tailMs() {
+    const full = Math.min(played, Math.max(TAIL_MIN_MS, Math.min(TAIL_MAX_MS, SPEEDS[speed] * TAIL_WATCH_S * 1000)));
+    if (rate) { stillFrom = null; return full; }
+    const t = performance.now();
+    if (stillFrom === null) { stillFrom = t; stillLen = full; }
+    const left = stillLen * Math.max(0, 1 - (t - stillFrom) / TAIL_FADE_MS);
+    if (!left) played = 0;
+    return left;
   }
 
   // ---------- drawing ----------
@@ -618,7 +640,9 @@ export function createDayView({ history, overview = async () => null, stationNam
     refreshBubble() { if (bubbleIds) { bubble(bubbleAll, picked); placeBubble(); } },
     // Rewind's trails: on (the button in the bar), their length now (ms of the trains' time), a train's
     get trails() { return Boolean(settings.dayTrails); },
-    tailMs: () => Math.max(TAIL_MIN_MS, Math.min(TAIL_MAX_MS, SPEEDS[speed] * TAIL_WATCH_S * 1000)),
+    tailMs,
+    // (paused with trails still drawing back: src/frame.js draws them each frame then, not 4 times a second)
+    get tailsFading() { return Boolean(settings.dayTrails && T !== null && !rate && stillFrom !== null && performance.now() - stillFrom < TAIL_FADE_MS && stillLen > 0); },
     tailOf: (id, L) => (day && T !== null ? day.tailOf(id, T, L, TAIL_MIN_M) : null),
     get stationShown() { return Boolean(station); },
     at: (at, near) => (day ? day.at(at, { near, budgetMs: 6 }) : []),   // (6 ms a frame for new ways along the rails)

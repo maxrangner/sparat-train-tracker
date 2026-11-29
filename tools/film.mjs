@@ -225,6 +225,11 @@ const SCENES = [
   { name: 'rewind live tap station', files: true, setup: async (p) => { await dayOpen(p); await p.evaluate(() => { window.__day.live(); window.__map.jumpTo({ center: [18.058, 59.33], zoom: 13 }); }); await sleep(1200);
     p.__st = await p.evaluate(() => { const f = window.__map.queryRenderedFeatures({ layers: ['station-dots'] })[0]; return f && window.__map.project(f.geometry.coordinates); }); },
     act: async (p) => { if (p.__st) await p.touchscreen.tap(p.__st.x, p.__st.y); }, ms: 1200 },
+  // (trails on, playing, then paused: they draw back into their trains in 4 s; Max, 2026-11-29: "Rewind trails should fade
+  // with time. Now they seem to stay when stopped")
+  { name: 'rewind trails pause', files: true, setup: async (p) => { await dayBack(p); await p.evaluate(() => { window.__map.jumpTo({ zoom: 10 }); }); await speedTo(p, 3);
+    if (await p.evaluate(() => document.querySelector('#day .day-trails').getAttribute('aria-pressed') !== 'true')) await fingerTap(p, '#day .day-trails');
+    await playClick(p); await sleep(2500); }, act: p => playClick(p), ms: 4800, frames: 60 },
   { name: 'rewind close', files: true, setup: async (p) => { await dayBack(p); }, act: p => fingerTap(p, '#day .day-x'), ms: 1200 },
 ];
 

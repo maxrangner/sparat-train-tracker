@@ -388,27 +388,53 @@ try {
   await sleep(400);
   const trailsNow = () => page.evaluate(() => ({ pressed: document.querySelector('#day .day-trails').getAttribute('aria-pressed'),
     tails: window.__map.getSource('day-tails')?.serialize?.().data?.features ?? [], moving: (window.__last3d ?? []).filter(x => x.v > 3).length }));
+  // (their whole length on the map, in degrees: they draw back when paused)
+  const tailLen = t => t.tails.reduce((n, f) => n + f.geometry.coordinates.reduce((m, c, i, a) => (i ? m + Math.hypot(c[0] - a[i - 1][0], c[1] - a[i - 1][1]) : 0), 0), 0);
+  // (played for a while at ×60, the whole bar back: a phone's play makes it compact, and compact has no trails button)
+  const playFor = async (ms) => { await page.evaluate(() => { const el = document.querySelector('#day .day-speed'); el.value = '2'; el.dispatchEvent(new Event('input', { bubbles: true })); if (!window.__day.rate) window.__day.play(); }); await sleep(ms); };
+  const pause = () => page.evaluate(() => { if (window.__day.rate) window.__day.play(); window.__day.expand(); });
   for (let k = 0; k < 2; k++) {
     await fingerTap(page, '#day .day-trails');
-    await sleep(700);
+    await playFor(1500);
     const on = await trailsNow();
     const fit = on.tails.every(f => f.geometry.coordinates.length > 1 && ['ontime', 'some', 'late', 'unknown'].includes(f.properties.late));
-    expect(on.pressed === 'true' && on.tails.length >= 3 && fit, `trails on (${k + 1}): button ${on.pressed}, ${on.tails.length} trails for ${on.moving} moving trains`);
+    expect(on.pressed === 'true' && on.tails.length >= 3 && fit, `trails on and playing (${k + 1}): button ${on.pressed}, ${on.tails.length} trails for ${on.moving} moving trains`);
+    // paused they draw back into their trains (Max, 2026-11-29: "Rewind trails should fade with time. Now they seem to
+    // stay when stopped"): shorter after 2 s, gone after 4.5
+    await pause();
+    await sleep(300);
+    const p0 = tailLen(await trailsNow());
+    await sleep(1900);
+    const p1 = tailLen(await trailsNow());
+    await sleep(2500);
+    const p2 = await trailsNow();
+    expect(p0 > 0 && p1 < p0 * 0.75 && p2.tails.length === 0, `paused, the trails draw back: ${p0.toFixed(3)} then ${p1.toFixed(3)} after 2 s (want under 3/4), ${p2.tails.length} trails after 4.5 s (want none)`);
     await fingerTap(page, '#day .day-trails');
     await sleep(700);
     const off = await trailsNow();
     expect(off.pressed === 'false' && off.tails.length === 0, `trails off (${k + 1}): button ${off.pressed}, ${off.tails.length} trails left`);
   }
-  // on, then back to live: no trails on the live map; back at an earlier moment they are there again
+  // after a jump they grow from nothing: none at once, there after a moment of playing
   await fingerTap(page, '#day .day-trails');
+  await playFor(1200);
+  await pause();
+  await page.evaluate(t => window.__day.seek(t), pick.p.time + 20 * 60000);
+  await until(page, () => !window.__day.state().waiting, 6000);
   await sleep(500);
+  const jumped = await trailsNow();
+  await playFor(1500);
+  const grown = await trailsNow();
+  expect(jumped.tails.length === 0 && grown.tails.length >= 3, `after a jump: ${jumped.tails.length} trails at once (want none), ${grown.tails.length} after 1.5 s of playing`);
+  // on, then back to live: no trails on the live map; back at an earlier moment and playing they are there again
+  await pause();
   await page.evaluate(() => window.__day.live());
   await sleep(700);
   const liveTails = await trailsNow();
   expect(liveTails.tails.length === 0, `trails on the live map: ${liveTails.tails.length} (Rewind only)`);
   await page.evaluate(t => window.__day.seek(t), pick.p.time);
-  await sleep(900);
+  await playFor(1500);
   expect((await trailsNow()).tails.length >= 3, 'trails not back at an earlier moment after live');
+  await pause();
   await fingerTap(page, '#day .day-trails');
   await sleep(300);
 
