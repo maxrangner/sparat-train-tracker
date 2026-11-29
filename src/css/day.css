@@ -153,6 +153,12 @@
     :is(.day-compact, .day-bare) .maplibregl-map .maplibregl-ctrl-bottom-right { bottom: calc(var(--day-h, 0px) + env(safe-area-inset-bottom, 0px)); }
     :is(.day-compact, .day-bare) .scale { bottom: calc(var(--day-h, 0px) + 74px + env(safe-area-inset-bottom, 0px)); }
     :is(.day-compact, .day-bare) #credit { bottom: calc(var(--day-h, 0px) + 10px + env(safe-area-inset-bottom, 0px)); }
+    /* (bare: the chips stand on the bar, so the map's buttons, the scale and the credit stand on the chips, as at Home
+       without Rewind: the 3D button hid behind Statistik's end; Max's question 6 of 2026-11-29. --chips-h: the row and
+       the 10 px under it, 0 while it is hidden, src/start-chips.js) */
+    .day-bare:not(.day-compact) .maplibregl-map .maplibregl-ctrl-bottom-right { bottom: calc(var(--day-h, 0px) + var(--chips-h, 0px) + env(safe-area-inset-bottom, 0px)); }
+    .day-bare:not(.day-compact) .scale { bottom: calc(var(--day-h, 0px) + var(--chips-h, 0px) + 74px + env(safe-area-inset-bottom, 0px)); }
+    .day-bare:not(.day-compact) #credit { bottom: calc(var(--day-h, 0px) + var(--chips-h, 0px) + 10px + env(safe-area-inset-bottom, 0px)); }
   }
 
   @media (prefers-reduced-motion: reduce) {

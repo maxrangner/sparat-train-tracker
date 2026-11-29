@@ -147,6 +147,19 @@ for (const tz of [null, 'UTC', 'America/New_York']) {
   ok(early.midnight !== null && !show(early).includes('Igår') && show(early).startsWith('Idag'), `midnight just after the start: ${show(early)} (no "Igår" on "Idag")`);
   const late = ticksFor(Z('2026-11-26T00:30:00Z'), Z('2026-11-26T23:40:00Z'), 300, words);
   ok(late.midnight !== null && late.midnight > 280 && !show(late).includes('Idag') && show(late).startsWith('Igår') && show(late).endsWith('nu'), `midnight just before now: ${show(late)}, its line at ${late.midnight?.toFixed(1)} px`);
+  // (Max's question 7, 2026-11-29: in English at 11:16 "15" stood on "Yesterday": every 10 minutes of a day, both
+  // languages, no hour's label (about 7 px a letter, centred) within the day word and 6 px)
+  const touching = [];
+  for (const w of [words, { yesterday: 'Yesterday', today: 'Today', now: 'now' }]) {
+    for (let m = 0; m < 24 * 60; m += 10) {
+      const t1 = Z('2026-11-27T00:00:00Z') + m * 60000, r = ticksFor(t1 - 864e5, t1, 297, w);
+      const y = r.ticks.find(t => t.kind === 'yesterday');
+      if (!y) continue;
+      const hit = r.ticks.find(t => t.kind === 'hour' && t.x - t.text.length * 7 / 2 < w.yesterday.length * 7 + 6);
+      if (hit) touching.push(`${w.yesterday} ${new Date(t1).toISOString().slice(11, 16)}Z: ${hit.text} at ${hit.x.toFixed(0)} px`);
+    }
+  }
+  ok(!touching.length, `no hour label on the day word over a whole day, both languages${touching.length ? `: ${touching.slice(0, 4).join('; ')}` : ''}`);
 }
 
 // ---------- 3. the page's reader ----------
