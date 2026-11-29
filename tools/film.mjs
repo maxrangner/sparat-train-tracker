@@ -206,6 +206,13 @@ const SCENES = [
   { name: 'rewind follow close', files: true, setup: async (p) => { await dayBack(p); p.__dayTrain = await dayTrain(p, 15.5); }, act: async (p) => { if (p.__dayTrain) await p.mouse.click(p.__dayTrain.x, p.__dayTrain.y); }, ms: 1800 },
   { name: 'rewind follow close playing', files: true, setup: async (p) => { await dayPicked(p, 15.5); await speedTo(p, 1); }, act: p => playClick(p), ms: 2500 },
   { name: 'rewind map tap', files: true, setup: dayPicked, act: clickMap, ms: 900 },
+  // (a picked train taken out of its trip, a day back where it hadn't started, and back: it stays picked, its bubble and
+  // grey ring at its first stop, the camera there; Max's phone, 2026-11-29: "Should stick around")
+  { name: 'rewind pick out of its trip', files: true, setup: async (p) => { await dayPicked(p); p.__dayT = await p.evaluate(() => window.__day.moment); },
+    act: p => p.evaluate(() => window.__day.seek(window.__day.state().start + 10 * 60000)), ms: 2500, frames: 60 },
+  { name: 'rewind pick back into its trip', files: true, setup: async (p) => { await dayPicked(p); p.__dayT = await p.evaluate(() => window.__day.moment);
+    await p.evaluate(() => window.__day.seek(window.__day.state().start + 10 * 60000)); await until(p, () => !window.__day.state().waiting, 8000); await sleep(1200); },
+    act: p => p.evaluate(t => window.__day.seek(t), p.__dayT), ms: 2500, frames: 60 },
   { name: 'rewind live with a train', files: true, setup: dayPicked, act: async (p) => { if (await p.evaluate(() => window.__day.compact)) { await fingerTap(p, '#day .day-mini-up'); await sleep(400); } await fingerTap(p, '#day .day-live'); }, ms: 2200 },
   // (Rewind open at live, a phone: a tap on a train or a station gives Rewind's bubble, no card or page; Max's phone,
   // 2026-11-29: "Rewind mode is total, even if not rewinded yet")

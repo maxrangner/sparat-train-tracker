@@ -44,7 +44,7 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
       rest: syncing ? ' »»' : '', night: sim?.night ? 1 : 0 };
   };
   // A train at an earlier moment (src/day-trains.js): its own number, company and lateness then.
-  const pastProps = x => ({ label: label(x.number, x.late ?? undefined), late: lateClass(x.late), stale: false, company: x.brand ?? '',
+  const pastProps = x => ({ label: label(x.number, x.late ?? undefined), late: lateClass(x.late), stale: Boolean(x.held), held: x.held ? 1 : 0, company: x.brand ?? '',
     num: String(x.number), mins: x.late === null || x.late === undefined || x.late === 0 ? '' : minutesText(x.late), rest: '', night: x.night ? 1 : 0 });
   const point = (x, properties) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [x.lon, x.lat] }, properties: { id: x.id, bearing: x.bearing, ...properties } });
 

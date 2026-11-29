@@ -2209,13 +2209,14 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       if (selShape.getAttribute('d') !== shape) selShape.setAttribute('d', shape);
       selStale = Boolean(props.stale);
       selLate = props.late;
-      const cls =`sel-train late-${props.stale ? 'stale' : props.late}${modelsAt(map.getZoom()) ? ' model' : ''}${tri ? ' tri' : ''} drop`;
+      // (a picked train held where it isn't running, Rewind: no model is drawn there, so its symbol and ring at every zoom)
+      const cls =`sel-train late-${props.stale ? 'stale' : props.late}${modelsAt(map.getZoom()) && !props.held ? ' model' : ''}${tri ? ' tri' : ''} drop`;
       if (cls !== selClass) { selEl.className = selClass = cls; selLabel.classList.toggle('stale', Boolean(props.stale)); }
       // The triangle turned the way the train goes (the marker lies on the map and turns with it).
       const turn = tri ? `rotate(${(place.bearing ?? 0).toFixed(1)}deg)` : '';
       if (selDot.style.transform !== turn) selDot.style.transform = turn;
       // Round a toy the ring is as wide as the toy is long, plus a margin; otherwise the dot-sized ring (CSS).
-      const ring = isToy() && map.getZoom() >= modelZoom() ? `${settings.toySize + 16}px` : '';
+      const ring = isToy() && map.getZoom() >= modelZoom() && !props.held ? `${settings.toySize + 16}px` : '';
       if (selEl.style.width !== ring) { selEl.style.width = ring; selEl.style.height = ring; }
       holdLabel();
     },
