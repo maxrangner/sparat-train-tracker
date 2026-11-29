@@ -91,6 +91,8 @@
   .day-bubble .db-pick:active { background: var(--hover); }
   /* (the picked train's own label: the bubble over it says it) */
   .day-past .sel-label { display: none; }
+  /* (a phone with the bar open, at live too: its bubble is the label; src/day-view.js setMode) */
+  @media (max-width: 439px) { .day-open .sel-label { display: none; } }
   .only-live { display: grid; gap: 12px; justify-items: start; padding: 6px 2px; }
   .only-live p { margin: 0; font-size: 16px; font-weight: 650; }
   .only-live-row { display: flex; flex-wrap: wrap; gap: 8px; }

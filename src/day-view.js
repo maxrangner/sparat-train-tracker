@@ -65,7 +65,7 @@ const TAIL_MIN_MS = 2 * 60000;
 const TAIL_MAX_MS = 40 * 60000;
 const TAIL_MIN_M = 50;
 
-export function createDayView({ history, overview = async () => null, stationName = sig => sig, now, delay, net, onMode = () => {}, onClose = () => {}, onPick = () => {}, onGone = () => {}, onCompact = () => {} }) {
+export function createDayView({ history, overview = async () => null, stationName = sig => sig, now, delay, net, liveOf = () => null, onMode = () => {}, onClose = () => {}, onPick = () => {}, onGone = () => {}, onCompact = () => {} }) {
   const root = document.documentElement;
   let day = null;                     // src/day-trains.js, made at the first open (the rail network is there by then)
   let shown = false, T = null, rate = 0, speed = FIRST_SPEED, lastTs = null, waiting = false, timer = null;
@@ -181,16 +181,22 @@ export function createDayView({ history, overview = async () => null, stationNam
   function keepUp() { takeOverview(); if (!sum && sumMisses >= 3) fillDay(); }
 
   // ---------- the moment ----------
-  let wasPast = false;
+  let wasPast = false, closing = false;
+  // Rewind is total on a phone while its bar is open, at live too (Max's phone, 2026-11-29: "you should NOT be able to
+  // open train cards ... Rewind mode is total, even if not rewinded yet"): a train tapped at live gets the same bubble
+  // (liveOf), and back to live (Live, a play's end) the picked train keeps its bubble and is followed on; its card comes
+  // only as the bar closes. A computer: as before (back to live, its card).
+  const totalAtLive = () => shown && !closing && !isWide();
   function setMode(past) {
     const was = wasPast;
     wasPast = past;
     root.classList.toggle('day-past', past);
     frameEl.hidden = !past;
     clock.hidden = !past;
-    const pick = picked;   // (back to live: the train picked then, src/day.js follows it on live if it is there)
-    if (!past) { hideBubble(); hideStation(); }
-    if (was !== past) onMode(past, pick);
+    const keep = !past && totalAtLive();
+    const pick = keep ? null : picked;   // (back to live: the train picked then, src/day.js follows it on live if it is there)
+    if (!past && !keep) { hideBubble(); hideStation(); }
+    if (was !== past || closing) onMode(past, pick);
   }
   function seek(at, { keep = false } = {}) {
     if (!day) return;
@@ -413,14 +419,19 @@ export function createDayView({ history, overview = async () => null, stationNam
   // its trip's start → end (Max, 2026-11-27: no time, it is at the top; no Follow, "just follow whatever train is
   // selected"); else a group's trains, a row each, a tap on a row picks it.
   let bubbleIds = null, bubbleAll = null, bubbleFor = null, bubbleW = null, bubbleH = null, picked = null;
+  // (a train at the moment shown, or live while the bar is open at live: { id, number, brand, late, start, end, lon, lat })
+  const placeAt = id => (T === null ? (shown ? liveOf(id) : null) : day.placeOf(id, T));
+  const minuteNow = () => Math.floor((T ?? now()) / 60000);
   const hold = { side: 'down', sideAt: 0, held: null };   // where it sits by its train (src/map.js labelAt)
   function bubble(ids, pick = null) {
-    if (!day || T === null || !ids?.length) { hideBubble(); return; }
+    if (!day || (T === null && !shown) || !ids?.length) { hideBubble(); return; }
     const same = bubbleIds && bubbleIds[0] === ids[0] && !bubbleEl.hidden;   // (its words again: it stays where it is)
     picked = pick;
     bubbleAll = ids;
     bubbleIds = ids.slice(0, 4);
-    const rows = bubbleIds.map(id => day.placeOf(id, T)).filter(Boolean);
+    const rows = bubbleIds.map(placeAt).filter(Boolean);
+    // (the moment's file still coming: kept as it is, a train picked at live taken back in time; src/day-view.js placeAt)
+    if (!rows.length && T !== null && !ready(T) && !bubbleEl.hidden) return;
     if (!rows.length) { hideBubble(); return; }
     const row = p => `${p.brand ? `<span class="co">${esc(p.brand)}</span>` : ''}<b>${esc(String(p.number))}</b>` +
       `<span class="m ${lateClass(p.late)}">${p.late === null || p.late === undefined ? esc(t('dayLateUnknown')) : esc(minutesText(p.late))}</span>`;
@@ -429,9 +440,9 @@ export function createDayView({ history, overview = async () => null, stationNam
       : rows.map(p => `<button type="button" class="db-row db-pick" data-id="${esc(String(p.id))}">${row(p)}</button>`).join('')) +
       (ids.length > bubbleIds.length ? `<div class="db-more">+${ids.length - bubbleIds.length}</div>` : '');
     bubbleEl.classList.toggle('picked', Boolean(picked));
-    if (picked && walk?.id !== picked) startWalk(picked);
+    if (picked && T !== null && walk?.id !== picked) startWalk(picked);
     bubbleEl.hidden = false;
-    bubbleFor = Math.floor(T / 60000);
+    bubbleFor = minuteNow();
     bubbleW = null;   // (measured again where it is placed)
     if (!same) hold.held = null;
   }
@@ -483,14 +494,15 @@ export function createDayView({ history, overview = async () => null, stationNam
   let lastPlace = null;
   function placeBubble(place = lastPlace) {
     lastPlace = place;
-    if (station && T !== null && place) {
+    if (station && place) {
       place(stationHold, station.lon, station.lat, station.w, station.h, false);
       put(stationEl, stationHold, station.w);
     }
-    if (!bubbleIds || T === null || !place) return;
-    const p = day.placeOf(bubbleIds[0], T);
+    if (!bubbleIds || !place) return;
+    const p = placeAt(bubbleIds[0]);
+    if (!p && T !== null && !ready(T)) return;   // (its file still coming: held where it is)
     if (!p) { const was = picked; hideBubble(); if (was) onGone(); return; }
-    if (bubbleFor !== Math.floor(T / 60000)) bubble(bubbleAll, picked);
+    if (bubbleFor !== minuteNow()) bubble(bubbleAll, picked);
     if (bubbleW === null) { bubbleW = bubbleEl.offsetWidth; bubbleH = bubbleEl.offsetHeight; }
     place(hold, p.lon, p.lat, bubbleW, bubbleH);
     put(bubbleEl, hold, bubbleW);
@@ -517,8 +529,9 @@ export function createDayView({ history, overview = async () => null, stationNam
   let station = null;
   const stationHold = { side: 'down', sideAt: 0, held: null };
   function showStation(st) {
-    if (!day || T === null || !st || st.lon === null || st.lon === undefined) { hideStation(); return; }
-    stationEl.innerHTML = `<div class="db-ends">${esc(st.name ?? '')}</div><small>${esc(t('dayBoardLive'))}</small>`;
+    if (!day || (T === null && !shown) || !st || st.lon === null || st.lon === undefined) { hideStation(); return; }
+    // (at live its name alone: the board is live, only not shown while Rewind is open)
+    stationEl.innerHTML = `<div class="db-ends">${esc(st.name ?? '')}</div>${T === null ? '' : `<small>${esc(t('dayBoardLive'))}</small>`}`;
     stationEl.hidden = false;
     station = { sig: st.sig, lon: st.lon, lat: st.lat, w: stationEl.offsetWidth, h: stationEl.offsetHeight };
     stationHold.held = null;
@@ -543,7 +556,9 @@ export function createDayView({ history, overview = async () => null, stationNam
   }
   function close() {
     if (!shown) return;
+    closing = true;
     live();
+    closing = false;
     setCompact(false);
     shown = false;
     el.hidden = true;
@@ -555,6 +570,7 @@ export function createDayView({ history, overview = async () => null, stationNam
   return {
     el, open, close, live, seek, play, setSpeed, tick, relabel, draw, bubble, hideBubble, placeBubble, trail, trailHead,
     station: showStation, hideStation,
+    refreshBubble() { if (bubbleIds) { bubble(bubbleAll, picked); placeBubble(); } },
     // Rewind's trails: on (the button in the bar), their length now (ms of the trains' time), a train's
     get trails() { return Boolean(settings.dayTrails); },
     tailMs: () => Math.max(TAIL_MIN_MS, Math.min(TAIL_MAX_MS, SPEEDS[speed] * TAIL_WATCH_S * 1000)),
@@ -566,6 +582,7 @@ export function createDayView({ history, overview = async () => null, stationNam
     get compact() { return compact; },
     expand: () => setCompact(false),
     get past() { return T !== null; },
+    get waiting() { return T !== null && !ready(T); },   // (the moment's file still coming)
     get moment() { return T; },
     get rate() { return rate; },
     get speed() { return SPEEDS[speed]; },

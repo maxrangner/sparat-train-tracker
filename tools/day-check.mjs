@@ -156,8 +156,14 @@ try {
       return { x: r.left + (T - s.start) / (s.edge - s.start) * r.width, y: r.top + r.height / 2 }; }, T);
     await fingerDrag(page, { x: pt.x + 30, y: pt.y }, pt, { steps: 4 });   // (a finger, as on a phone)
   };
+  // (watched every frame from the drag's start: a finger's drag on a busy PC can take longer than the file's 400 ms, so
+  // a single look after it found the file already there; 2026-11-29)
+  await page.evaluate(() => { window.__wait1 = null; const t0 = performance.now(); const f = () => { const c = document.getElementById('day-clock').textContent;
+    if (/Loading/.test(c) && !document.querySelector('#day .day-shimmer').hidden) window.__wait1 = { clock: c, shimmer: true };
+    if (!window.__wait1 && performance.now() - t0 < 5000) requestAnimationFrame(f); }; requestAnimationFrame(f); });
   await dragTo(pick.p.time);
-  const wait1 = await page.evaluate(() => ({ clock: document.getElementById('day-clock').textContent, shimmer: !document.querySelector('#day .day-shimmer').hidden }));
+  await until(page, () => Boolean(window.__wait1), 3000);
+  const wait1 = await page.evaluate(() => window.__wait1 ?? { clock: document.getElementById('day-clock').textContent, shimmer: !document.querySelector('#day .day-shimmer').hidden });
   expect(/Loading/.test(wait1.clock) && wait1.shimmer, `a drag into a slot not fetched yet: the clock says "${wait1.clock}", the slot ${wait1.shimmer ? 'shimmers' : 'does not shimmer'}`);
   const loaded = await until(page, () => document.querySelector('#day .day-shimmer').hidden && !/Loading/.test(document.getElementById('day-clock').textContent), 4000);
   expect(loaded, 'the waiting did not end when the file came');
@@ -464,6 +470,34 @@ try {
   expect(onTop === 'nav' || onTop === 'apart', `☰'s menu with the ribbon open: ${onTop} on top where they meet`);
   await page.click('#nav-button');
   await until(page, () => document.getElementById('nav').hidden, 3000);
+  // Rewind total at live on a phone (Max's phone, 2026-11-29: "you should NOT be able to open train cards ... Rewind
+  // mode is total, even if not rewinded yet"): a live train tapped by finger gets Rewind's bubble by it, no card; × closes
+  // the bar and its card comes
+  const liveTrain = await page.evaluate(async () => {
+    const all = window.__last3d ?? [], alone = t => !all.some(o => o !== t && Math.hypot((o.lon - t.lon) * 0.5, o.lat - t.lat) * 111195 < 400);
+    const x = all.filter(t => alone(t) && window.__trains.get(t.id))[0];
+    if (!x) return null;
+    window.__map.jumpTo({ center: [x.lon, x.lat], zoom: 12 });
+    await new Promise(r => setTimeout(r, 1200));
+    const n = (window.__last3d ?? []).find(t => t.id === x.id);
+    return n && { id: x.id, ...window.__map.project([n.lon, n.lat]) };
+  });
+  if (expect(liveTrain, 'no live train alone on the map to tap at live')) {
+    await page.touchscreen.tap(liveTrain.x, liveTrain.y);
+    await sleep(1500);
+    const tappedLive = await page.evaluate(() => { const b = document.getElementById('day-bubble'), r = b.getBoundingClientRect(), p = window.__map.project(window.__map.getCenter());
+      return { top: window.__stack.top(), picked: window.__day.picked, shown: !b.hidden, far: Math.round(Math.hypot((r.left + r.right) / 2 - p.x, (r.top + r.bottom) / 2 - p.y)) }; });
+    expect(tappedLive.top === 'home' && tappedLive.picked === liveTrain.id && tappedLive.shown && tappedLive.far < 120, `a live train tapped with Rewind open: ${JSON.stringify(tappedLive)} (its bubble by it, no card wanted)`);
+    // (back in time and Live keep it picked: film.mjs 'rewind live pick, back and live', on today's files: here the live
+    // replay and the history files carry the trains under different days' ids, so no train is in both)
+    await fingerTap(page, '#day .day-x');
+    await sleep(800);
+    const closedWith = await page.evaluate(() => ({ top: window.__stack.top(), open: window.__day.isOpen }));
+    expect(!closedWith.open && closedWith.top === `train:${liveTrain.id}`, `× with a train picked at live: ${JSON.stringify(closedWith)} (its card wanted)`);
+    await toRest(page);
+    await openFromMenu(page, 'day');
+    await sleep(500);
+  }
   // × closes; Esc too
   await fingerTap(page, '#day .day-x');
   await sleep(300);

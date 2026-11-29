@@ -195,6 +195,17 @@ const SCENES = [
   { name: 'rewind follow close playing', files: true, setup: async (p) => { await dayPicked(p, 15.5); await speedTo(p, 1); }, act: p => playClick(p), ms: 2500 },
   { name: 'rewind map tap', files: true, setup: dayPicked, act: clickMap, ms: 900 },
   { name: 'rewind live with a train', files: true, setup: dayPicked, act: async (p) => { if (await p.evaluate(() => window.__day.compact)) { await fingerTap(p, '#day .day-mini-up'); await sleep(400); } await fingerTap(p, '#day .day-live'); }, ms: 2200 },
+  // (Rewind open at live, a phone: a tap on a train or a station gives Rewind's bubble, no card or page; Max's phone,
+  // 2026-11-29: "Rewind mode is total, even if not rewinded yet")
+  { name: 'rewind live tap train', files: true, setup: async (p) => { await dayOpen(p); await p.evaluate(() => window.__day.live()); p.__dayTrain = await dayTrain(p); },
+    act: async (p) => { if (p.__dayTrain) await p.touchscreen.tap(p.__dayTrain.x, p.__dayTrain.y); }, ms: 1800 },
+  // (a train picked at live, 20 min back, then Live: picked and followed throughout, its bubble by it, no card)
+  { name: 'rewind live pick, back and live', files: true, setup: async (p) => { await dayOpen(p); await p.evaluate(() => window.__day.live()); const t = await dayTrain(p); if (t) { await p.touchscreen.tap(t.x, t.y); await sleep(1500); }
+    await p.evaluate(() => { const s = window.__day.state(); window.__day.seek(s.edge - 20 * 60000); }); await until(p, () => !window.__day.state().waiting, 8000); await sleep(1200); },
+    act: p => fingerTap(p, '#day .day-live'), ms: 1800 },
+  { name: 'rewind live tap station', files: true, setup: async (p) => { await dayOpen(p); await p.evaluate(() => { window.__day.live(); window.__map.jumpTo({ center: [18.058, 59.33], zoom: 13 }); }); await sleep(1200);
+    p.__st = await p.evaluate(() => { const f = window.__map.queryRenderedFeatures({ layers: ['station-dots'] })[0]; return f && window.__map.project(f.geometry.coordinates); }); },
+    act: async (p) => { if (p.__st) await p.touchscreen.tap(p.__st.x, p.__st.y); }, ms: 1200 },
   { name: 'rewind close', files: true, setup: async (p) => { await dayBack(p); }, act: p => fingerTap(p, '#day .day-x'), ms: 1200 },
 ];
 
