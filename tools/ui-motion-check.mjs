@@ -111,6 +111,9 @@ try {
     const diffs = [0.2, 0.35, 0.5, 0.65, 0.8].map(s => Math.abs(at(fin, s) - at(fout, 1 - s)));   // (backwards: in at s is out at 1 - s; "ease" both ways is 0.27 apart at 0.2)
     const ms = seg => Math.round(seg.at(-1)[0] - seg[0][0]);
     check(Math.max(...diffs) <= 0.15 && Math.abs(ms(fin) - ms(fout)) <= 60, `the start chips fade back in as they faded out (${ms(fout)} ms out, ${ms(fin)} ms in; the curves apart by at most ${Math.max(...diffs).toFixed(2)}, want 0.15)`);
+    // (and the fade in starts as the menu starts sliding away, not after it: Max, 2026-11-29, "have the pills start
+    // fading in at the same time as menu is sliding away"; it waited for the slide's 260 ms until then)
+    check(fin[0][0] <= 150, `the start chips start fading in ${Math.round(fin[0][0])} ms after ☰ is tapped to shut the menu (want 150 at most: with the menu's slide)`);
   } else check(false, `the start chips' fades not seen (out ${Boolean(fout)}, in ${Boolean(fin)})`);
   await sleep(300);
 

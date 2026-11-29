@@ -24,7 +24,7 @@ import { swap } from './home.js';
 export const START_KEYS = ['dislist', 'saved', 'stats'];
 const CHIPS = { dislist: { icon: 'warning', word: 'disruptions' }, saved: { icon: 'star', word: 'mine' }, stats: { icon: 'bars', word: 'navStats' } };
 
-export function createStartChips({ stack, counts, held, returning = () => false, has = () => true }) {
+export function createStartChips({ stack, counts, held, has = () => true }) {
   const root = document.documentElement;
   const float = Object.assign(document.createElement('div'), { id: 'chips', className: 'sc-row' });
   float.setAttribute('role', 'group');
@@ -52,19 +52,18 @@ export function createStartChips({ stack, counts, held, returning = () => false,
   let shown = null, room = 0;   // room: the row's height and the 10 px over it, as last measured shown (a phone)
   function sync() {
     draw();
-    // (☰'s menu open: on a computer they stay where they are and the menu lies over them, Max, 2026-11-28: "The three
-    // permanent pills disappear, and then reappear when menu is gone"; a phone's step aside as before)
-    // (a computer's, back on Home from a page ☰ opened: they wait while the menu waits under the sheet, then fade in under
-    // it; src/nav-menu.js returning)
-    const st = stack(), on = st.top() === 'home' && !st.searching && !(held() && (!isWide() || returning()));
+    // (☰'s menu coming out or out: aside, on a computer too (Max, 2026-11-29: "The pills dissapear on phone. Do the same on
+    // PC"; from 2026-11-28 a computer's stayed under the menu); as it starts sliding away they fade back in, under it
+    // (held(): src/nav-menu.js holding; back on Home from a page ☰ opened they wait while the menu waits under the sheet)
+    const st = stack(), on = st.top() === 'home' && !st.searching && !held();
     if (on !== shown) {
       shown = on;
       root.classList.toggle('chips-off', !on);
       float.inert = !on;
     }
     // (a chip's height and the 10 px over it; hidden the row takes no room)
-    // (waiting for the menu, a computer's keep their room: the filter pills under them don't jump up and back)
-    const wait = !on && isWide() && st.top() === 'home' && !st.searching && returning();
+    // (aside for the menu, a computer's keep their room: the filter pills under them don't jump up and back)
+    const wait = !on && isWide() && st.top() === 'home' && !st.searching && held();
     const h = on || wait ? (float.querySelector('.sc')?.offsetHeight ?? 0) + 10 : 0;
     root.style.setProperty('--chips-h', `${h}px`);
     const low = isWide() ? 0 : h || room;   // (hidden: kept, the map's buttons stay where they stand at rest)

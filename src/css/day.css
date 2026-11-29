@@ -14,8 +14,9 @@
   .day-open:not(.sheet-high) #sheet { border-top-left-radius: 0; border-top-right-radius: 0; box-shadow: none; }
   /* (in their place at once as the bar comes, not gliding through it: the computer's film, 2026-11-27; back they glide) */
   .day-open:not(.sheet-high) #chips { transform: translateY(calc(-1 * (var(--sheet-shown, 72px) + var(--day-h, 0px)))); transition: opacity .18s, visibility 0s; }
-  /* (a phone, coming back: the fade out played backwards, as without Rewind; src/css/sheet.css #chips) */
-  @media (max-width: 439px) { .day-open:not(.sheet-high):not(.chips-off) #chips { transition: opacity .18s var(--ez-back), visibility 0s; } }
+  /* (coming back: the fade out played backwards, as without Rewind; src/css/sheet.css #chips; a computer's too since
+     2026-11-29) */
+  .day-open:not(.sheet-high):not(.chips-off) #chips { transition: opacity .18s var(--ez-back), visibility 0s; }
   .day-open #line { display: none; }
   .day-row { display: flex; align-items: center; gap: 6px; }
   .day-grow { flex: 1; }
