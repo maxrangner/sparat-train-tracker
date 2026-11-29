@@ -133,6 +133,9 @@ const SCENES = [
   // compacted train card dismissed there is a animation bug when card goes away")
   { name: 'train compact map tap', setup: async (p) => { await trainMidTrip(p); await p.evaluate(() => window.__stack.setLevel(0)); await sleep(1200 * SLOW); p.__q = await emptyMap(p); },
     act: async (p) => { if (p.__q) await p.touchscreen.tap(p.__q.x, p.__q.y); }, ms: 1600, frames: 60 },
+  // (at its opening height too: closed in that one tap, never down to compact first; Max, 2026-11-29)
+  { name: 'train half map tap', setup: async (p) => { await trainMidTrip(p); await sleep(1200 * SLOW); p.__q = await emptyMap(p); },
+    act: async (p) => { if (p.__q) { if (p.viewport()?.hasTouch) await p.touchscreen.tap(p.__q.x, p.__q.y); else await p.mouse.click(p.__q.x, p.__q.y); } }, ms: 1600, frames: 60 },
   { name: 'menu open', setup: toRest, act: p => p.click('#nav-button') },
   { name: 'menu close by its button', setup: async (p) => { await toRest(p); await openMenu(p); }, act: p => p.click('#nav-button') },
   { name: 'menu close by the map', setup: async (p) => { await toRest(p); await openMenu(p); }, act: clickMap },

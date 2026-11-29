@@ -67,8 +67,9 @@
 // THE TAP RULES (Max, 2026-11-23: "a lot of FIRST taps did nothing, second closed"). Every part follows them; each has
 // a test in tools/tap-check.mjs.
 //   R1. A tap on the map's empty ground always does something visible, in one tap (mapTap): the sheet shown above the
-//       page's lowest resting height (by more than STEP_PX) goes down to it (an expanded card collapses); already
-//       there, every page closes: Home at rest. A map tap never steps back through earlier pages (a train opened from a
+//       page's lowest resting height (by more than STEP_PX) goes down to it; already there, every page closes: Home at
+//       rest. A train's card (and a computer's every page) closes at once, at any height (Max, 2026-11-29: the compact
+//       card only by a pull down). A map tap never steps back through earlier pages (a train opened from a
 //       "2 trains" list closes with the list). Anything small that is open closes in that same tap, never as a tap of
 //       its own: the search, ☰'s menu (src/main.js onMapTap), a page's own chooser (def.dismiss(): the
 //       card's "to …" list).
@@ -991,7 +992,9 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     pg.def.dismiss?.();
     // (a computer: every page closes at once, Home at rest; Max, 2026-11-26: "a click on the map with a card open should
     // close it out, not just collapse it in stages")
-    if (wide() && stack.length > 1) { revealed = null; home(0); return 'home'; }
+    // (a phone's train card too, at any height: its compact view comes only from a pull down; Max, 2026-11-29: "With a
+    // train card, tapping the map should dismiss it. Only swiping down manually gets you the super compact view")
+    if ((wide() || pg.key.startsWith('train:')) && stack.length > 1) { revealed = null; home(0); return 'home'; }
     fit('dismiss');   // (what was dismissed took its room with it)
     revealed = null;
     // what of the page is shown: below full, at most its half (more is empty room a glide left under it: taking only

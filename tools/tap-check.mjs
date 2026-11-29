@@ -2,7 +2,8 @@
 // src/stack.js), on a phone (393 x 851, a finger) and a computer (1500 x 1000, a mouse), on the replay of 17 Nov 16:00
 // (CARD_HOUR), with real taps on the map's empty ground, trains and stations:
 //   R1  one tap on empty ground always does something visible: the sheet down at least STEP_PX (40 px) to the page's
-//       lowest height, or every page closed (Home at rest); never a step back through earlier pages. Max's cases:
+//       lowest height, or every page closed (Home at rest); never a step back through earlier pages. A train's card
+//       closes in that one tap at any height, on a phone too (Max, 2026-11-29). Max's cases:
 //       (a) a train, "to …" picked in its chooser, a tap; (b) the chooser open, a tap (it shuts in that same tap);
 //       (c) "Show only" on, a train, a tap; (d) a "2 trains" list, a train from it, taps: never the list again.
 //       Also: ☰'s menu open over Home, one tap: the menu shut; the search open, one tap: shut.
@@ -84,7 +85,8 @@ try {
       await tapEmpty();
       const a1 = await state();
       // (a computer's card rests whole, its low is its half: nothing to lower, the tap closes it)
-      ok(dev === 'pc' ? did(a0, a1) === 'home' : Boolean(did(a0, a1)) && a1.level === 0, `${dev} R1a: "till ${picked}" picked, one map tap: ${say(a0)} -> ${say(a1)} (want ${dev === 'pc' ? 'it closed' : `the card down ${STEP_PX} px or more to its lowest, or closed`})`);
+      // (a phone's too since 2026-11-29: a train's card closes at any height, its compact view only by a pull down)
+      ok(did(a0, a1) === 'home', `${dev} R1a: "till ${picked}" picked, one map tap: ${say(a0)} -> ${say(a1)} (want it closed)`);
       const rest = await tapsHome();
       ok(rest.length <= 1 && (await state()).keys === 'home', `${dev} R1a: then Home at rest in ${rest.length} more tap(s) (${rest.join(', ') || '-'})`);
     }
@@ -96,7 +98,7 @@ try {
       const b0 = await state();
       await tapEmpty();
       const b1 = await state();
-      ok(b0.picking && !b1.picking && Boolean(did(b0, b1)), `${dev} R1b: the chooser open, one map tap: ${say(b0)} -> ${say(b1)} (want the chooser shut and the card down or closed)`);
+      ok(b0.picking && !b1.picking && did(b0, b1) === 'home', `${dev} R1b: the chooser open, one map tap: ${say(b0)} -> ${say(b1)} (want the chooser shut and the card closed)`);
       await tapsHome();
     }
 
@@ -118,7 +120,7 @@ try {
       const c1 = await state();
       await tapEmpty();
       const c2 = await state();
-      ok(dev === 'pc' ? did(c1, c2) === 'home' : Boolean(did(c1, c2)) && c2.level === 0, `${dev} R1c: "Show only" ${co} on, its train open, one map tap: ${say(c1)} -> ${say(c2)}`);
+      ok(did(c1, c2) === 'home', `${dev} R1c: "Show only" ${co} on, its train open, one map tap: ${say(c1)} -> ${say(c2)}`);
       await tapsHome();
     }
     const c3 = await state();
@@ -163,8 +165,8 @@ try {
     const d0 = await state();
     const dTops = await tapsHome();
     const d1 = await state();
-    ok(d0.keys.includes('pick:') && d0.top.startsWith('train:') && !dTops.some(k => k?.startsWith('pick:')) && d1.keys === 'home' && (dev === 'phone' || dTops.length === 1),
-      `${dev} R1d: ${d0.keys}, map taps: ${dTops.join(' -> ')} (want Home${dev === 'pc' ? ' in one tap' : ''}, never the list again)`);
+    ok(d0.keys.includes('pick:') && d0.top.startsWith('train:') && !dTops.some(k => k?.startsWith('pick:')) && d1.keys === 'home' && dTops.length === 1,
+      `${dev} R1d: ${d0.keys}, map taps: ${dTops.join(' -> ')} (want Home in one tap, never the list again)`);
 
     // ---- R4: Esc one page back (the list); no Home chip (2026-11-23): a pull down below low goes home ----
     await toRest(p);
