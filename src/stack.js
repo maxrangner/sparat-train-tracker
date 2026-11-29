@@ -875,7 +875,10 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
         // (a computer, back to Home: the card fades where it is as the sheet closes to the search box, no slide; it lay
         // under the search box fading in, three moves in one place; Max, 2026-11-26: "still buggy animations when closing
         // out cards on the search bar")
-        ghost.classList.add(wide() && pg === stack[0] ? 'out-fade' : dir > 0 ? 'out-l' : 'out-r');
+        // (a phone, back to Home: it goes down with the sheet, no slide; it slid right as the sheet dropped, the two
+        // together a shrink into the bottom right corner; Max's phone, 2026-11-29: "closing settings has a strange
+        // animation glitch ... They all contract down to the right super fast")
+        ghost.classList.add(pg === stack[0] ? (wide() ? 'out-fade' : 'out-down') : dir > 0 ? 'out-l' : 'out-r');
       }
       old.remove();
       old.classList.remove('in-r', 'in-l', 'out-l', 'out-r');
@@ -895,7 +898,8 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     if (ghost) {
       pagesEl.append(ghost);
       ghost.scrollTop = prev.scroll;
-      setTimeout(() => ghost.remove(), pageDone());
+      // (going down with the sheet: as long as its glide)
+      setTimeout(() => ghost.remove(), ghost.classList.contains('out-down') ? Math.max(pageDone(), ms('glide')) : pageDone());
     }
     syncBar();
     const level = opts.level ?? (dir > 0 ? startOf(pg) : pg.lvl ?? 1);
