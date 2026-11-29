@@ -23,6 +23,26 @@ export async function until(page, fn, ms = 5000, arg) {
   return false;
 }
 
+// A finger, not a mouse (Max's phone, 2026-11-29: Rewind's bar was only ever pressed with a mouse in the checks): a tap
+// on an element's middle (or at x, y), and a drag from one point to another, as a phone's touches (the page needs
+// hasTouch: tools/lib/browser.mjs PHONE). A computer's page (no touch) gets the mouse instead.
+const touchy = page => page.evaluate(() => navigator.maxTouchPoints > 0);
+export async function fingerTap(page, sel, at = null) {
+  const p = at ?? await page.evaluate((s) => { const r = document.querySelector(s)?.getBoundingClientRect(); return r && { x: r.left + r.width / 2, y: r.top + r.height / 2 }; }, sel);
+  if (!p) throw new Error(`fingerTap: nothing at ${sel}`);
+  if (await touchy(page)) await page.touchscreen.tap(p.x, p.y); else await page.mouse.click(p.x, p.y);
+}
+export async function fingerDrag(page, from, to, { steps = 8, stepMs = 16 } = {}) {
+  const t = await touchy(page);
+  if (t) await page.touchscreen.touchStart(from.x, from.y); else { await page.mouse.move(from.x, from.y); await page.mouse.down(); }
+  for (let i = 1; i <= steps; i++) {
+    const x = from.x + (to.x - from.x) * i / steps, y = from.y + (to.y - from.y) * i / steps;
+    if (t) await page.touchscreen.touchMove(x, y); else await page.mouse.move(x, y);
+    await sleep(stepMs);
+  }
+  if (t) await page.touchscreen.touchEnd(); else await page.mouse.up();
+}
+
 // The stack's top page key ('home', 'train:<id>', 'station:<sig>', 'page:settings', ...), its keys, the sheet's height.
 export const pageKey = page => page.evaluate(() => window.__stack.top());
 export const pageKeys = page => page.evaluate(() => window.__stack.keys());
