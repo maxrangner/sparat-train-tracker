@@ -42,6 +42,7 @@ try { await fetch(PAGE); } catch { console.log(`day-check skipped: nothing answe
 const HOLD = process.argv.includes('--hold');   // (keep the servers going and print the address: for pictures by hand)
 const problems = [];
 const expect = (ok, what) => { if (!ok) problems.push(what); return ok; };
+const notes = [];   // (what was not checked, said at the end)
 const freePort = () => new Promise((res, rej) => { const s = netServer().once('error', rej).listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
 
 // ---- The files: history from the recording, live from a fetcher replaying it ----
@@ -232,6 +233,47 @@ try {
   await sleep(1500);
   const heldPx = await onFocus();
   expect(heldPx !== null && heldPx < 4, `the followed train at an earlier moment is ${heldPx === null ? "not followed" : `${Math.round(heldPx)} px off where it is held`} after the moment moved`);
+  // Scrubbed before its trip's start or past its end it stays picked: its bubble and ring at its first or last stop,
+  // followed there, and back in its trip it runs on (Max's phone, 2026-11-29: "When rewinding to the end of a train, it
+  // gets deselected. Should stick around ... so you can scroll back and still have it selected. Same before"; his pick:
+  // its bubble at its end stop)
+  {
+    // (where it must be held: its last point at or before the moment in the files there are (the taken slot is a gap:
+    // a moment in it holds it at its last point before), else its first; side 'after' or 'before')
+    const pointsOf = id => slots.filter(x => x !== GAP).flatMap((x) => { const fx = fileOf(x), r = fx.trains.find(q => q[0] === id); return r ? historyOf(r, fx.t).points : []; }).sort((p, q) => p.time - q.time);
+    const heldWant = (id, t) => { const pts = pointsOf(id), before = pts.filter(q => q.time <= t); return before.length ? { p: before.at(-1), side: 'after' } : { p: pts[0], side: 'before' }; };
+    const look = id => page.evaluate((i) => { const b = document.getElementById('day-bubble'), p = window.__day.placeOf(i);
+      return { picked: window.__day.picked, shown: !b.hidden, text: b.textContent, held: p?.held ?? null, at: p && [p.lon, p.lat], following: Boolean(window.__followFocus?.()) }; }, id);
+    const seekWait = async (t) => { await page.evaluate(x => window.__day.seek(x), t); await until(page, () => !window.__day.state().waiting, 6000); await sleep(900); };
+    const offOf = (s, w) => (s.at ? Math.hypot((s.at[0] - w.lon) * 0.5, s.at[1] - w.lat) * 111195 : null);
+    const st = await page.evaluate(() => window.__day.state());
+    // the picked (and followed) train, before its first point in the files
+    const tb = fp.time - 15 * 60000;
+    if (tb >= st.start) {
+      await seekWait(tb);
+      const s = await look(pick.h.id), w = heldWant(pick.h.id, tb), off = offOf(s, w.p);
+      expect(s.picked === pick.h.id && s.shown && s.text.includes(String(pick.h.number)) && s.held === w.side && off !== null && off < 30 && s.following,
+        `scrubbed out of its trip (before its first point here): train ${pick.h.number} ${s.picked === pick.h.id ? 'still picked' : `let go (${s.picked})`}, bubble ${s.shown ? `"${s.text}"` : 'gone'}, held ${s.held} (want ${w.side}) ${off === null ? '' : `${Math.round(off)} m from that point`}, followed ${s.following}`);
+    } else notes.push('a picked train before its trip: its first point is too near the ribbon start (not checked)');
+    // past a trip's end: a train whose last point is well before the newest slot (picked as a tap on the map does), the
+    // moment 10 minutes into the slot after its last one (within that slot's file it stands at its last point, as drawn)
+    const afterEnd = pts => (Math.floor(pts.at(-1).time / HISTORY_MS) + 1) * HISTORY_MS + 10 * 60000;
+    const ender = slots.filter(x => x !== GAP && x < slots.at(-1) - 1).flatMap((x) => { const fx = fileOf(x); return fx.trains.map(r => r[0]); })
+      .find(id => { const pts = pointsOf(id); return pts.length > 5 && afterEnd(pts) < st.upTo - 60000 && pts.at(-1).time > st.start + 20 * 60000; });
+    if (ender) {
+      const pts = pointsOf(ender), te = afterEnd(pts);
+      await seekWait(pts.at(-3).time);
+      await page.evaluate(id => window.__day.bubble([id], id), ender);
+      await seekWait(te);
+      const s = await look(ender), w = heldWant(ender, te), off = offOf(s, w.p);
+      expect(s.picked === ender && s.shown && s.held === 'after' && off !== null && off < 30, `scrubbed past its trip's end: train ${ender} ${s.picked === ender ? 'still picked' : `let go (${s.picked})`}, bubble ${s.shown ? `"${s.text}"` : 'gone'}, held ${s.held} (want after) ${off === null ? '' : `${Math.round(off)} m from its last point`}`);
+      await page.evaluate(id => window.__day.bubble([id], id), pick.h.id);
+    } else notes.push('a picked train past its trip end: no train in the files ends early enough (not checked)');
+    await page.evaluate(t => window.__day.seek(t), pick.p.time);
+    await sleep(900);
+    const back = await look(pick.h.id);
+    expect(back.picked === pick.h.id && !back.held && back.shown && back.following, `scrubbed back into its trip: picked ${back.picked}, held ${back.held} (want none), bubble ${back.shown}, followed ${back.following}`);
+  }
   // the bubble beside the train, not over it (its box clear of the train's point by its ring), and still while it plays
   // followed (Max, 2026-11-27: "Following label covers the train"; "the label jitter when moving")
   const clear = await page.evaluate((id) => {
@@ -397,7 +439,9 @@ try {
   await page.evaluate(id => window.__stack.open(`train:${id}`), liveId);
   await sleep(500);
   await page.evaluate(() => document.querySelector('#sheet .pg:last-child .only-live-go')?.click());
-  await sleep(800);
+  // (waited for: the real card comes once the page is replaced; a single look after 800 ms missed it on a busy PC,
+  // 2026-11-29)
+  await until(page, id => !window.__day.past && window.__stack.top() === `train:${id}` && Boolean(document.querySelector('#sheet .pg #panel')), 5000, liveId);
   const real = await page.evaluate(() => ({ past: window.__day.past, top: window.__stack.top(), panel: Boolean(document.querySelector('#sheet .pg #panel')) }));
   expect(!real.past && real.top === `train:${liveId}` && real.panel, `"Back to live": ${JSON.stringify(real)}`);
   await toRest(page);
@@ -588,6 +632,7 @@ try {
   await browser.close();
   stopAll();
 }
+for (const n of notes) console.log(`note ${n}`);
 if (problems.length) { for (const p of problems) console.log(`FAIL ${p}`); console.log(`day-check: ${problems.length} failed`); process.exit(1); }
 console.log(`day-check: all good (The day on ${slots.length} history files with a gap, the slider's stops and a followed train, the sun's line)`);
 process.exit(0);

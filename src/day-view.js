@@ -431,8 +431,20 @@ export function createDayView({ history, overview = async () => null, stationNam
   // its trip's start → end (Max, 2026-11-27: no time, it is at the top; no Follow, "just follow whatever train is
   // selected"); else a group's trains, a row each, a tap on a row picks it.
   let bubbleIds = null, bubbleAll = null, bubbleFor = null, bubbleW = null, bubbleH = null, picked = null;
-  // (a train at the moment shown, or live while the bar is open at live: { id, number, brand, late, start, end, lon, lat })
-  const placeAt = id => (T === null ? (shown ? liveOf(id) : null) : day.placeOf(id, T));
+  // (a train at the moment shown, or live while the bar is open at live: { id, number, brand, late, start, end, lon, lat });
+  // the picked one also where it isn't running then: held at its end stop (or its first, before it starts), its bubble
+  // and ring kept there, so a scrub back finds it still picked (Max, 2026-11-29: "When rewinding to the end of a train,
+  // it gets deselected ... Same before"); live, at its last place on the live map
+  let lastLive = null;   // { id, p }: the picked train's last live place
+  function placeAt(id) {
+    if (T === null) {
+      if (!shown) return null;
+      const p = liveOf(id);
+      if (p && id === picked) lastLive = { id, p };
+      return p ?? (id === picked && lastLive?.id === id ? { ...lastLive.p, stale: true, held: 'after' } : null);
+    }
+    return day.placeOf(id, T) ?? (id === picked ? day.heldOf(id, T) : null);
+  }
   const minuteNow = () => Math.floor((T ?? now()) / 60000);
   const hold = { side: 'down', sideAt: 0, held: null };   // where it sits by its train (src/map.js labelAt)
   function bubble(ids, pick = null) {
@@ -610,7 +622,9 @@ export function createDayView({ history, overview = async () => null, stationNam
     tailOf: (id, L) => (day && T !== null ? day.tailOf(id, T, L, TAIL_MIN_M) : null),
     get stationShown() { return Boolean(station); },
     at: (at, near) => (day ? day.at(at, { near, budgetMs: 6 }) : []),   // (6 ms a frame for new ways along the rails)
-    placeOf: id => (day && T !== null ? day.placeOf(id, T) : null),     // (one train at the moment shown)
+    placeOf: id => (day && T !== null ? placeAt(id) : null),     // (one train at the moment shown; the picked one held where it isn't running)
+    // The picked train where it is held at live (gone from the live map): src/day.js keeps following it there
+    heldLive: id => (T === null && id === picked && lastLive?.id === id ? { ...lastLive.p, stale: true, held: 'after' } : null),
     get isOpen() { return shown; },
     get compact() { return compact; },
     expand: () => setCompact(false),

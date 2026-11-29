@@ -222,6 +222,17 @@ export function createDayTrains({ net = null } = {}) {
       deadline = Infinity;
       try { return placeOf(trains.get(id), T); } finally { deadline = was; }
     },
+    // Where a train stands when it isn't running at T (the picked one, scrubbed past its trip's end or before its start:
+    // Max, 2026-11-29, "Should stick around ... so you can scroll back and still have it selected. Same before"; his
+    // pick: its bubble at its end stop): its last point at or before T, else its first; stale (drawn as "no news") and
+    // held ('before' or 'after'). null: no points of it.
+    heldOf(id, T) {
+      const tr = trains.get(id);
+      if (!tr?.points.length) return null;
+      const i = lastAtOrBefore(tr.points, T, 'time'), a = tr.points[Math.max(0, i)];
+      return { id: tr.id, syncing: false, stale: true, held: i < 0 ? 'before' : 'after', extra: 0, number: tr.number, brand: tr.brand ?? null,
+        start: tr.start, end: tr.end, speed: 0, late: a.late, time: a.time, lon: a.lon, lat: a.lat, bearing: a.bearing ?? 0, v: 0 };
+    },
     // Whether the train has a row in that slot's file (Rewind fetches a picked train's earlier slots until one hasn't).
     inSlot: (id, slot) => Boolean(trains.get(id)?.inSlots.has(slot)),
     trailOf: (id, T, { budgetMs = Infinity } = {}) => (trains.has(id) ? trailOf(trains.get(id), T, budgetMs) : []),
