@@ -16,6 +16,9 @@ import { toRest, until, openMenu, openChip, openFromMenu, openTrainByNumber, ope
 
 const args = process.argv.slice(2), opt = k => (args.includes(k) ? args[args.indexOf(k) + 1] : null);
 const ONLY = opt('--only'), OUT = opt('--out') ?? 'shots/film', SLOW = Number(opt('--slow') ?? 1), FILES = opt('--files'), REPLAY = opt('--replay');
+// --part 0.75-1: a phone's frames only from 75 % of their height to the bottom, twice as large, three a row (a close-up of
+// an edge: the sheet's, a bar's; 2026-11-29)
+const PART = opt('--part')?.split('-').map(Number) ?? null;
 // A fixture's own scenes run only on it, and only they there (scene.only: its name's ending)
 const FIXTURE = ['-handover', '-detour'].find(x => REPLAY?.endsWith(x)) ?? null;   // --slow 4: the CPU four times slower (a slow phone)
 const SIZES = { phone: PHONE, pc: { width: 1400, height: 900, deviceScaleFactor: 1 } };
@@ -126,6 +129,10 @@ const SCENES = [
     act: p => p.evaluate(() => document.querySelector('#panel .panel-more')?.click()), ms: 1600 },
   { name: 'way not known close', only: '-detour', frames: 60, setup: async (p) => { await toRest(p); await openTrainByNumber(p, '2021'); await sleep(2500); },
     act: clickMap, ms: 1600 },
+  // (the train card at its lowest, a finger's tap on the map: the card goes; Max's phone, 2026-11-29: "With most
+  // compacted train card dismissed there is a animation bug when card goes away")
+  { name: 'train compact map tap', setup: async (p) => { await trainMidTrip(p); await p.evaluate(() => window.__stack.setLevel(0)); await sleep(1200 * SLOW); p.__q = await emptyMap(p); },
+    act: async (p) => { if (p.__q) await p.touchscreen.tap(p.__q.x, p.__q.y); }, ms: 1600, frames: 60 },
   { name: 'menu open', setup: toRest, act: p => p.click('#nav-button') },
   { name: 'menu close by its button', setup: async (p) => { await toRest(p); await openMenu(p); }, act: p => p.click('#nav-button') },
   { name: 'menu close by the map', setup: async (p) => { await toRest(p); await openMenu(p); }, act: clickMap },
@@ -246,15 +253,17 @@ try {
       let last = shown.length - 1;
       while (last > 0 && shown[last].data === shown[last - 1].data) last--;
       const keep = shown.slice(0, Math.min(last + 2, sc.frames ?? 40));
-      const cols = size === 'pc' ? 4 : 6, cw = size === 'pc' ? 460 : 260, ch = size === 'pc' ? 300 : Math.round(260 * view.height / view.width);
+      const part = size === 'phone' && PART ? PART : null;
+      const cols = size === 'pc' ? 4 : part ? 3 : 6, cw = size === 'pc' ? 460 : part ? 520 : 260, full = Math.round(cw * view.height / view.width);
+      const ch = size === 'pc' ? 300 : part ? Math.round(full * (part[1] - part[0])) : full, lift = part ? Math.round(full * part[0]) : 0;
       const html = `<body style="margin:0;padding:10px;background:#fff;font:600 15px 'Segoe UI',sans-serif;width:${cols * (cw + 6)}px">
         <div style="font:800 26px 'Segoe UI',sans-serif;margin-bottom:6px">${size === 'pc' ? 'Computer' : 'Phone'}: ${sc.name}</div>
         <div style="color:#57606a;margin-bottom:8px">every painted frame, numbered (about 16 ms apart when the PC keeps up); ${args.includes('--live') ? 'live' : FILES ? "the fetcher's files" : REPLAY ? `replay ${REPLAY}` : 'replay 17 Nov 15:00'}${size === 'pc' ? '; the sheet\'s corner of the screen' : ''}</div>
-        <div style="display:grid;grid-template-columns:repeat(${cols},${cw}px);gap:6px">${keep.map((f, i) => `<div><div>${i + 1}</div><div style="width:${cw}px;height:${ch}px;overflow:hidden;border:2px solid #1b1f24;border-radius:4px"><img style="display:block;width:${size === 'pc' ? 920 : cw}px" src="data:image/jpeg;base64,${f.data}"></div></div>`).join('')}</div></body>`;
+        <div style="display:grid;grid-template-columns:repeat(${cols},${cw}px);gap:6px">${keep.map((f, i) => `<div><div>${i + 1}</div><div style="width:${cw}px;height:${ch}px;overflow:hidden;border:2px solid #1b1f24;border-radius:4px"><img style="display:block;width:${size === 'pc' ? 920 : cw}px;margin-top:-${lift}px" src="data:image/jpeg;base64,${f.data}"></div></div>`).join('')}</div></body>`;
       const sheet = await browser.newPage();
       await sheet.setViewport({ width: cols * (cw + 6) + 20, height: 400 });
       await sheet.setContent(html);
-      const file = `${OUT}/${size}${SLOW > 1 ? ` slow${SLOW}` : ''} ${sc.name.replace(/[^\p{L}\p{N} →-]/gu, '')}.png`;
+      const file = `${OUT}/${size}${SLOW > 1 ? ` slow${SLOW}` : ''}${part ? ` part ${part.join('-')}` : ''} ${sc.name.replace(/[^\p{L}\p{N} →-]/gu, '')}.png`;
       await sheet.screenshot({ path: file, fullPage: true });
       await sheet.close();
       made.push(`${file} (${keep.length} frames)`);
