@@ -216,6 +216,9 @@ export function createDayView({ history, overview = async () => null, stationNam
     const keep = !past && totalAtLive();
     const pick = keep ? null : picked;   // (back to live: the train picked then, src/day.js follows it on live if it is there)
     if (!past && !keep) { hideBubble(); hideStation(); }
+    // (a station's bubble kept across Live, either way: its words for now; it said "board: live only" at live too,
+    // Max's question 5 of 2026-11-29)
+    else if (station && was !== past) showStation(station);
     if (was !== past || closing) onMode(past, pick);
   }
   function seek(at, { keep = false } = {}) {
@@ -632,7 +635,7 @@ export function createDayView({ history, overview = async () => null, stationNam
     // (at live its name alone: the board is live, only not shown while Rewind is open)
     stationEl.innerHTML = `<div class="db-ends">${esc(st.name ?? '')}</div>${T === null ? '' : `<small>${esc(t('dayBoardLive'))}</small>`}`;
     stationEl.hidden = false;
-    station = { sig: st.sig, lon: st.lon, lat: st.lat, w: stationEl.offsetWidth, h: stationEl.offsetHeight };
+    station = { sig: st.sig, name: st.name, lon: st.lon, lat: st.lat, w: stationEl.offsetWidth, h: stationEl.offsetHeight };
     stationHold.held = null;
     placeBubble();
   }

@@ -140,6 +140,15 @@ try {
     grab: Boolean(document.querySelector('#day .day-grab')?.checkVisibility?.()), bottom: Math.round(innerHeight - document.getElementById('day').getBoundingClientRect().bottom) }));
   expect(bare.sheet === 'hidden' && !bare.search && bare.grab && bare.bottom <= 1, `Rewind open at Home on a phone: the sheet ${bare.sheet}, the search field ${bare.search ? 'shown' : 'hidden'} (want hidden), the grab line ${bare.grab}, the bar ${bare.bottom} px off the bottom`);
   expect(box.scale.bottom <= box.day.top && box.geo.bottom <= box.day.top + 1, `the slider (${box.scale.bottom}) or My location (${box.geo.bottom}) is not above the ribbon (${box.day.top})`);
+  // (the map's buttons above the chips that stand on the bar: the 3D button hid behind Statistik's end; Max's question
+  // 6 of 2026-11-29)
+  await sleep(500);
+  const over = await page.evaluate(() => {
+    const chips = document.getElementById('chips').getBoundingClientRect();
+    const btns = [...document.querySelectorAll('.maplibregl-ctrl-bottom-right button')].filter(b => b.offsetWidth).map(b => Math.round(b.getBoundingClientRect().bottom));
+    return { chipsTop: Math.round(chips.top), lowest: Math.max(...btns), n: btns.length };
+  });
+  expect(over.n && over.lowest <= over.chipsTop, `the map's buttons with Rewind open at Home: the lowest ends at ${over.lowest}, the chips start at ${over.chipsTop} (want above them; ${over.n} buttons)`);
   expect(box.geo.top >= box.scale.bottom - 1, `My location (${box.geo.top}) overlaps the slider (${box.scale.bottom})`);
   // the gap is drawn striped: its part of the ribbon has more than one colour
   const stripes = await page.evaluate((g) => {
@@ -382,6 +391,36 @@ try {
       const gone = await page.evaluate(() => ({ station: !document.getElementById('day-station').hidden, picked: window.__day.picked, following: Boolean(window.__followFocus?.()) }));
       expect(!gone.station && gone.picked === pick.h.id && gone.following, `${k === 0 ? 'a tap on the map' : 'Esc'} after a station's bubble: ${JSON.stringify(gone)} (the station's bubble gone, the train kept)`);
     }
+    // its bubble across Live and back: "live only" at an earlier moment, its name alone at live (it kept "live only"
+    // at live; Max's question 5 of 2026-11-29)
+    const wasT = await page.evaluate(() => window.__day.state().T);
+    await page.mouse.click(named.x, named.y);
+    await sleep(400);
+    const words = () => page.evaluate(() => ({ shown: !document.getElementById('day-station').hidden, text: document.getElementById('day-station').textContent, past: window.__day.past }));
+    const before = await words();
+    await page.evaluate(() => window.__day.live());
+    await until(page, () => !window.__day.past, 4000);
+    await sleep(300);
+    const atLive = await words();
+    await page.evaluate(t => window.__day.seek(t), wasT);
+    await until(page, () => window.__day.past, 4000);
+    await sleep(300);
+    const back = await words();
+    expect(before.shown && /live only/.test(before.text) && atLive.shown && !/live only/.test(atLive.text) && atLive.text.includes(named.name) && back.shown && /live only/.test(back.text),
+      `a station's bubble across Live and back: ${JSON.stringify(before.text)} -> ${atLive.shown ? JSON.stringify(atLive.text) : 'gone'} -> ${back.shown ? JSON.stringify(back.text) : 'gone'} (want "live only", its name alone, "live only")`);
+    await page.keyboard.press('Escape');
+    await sleep(300);
+    // (Live let the picked train go, as it isn't running now: picked again, as the steps after want it)
+    const re = await page.evaluate((id) => {
+      const x = (window.__last3d ?? []).find(t => t.id === id);
+      if (!x) return null;
+      window.__map.jumpTo({ center: [x.lon, x.lat], zoom: 12 });
+      return true;
+    }, pick.h.id);
+    await sleep(700);
+    const reAt = re && await page.evaluate((id) => { const x = (window.__last3d ?? []).find(t => t.id === id); return x && window.__map.project([x.lon, x.lat]); }, pick.h.id);
+    if (reAt) { await page.mouse.click(reAt.x, reAt.y); await sleep(500); }
+    expect(await page.evaluate(() => window.__day.picked) === pick.h.id, `train ${pick.h.number} picked again after Live and back (the steps after need it)`);
   }
   await page.keyboard.press('Escape');
   await sleep(200);
