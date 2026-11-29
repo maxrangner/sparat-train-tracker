@@ -329,7 +329,10 @@ document.getElementById('sheet').addEventListener('click', (e) => {
   // (any row opening a company's or a kind's page filters too, as Home's do: its pill stays after a map tap)
   const grp = /^(co|kind):(.*)$/.exec(b.dataset.go ?? '');
   if (grp) { const type = grp[1] === 'kind' ? 'kind' : 'brand'; if (!filter.has(type, grp[2])) filter.toggle(type, grp[2]); }
-  if (b.dataset.go) stack.open(b.dataset.go, { go: true });
+  // (a result of a typed search: kept for the empty search's "Recent"; the box still holds the text here, stack.open
+  // empties it)
+  const typed = b.dataset.go && b.closest('#search-results') && document.getElementById('search').value.trim();
+  if (b.dataset.go) { if (stack.open(b.dataset.go, { go: true }) && typed) stack.remember(b.dataset.go); }
   else if (b.dataset.legend) pageData.legend.set(b.dataset.legend);
   else if (b.dataset.filter) {
     // (a company or kind picked on Home: a filter with its pill above the search bar, its × the only way out)
@@ -348,6 +351,7 @@ window.__stack = {
   get heights() { return stack.heights; }, get searching() { return stack.searching; }, get target() { return stack.target; },
   whenSettled: () => stack.whenSettled(), onSettled: fn => stack.onSettled(fn),
   open: (key, opts) => stack.open(key, opts), back: () => stack.back(), home: level => stack.home(level), setLevel: i => stack.setLevel(i),
+  recent: () => stack.recent(),
 };
 
 // ---- The sheet's ideas ----

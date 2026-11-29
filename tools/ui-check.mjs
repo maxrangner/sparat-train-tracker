@@ -379,6 +379,21 @@ try {
   await sleep(300);
   const chips = await page.evaluate(() => document.querySelectorAll('#search-results .scopes .chip').length);
   expect(chips === 0, `the empty search shows no "Show only" chips (${chips})`);
+  // "Senaste" holds only what was picked from a typed search (Max, 2026-11-29: '"senaste" should only be actively
+  // searched for, not the ones I clicked'): a train picked from "2"'s results is in it; one opened as a map tap opens
+  // it (stack.open, src/pages/train.js) is not.
+  {
+    await typeSearch(page, '2');
+    await until(page, () => Boolean(document.querySelector('#search-results .search-trains [data-go^="train:"]')), 3000);
+    const picked = await page.evaluate(() => { const b = document.querySelector('#search-results .search-trains [data-go^="train:"]'); b?.click(); return b?.dataset.go ?? null; });
+    await until(page, k => window.__stack.top() === k, 3000, picked);
+    const other = await page.evaluate(p => window.__trains.reports().map(r => `train:${r.id}`).find(k => k !== p) ?? null, picked);
+    await toRest(page);
+    if (other) { await page.evaluate(k => window.__stack.open(k, { fromMap: true }), other); await until(page, k => window.__stack.top() === k, 3000, other); await toRest(page); }
+    const recent = await page.evaluate(() => window.__stack.recent?.() ?? null);
+    expect(picked && recent?.includes(picked), `a train picked from a typed search is not in Senaste (${picked}; ${JSON.stringify(recent)})`);
+    expect(!other || !recent?.includes(other), `a train opened from the map is in Senaste (${other}; ${JSON.stringify(recent)})`);
+  }
 
   // ---- A setting changes at once, without reloading the page ----
   await openFromMenu(page, 'settings');
