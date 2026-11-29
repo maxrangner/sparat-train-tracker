@@ -650,6 +650,23 @@ try {
   await page.keyboard.press('Escape');
   await sleep(300);
   expect(await page.evaluate(() => document.getElementById('day').hidden), 'Esc did not close the ribbon');
+  // the filter's pill stays with Rewind open, above the chips and the bar (it was hidden while the filter still hid
+  // trains; Max, 2026-11-29: "When in rewind the activated filter pill disappear")
+  await openFromMenu(page, 'filter');
+  await sleep(800);
+  await page.evaluate(() => document.querySelector('#sheet .lg-p.t-late, #sheet .lg-p.t-some, #sheet .lg-p.t-ontime')?.click());
+  await sleep(600);
+  await toRest(page);
+  await openFromMenu(page, 'day');
+  await sleep(1000);
+  const pillR = await page.evaluate(() => {
+    const r = document.querySelector('#line [data-ln^="filter"]')?.getBoundingClientRect(), c = document.getElementById('chips').getBoundingClientRect(), d = document.getElementById('day').getBoundingClientRect();
+    return r && { h: Math.round(r.height), bottom: Math.round(r.bottom), chips: Math.round(c.top), day: Math.round(d.top), opacity: getComputedStyle(document.getElementById('line')).opacity };
+  });
+  expect(pillR && pillR.h > 0 && pillR.opacity !== '0' && pillR.bottom <= pillR.chips && pillR.bottom <= pillR.day, `the filter's pill with Rewind open: ${JSON.stringify(pillR)} (shown, above the chips and the bar wanted)`);
+  await page.evaluate(() => document.querySelector('#line [data-ln^="filter"] .line-x')?.click());
+  await page.keyboard.press('Escape');
+  await sleep(300);
 
   // ---- The sun's line ----
   const sun = await page.evaluate(() => { const ids = window.__map.getStyle().layers.map(l => l.id); return { sun: ids.indexOf('sun'), mask: ids.indexOf('sweden-mask'), vis: window.__map.getLayoutProperty('sun', 'visibility') }; });

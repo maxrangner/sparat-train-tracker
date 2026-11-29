@@ -106,6 +106,14 @@ const dayPicked = async (p, z = 12) => { await dayBack(p); const t = await dayTr
 const playClick = async p => fingerTap(p, await p.evaluate(() => (document.getElementById('day').classList.contains('compact') ? '#day .day-mini-play' : '#day .day-row .day-play')));
 const speedTo = (p, i) => p.evaluate((i) => { const el = document.querySelector('#day .day-speed'); el.value = String(i); el.dispatchEvent(new Event('input', { bubbles: true })); }, i);
 const dayClosed = async (p) => { if (await p.evaluate(() => window.__day?.isOpen)) { await fingerTap(p, '#day .day-x'); await sleep(800); } };
+// (Rewind shut whatever its bar looks (the small one has its own ×))
+const dayShut = async (p) => { if (await p.evaluate(() => window.__day?.isOpen)) { await p.evaluate(() => window.__day.close()); await sleep(800); } };
+// (a lateness lit in Filter, once: its pill above the bar)
+const lateFilter = async (p) => {
+  if (await p.evaluate(() => Boolean(document.querySelector('#line [data-ln^="filter-late"]')))) return;
+  await dayShut(p); await openFromMenu(p, 'filter'); await sleep(800);
+  await p.evaluate(() => document.querySelector('#sheet .lg-p.t-late, #sheet .lg-p.t-some')?.click()); await sleep(600); await toRest(p);
+};
 
 // The open train's trip goes on under its next internal number (VR 2021 at Nässjö, 23001 -> 23002, 2026-11-28): the card
 // follows it and its line stays (src/route-overlay.js handover). setup: the card open, the new number's first report in
@@ -208,6 +216,12 @@ const SCENES = [
   // (Rewind's × with the menu open: Rewind closes, the menu too; Max, 2026-11-28: "the x to close rewind doesnt work")
   { name: 'rewind × with the menu open', files: true, wide: true, setup: async (p) => { await dayOpen(p); await p.click('#nav-button'); await sleep(900); }, act: p => fingerTap(p, '#day .day-x'), ms: 1200 },
   { name: 'rewind play', files: true, setup: async (p) => { await dayBack(p); await speedTo(p, 2); }, act: p => playClick(p), ms: 1500 },
+  // (a lateness filter lit: its pill stays with Rewind open, above the bar, and rides down with a phone's bar going
+  // small; it was hidden, Max, 2026-11-29)
+  { name: 'rewind play with a filter', files: true, setup: async (p) => { await lateFilter(p); await dayBack(p); await speedTo(p, 2); }, act: p => playClick(p), ms: 1500 },
+  { name: 'rewind open with a filter', files: true, setup: async (p) => { await lateFilter(p); await dayShut(p); await toRest(p); await openMenu(p); },
+    act: p => p.click('#open-day'), ms: 1500 },
+  { name: 'rewind close with a filter', files: true, setup: async (p) => { await lateFilter(p); await dayShut(p); await dayBack(p); }, act: p => fingerTap(p, '#day .day-x'), ms: 1500 },
   { name: 'rewind speed', files: true, setup: async (p) => { await dayBack(p); await speedTo(p, 1); await playClick(p); await sleep(800); await fingerTap(p, '#day .day-grab'); await sleep(600); }, act: p => speedTo(p, 4), ms: 1200 },
   // (the compact row while it plays: ⌃ brings the whole bar back, a finger drags its thin line through time; Max,
   // 2026-11-27: "Yes"; 2026-11-29: "no way to expand it again", the line didn't scrub)
