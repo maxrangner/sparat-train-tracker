@@ -15,6 +15,11 @@ import { sunAt, altitude, HORIZON } from './sun.js';
 const DAY_MOVED_MS = 33;      // The day's moment moved: its trains drawn at most 30 times a second, and in every frame while
                               // the camera follows a picked train (Max, 2026-11-28: "When following one train, other trains
                               // moving are often jittery": they stood still every other frame while the camera moved on)
+// (counted in frames, not ms since the last: at 60 Hz the frames come 16.7 ms apart, give or take, so "33 ms since" was met
+// after two frames or after three by chance, and the trains moved in uneven steps, standing still a frame now and then:
+// Max's PC, 2026-11-29, "In rewind with the camera stationary, some trains stutter when moving"; tools/rewind-probe.mjs.
+// Now every n-th frame, n the frames in 33 ms by the frames' own measured length: every second at 60 Hz, every fourth at
+// 120, each one when the screen draws 30 or fewer a second.)
 const DAY_STILL_MS = 250;     // ...else as the live map's, at most 4 times a second
 const DAY_LIVE_MS = 1000;     // the live trains under The day: worked out once a second (Home, the search)
 const DAY_SUN_MS = 150;       // the sun's line with The day's moment
@@ -44,11 +49,14 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
       rest: syncing ? ' »»' : '', night: sim?.night ? 1 : 0 };
   };
   // A train at an earlier moment (src/day-trains.js): its own number, company and lateness then.
-  const pastProps = x => ({ label: label(x.number, x.late ?? undefined), late: lateClass(x.late), stale: false, company: x.brand ?? '',
+  const pastProps = x => ({ label: label(x.number, x.late ?? undefined), late: lateClass(x.late), stale: Boolean(x.held), held: x.held ? 1 : 0, company: x.brand ?? '',
     num: String(x.number), mins: x.late === null || x.late === undefined || x.late === 0 ? '' : minutesText(x.late), rest: '', night: x.night ? 1 : 0 });
   const point = (x, properties) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [x.lon, x.lat] }, properties: { id: x.id, bearing: x.bearing, ...properties } });
 
+  let framePeriod = 1000 / 60, lastFrameTs = null, frameNo = 0, drawnFrame = -Infinity;   // (the frames' length, measured)
   function dayFrame(ts, view) {
+    if (lastFrameTs !== null) { const d = ts - lastFrameTs; if (d > 3 && d < 100) framePeriod += (d - framePeriod) * 0.1; }
+    lastFrameTs = ts; frameNo++;
     view.tick(ts);
     const T = view.moment;
     if (T === null) return;   // (a play just came to its end: live from the next frame)
@@ -58,8 +66,10 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
       byId = new Map(all.map(x => [x.id, x]));
     }
     const moved = T !== dayDrawn, followed = moved && view.picked && map.following;
-    if (moved ? followed || ts - lastDraw >= DAY_MOVED_MS : ts - lastDraw >= Math.max(DAY_STILL_MS, map.trainsEvery())) {
-      lastDraw = ts;
+    // (paused, trails drawing back: as often as when it moves, so they draw back smoothly; src/day-view.js tailMs)
+    const every = Math.max(1, Math.round(DAY_MOVED_MS / framePeriod));
+    if (moved || view.tailsFading ? followed || frameNo - drawnFrame >= every : ts - lastDraw >= Math.max(DAY_STILL_MS, map.trainsEvery())) {
+      lastDraw = ts; drawnFrame = frameNo;
       dayDrawn = T;
       const near = map.nearView(), sun = settings.dayNight ? sunFor(T) : null, features = [];
       drawn = [];
@@ -117,7 +127,10 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
     if (trailShown || headShown) { trailShown = null; headShown = false; map.setTrail(null); }   // (back to live: the Rewind train's line goes)
     if (tailsShown) { tailsShown = false; map.setTails(null); }   // (and the trails)
     const t = now() - drawDelay;
-    const openId = panel.openId;
+    // (Rewind open at live with a train picked, a phone: that train as the open one, placed every frame, its bubble by it;
+    // src/day-view.js setMode)
+    const pk = view?.isOpen && !panel.openId ? view.picked : null;
+    const openId = panel.openId ?? pk;
     const due = ts - lastDraw >= map.trainsEvery(Boolean(openId && map.following));
     if (due || !all.length) {
       const sun = settings.dayNight ? sunFor(t) : null;
@@ -147,7 +160,8 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
     const sel = openId && byId.get(openId);
     const r = sel && reportOf(sel.id);
     map.setSelectedPlace(sel || null, r ? propsFor(r, sel) : null);
-    route.tick(ts, sel);
+    route.tick(ts, pk ? null : sel);
+    if (pk) view.placeBubble((...a) => map.labelAt(...a));
     // (drawn in this frame only when the open train moved a tenth of a pixel or more)
     if (sel) map.drawIfMoved(sel);
     requestAnimationFrame(frame);

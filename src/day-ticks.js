@@ -26,11 +26,14 @@ export function ticksFor(t0, t1, width, words) {
   const yesterday = crosses && todayLeft >= String(words.yesterday).length * CHAR_PX + WORD_GAP;
   const today = crosses && todayRight <= width - String(words.now).length * CHAR_PX - WORD_GAP;
   if (yesterday) ticks.push({ x: 0, text: words.yesterday, kind: 'yesterday' });
+  // (an hour's label, centred on its mark, clear of the whole word: "Yesterday" is longer than START_ROOM, and at 11:16
+  // "15" stood on top of it; Max's question 7 of 2026-11-29)
+  const startRoom = Math.max(START_ROOM, String(words.yesterday).length * CHAR_PX + WORD_GAP + CHAR_PX);
   for (let at = Math.ceil(t0 / HOUR) * HOUR; at < t1; at += HOUR) {
     const xa = x(at), hh = Number(hhmm(at).slice(0, 2));
     if (crosses && at === mid) { if (today) ticks.push({ x: xa, text: words.today, kind: 'today' }); continue; }
     if (hh % step) continue;
-    if (xa > width - END_ROOM || (yesterday && xa < START_ROOM)) continue;
+    if (xa > width - END_ROOM || (yesterday && xa < startRoom)) continue;
     if (crosses && Math.abs(xa - x(mid)) < MIN_GAP) continue;   // (clear of "Today")
     ticks.push({ x: xa, text: hhmm(at).slice(0, 2), kind: 'hour' });
   }

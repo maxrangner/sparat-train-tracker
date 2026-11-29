@@ -10,6 +10,9 @@ import { t } from '../i18n.js';
 import { esc } from '../html.js';
 import { isWide } from '../layout.js';
 
+// Trains on a station's board (Max, 2026-11-12: "a certain amount of trains"; a Debug choice until 2026-11-29).
+const BOARD_ROWS = 12;
+
 const PEEK_TIP = 'peekTipSeen';   // (the tip shows on the first board ever opened on this phone)
 function peekTipSeen() {
   try { if (localStorage.getItem(PEEK_TIP) === 'true') return true; localStorage.setItem(PEEK_TIP, 'true'); } catch { /* shown, not remembered */ }
@@ -20,7 +23,7 @@ export function createStationPages(ctx) {
   const { stations, map, route, favourites, holder, pickTrain, trains, live, settings, now } = ctx;
   const boardEl = document.getElementById('board');
   const board = createBoard(boardEl, {
-    load: (sig, activity) => fetchBoard(sig, activity, now(), settings.boardRows),
+    load: (sig, activity) => fetchBoard(sig, activity, now(), BOARD_ROWS),
     loadDay: (sig, activity) => fetchStationDay(sig, activity, now()),
     stationName: stations.name,
     onPickTrain: tr => pickTrain({ ...tr, onMap: Boolean(trains.get(tr.id)) }),

@@ -28,13 +28,14 @@ import { stationsMatching } from './menu.js';
 import { favourites } from './favourites.js';
 import { settings, setSetting } from './settings.js';
 import { t, translatePage } from './i18n.js';
-import { onTap } from './tap.js';
+import { onTap, keepPressed } from './tap.js';
+keepPressed();   // (a press stays with what the finger came down on, when that moved away under it: src/tap.js)
 import { createStack } from './stack.js';
 import { isWide, isNative } from './layout.js';
 import { createLine } from './line.js';
 import { createStart, groupPage } from './home.js';
 import { createStartChips, START_KEYS } from './start-chips.js';
-import { fetchBoard, fetchDisruptions, fetchDayArrivals, hasKey } from './trafikverket.js';
+import { fetchBoard, fetchDisruptions, fetchDayArrivals, fetchRoute, hasKey } from './trafikverket.js';
 import { createDisruptions, isWork } from './disruptions.js';
 import { loadNet } from './rail-net.js';
 import { createRoutes } from './routes.js';
@@ -89,8 +90,8 @@ if (sharedAt) dropShared();
 const FILES_DELAY_MS = 30 * 1000;
 
 window.__started = true;
-// How a page comes in and how fast (Debug → Page change, Animation speed): src/css/sheet.css :root[data-motion], src/css/tokens.css [data-mspeed].
-const markMotion = () => { const d = document.documentElement.dataset; d.motion = settings.pageMotion; d.mspeed = settings.motionSpeed; d.morePill = settings.morePill ? 'on' : 'off'; };
+// How fast pages and the sheet go (Debug → Animation speed): src/css/tokens.css [data-mspeed].
+const markMotion = () => { const d = document.documentElement.dataset; d.mspeed = settings.motionSpeed; d.morePill = settings.morePill ? 'on' : 'off'; };
 markMotion();   // (index.html reports it on screen if this line is never reached)
 translatePage();
 
@@ -149,7 +150,7 @@ const map = createMap('map', {
   },
   onStationTap(sig) { if (!day.station(sig)) stationPages.open(sig, { fromMap: true }); },   // (at an earlier moment: a bubble, src/day.js)
   onDisruptionTap(id) { disPages.open(id, { fromMap: true }); },
-  onGroupTap(list) { if (day.past) day.bubble(list.map(x => x.id)); else picker.show(list, { fromMap: true }); },
+  onGroupTap(list) { if (day.taps) day.bubble(list.map(x => x.id)); else picker.show(list, { fromMap: true }); },   // (Rewind's: src/day.js taps)
 });
 // The viewer count (Max, 2026-11-23; src/count.js): only builds made to count (VITE_COUNT_URL), app or site; Settings →
 // Debug → "Don't count me" stops it here.
@@ -220,7 +221,10 @@ const about = createAbout({ map, panel, trains, lateness, mode: modeName, debugA
 // ---- ☰'s menu, The day, the way back ----
 const day = createDay({ map, panel, panelEl, stack: () => stack, frame, feeds: () => feeds, net: () => net, fromFiles, now, drawDelay: DRAW_DELAY_MS,
   buzz, openTrain: id => trainPages.open(id), stationName: sig => stations.name(sig),
-  stationAt: (sig) => { const st = stations.get(sig); return st ? stations.shownAt(st) : null; } });
+  stationAt: (sig) => { const st = stations.get(sig); return st ? stations.shownAt(st) : null; },
+  // (a live train for Rewind's bubble at live: its number, company, lateness and where it is drawn; its trip's ends from its route)
+  liveOf: (id) => { const r = trains.get(id), p = frame.placeNow(id); return r && p ? { id, number: r.number, brand: lateness.brand(id) ?? '', late: lateOf(id), lon: p.lon, lat: p.lat } : null; },
+  routeOf: (id) => { const m = trainPages.trainInfo(id); return m ? fetchRoute(m.operational, m.date, m.number) : Promise.resolve(null); } });
 const nav = createNavMenu({ stack: () => stack, mapEl, onDay: () => day.toggle(), onState: () => chips?.sync() });
 const back = createBack({ nav, day, stack: () => stack });
 
@@ -302,6 +306,7 @@ stack = createStack({
     route.pageOnTop(pg.def.kind);
     pageBar.follow(pg.el);
     chips?.sync();
+    day?.sync();
   },
   onBack: () => back.step(),
   held: () => back.held(),
@@ -312,8 +317,9 @@ stack.onSearch((on) => {
   if (on) search.open();
   pageBar.follow(on ? document.getElementById('search-results') : stack.pageEl(stack.top()));
   chips.sync();
+  day.sync();
 });
-chips = createStartChips({ stack: () => stack, held: () => nav.shown, returning: () => nav.returning, has: key => key !== 'dislist' || live,
+chips = createStartChips({ stack: () => stack, held: () => nav.holding, has: key => key !== 'dislist' || live,
   counts: { dis: () => (live && disruptions.loaded ? start.disChip() : null), saved: () => start.savedCount() } });
 chips.sync();
 // Every row in the sheet is a door (data-go: the key it opens); a few do something else (data-act).
@@ -326,7 +332,10 @@ document.getElementById('sheet').addEventListener('click', (e) => {
   // (any row opening a company's or a kind's page filters too, as Home's do: its pill stays after a map tap)
   const grp = /^(co|kind):(.*)$/.exec(b.dataset.go ?? '');
   if (grp) { const type = grp[1] === 'kind' ? 'kind' : 'brand'; if (!filter.has(type, grp[2])) filter.toggle(type, grp[2]); }
-  if (b.dataset.go) stack.open(b.dataset.go, { go: true });
+  // (a result of a typed search: kept for the empty search's "Recent"; the box still holds the text here, stack.open
+  // empties it)
+  const typed = b.dataset.go && b.closest('#search-results') && document.getElementById('search').value.trim();
+  if (b.dataset.go) { if (stack.open(b.dataset.go, { go: true }) && typed) stack.remember(b.dataset.go); }
   else if (b.dataset.legend) pageData.legend.set(b.dataset.legend);
   else if (b.dataset.filter) {
     // (a company or kind picked on Home: a filter with its pill above the search bar, its × the only way out)
@@ -345,6 +354,7 @@ window.__stack = {
   get heights() { return stack.heights; }, get searching() { return stack.searching; }, get target() { return stack.target; },
   whenSettled: () => stack.whenSettled(), onSettled: fn => stack.onSettled(fn),
   open: (key, opts) => stack.open(key, opts), back: () => stack.back(), home: level => stack.home(level), setLevel: i => stack.setLevel(i),
+  recent: () => stack.recent(),
 };
 
 // ---- The sheet's ideas ----

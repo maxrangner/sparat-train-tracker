@@ -162,13 +162,12 @@ const rgba = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${
 // Since 2026-11-15 (the Soft look, Max: "Drops") the default is 'drop': a circle on the train's place with a point
 // showing the way it goes. Each shape is an SVG path (the map's pictures and the selected train's marker use the same).
 // The drop's circle is centred in the picture (the picture turns round its middle), r 16, its point 27 ahead.
-const ARROWS = { triangle: 'M32 3L54 61L10 61Z', dart: 'M32 3L59 61L32 48L5 61Z', drop: 'M32 5L44.88 22.52A16 16 0 1 1 19.12 22.52Z' };
-const arrow = () => ARROWS[settings.trainSymbol] ?? ARROWS.drop;
+// (Debug's 'triangle' and 'dart' went with the setting, 2026-11-29: in git.)
+const ARROWS = { drop: 'M32 5L44.88 22.52A16 16 0 1 1 19.12 22.52Z' };
+const arrow = () => ARROWS.drop;   // (the only one since 2026-11-29: Debug's Train symbol removed, Max)
 // The symbol's size on the map: the drop a little bigger far out, so all of Sweden reads at a glance (Max's note).
-const symbolSize = () => (settings.trainSymbol === 'drop'
-  ? ['interpolate', ['linear'], ['zoom'], 4, 1.0, 7, 1.2, 10, 1.5, 13, 1.7]
-  : ['interpolate', ['linear'], ['zoom'], 4, 0.55, 10, 1.25]);
-const triangles = () => settings.trainSymbol !== 'circle';
+const symbolSize = () => ['interpolate', ['linear'], ['zoom'], 4, 1.0, 7, 1.2, 10, 1.5, 13, 1.7];
+const triangles = () => true;
 // The pill behind a name of the open train's stations (Max, 2026-11-15: white name pills): a rounded box in the card's
 // colour with a thin edge, stretched round the text (icon-text-fit). 'pill-contrast' (Max, 2026-11-21: option C): the
 // other way from the trains' labels, no edge (Settings → Debug → Route station names).
@@ -191,7 +190,7 @@ function addTriangles(map, dark) {
     c.width = c.height = 64;
     const g = c.getContext('2d');
     const shape = new Path2D(arrow());
-    const drop = settings.trainSymbol === 'drop';
+    const drop = true;
     g.lineJoin = 'round';
     g.lineWidth = drop ? 7 : 8;
     g.strokeStyle = '#ffffff';
@@ -1921,10 +1920,11 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     // screen's bottom). getPlace() -> { lon, lat } where the train is drawn now, or null when it is gone.
     // Zoom, turn and tilt stay the user's; a drag moves the point the train is held at (above). onEnd() is called
     // when following stops by itself: the train is gone, or a drag took it off the screen or behind the panel (above).
-    async follow(getPlace, onEnd) {
+    // jumpFar: a train off the screen is jumped to, not glided to (Rewind's picked train).
+    async follow(getPlace, onEnd, { jumpFar = false } = {}) {
       await ready;
       dragged = false;
-      following = { getPlace, onEnd, locked: false, focus: defaultFocus(), moved: false, place: null, glide: null, since: performance.now() };
+      following = { getPlace, onEnd, jumpFar, locked: false, focus: defaultFocus(), moved: false, place: null, glide: null, since: performance.now() };
       zoomAroundCenter(true);
       followRotation(true);
       map.setTransformCameraUpdate(holdTrain);
@@ -2033,6 +2033,13 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       // caught too (gliding towards where it was each frame, a train at 300 km/h stayed 8 px behind and never locked).
       following.locked = false;
       if (off < 1) { following.locked = true; following.glide = null; return moveTo(target); }
+      // (Rewind's picked train off the screen, e.g. held at a first stop 90 km away: there at once, not half a second
+      // of gliding over empty map; Max, 2026-11-29, "Glide when it is near; jump there at once when it is off the
+      // screen". On the screen it glides as ever.)
+      if (following.jumpFar && !following.glide) {
+        const at = map.project([p.lon, p.lat]);
+        if (at.x < 0 || at.y < 0 || at.x > box.clientWidth || at.y > box.clientHeight) { following.locked = true; return moveTo(target); }
+      }
       if (!following.glide) {
         const c = map.getCenter();
         following.glide = { t0: now, lng: c.lng - target.lng, lat: c.lat - target.lat };
@@ -2210,13 +2217,14 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       if (selShape.getAttribute('d') !== shape) selShape.setAttribute('d', shape);
       selStale = Boolean(props.stale);
       selLate = props.late;
-      const cls =`sel-train late-${props.stale ? 'stale' : props.late}${modelsAt(map.getZoom()) ? ' model' : ''}${tri ? ' tri' : ''}${settings.trainSymbol === 'drop' ? ' drop' : ''}`;
+      // (a picked train held where it isn't running, Rewind: no model is drawn there, so its symbol and ring at every zoom)
+      const cls =`sel-train late-${props.stale ? 'stale' : props.late}${modelsAt(map.getZoom()) && !props.held ? ' model' : ''}${tri ? ' tri' : ''} drop`;
       if (cls !== selClass) { selEl.className = selClass = cls; selLabel.classList.toggle('stale', Boolean(props.stale)); }
       // The triangle turned the way the train goes (the marker lies on the map and turns with it).
       const turn = tri ? `rotate(${(place.bearing ?? 0).toFixed(1)}deg)` : '';
       if (selDot.style.transform !== turn) selDot.style.transform = turn;
       // Round a toy the ring is as wide as the toy is long, plus a margin; otherwise the dot-sized ring (CSS).
-      const ring = isToy() && map.getZoom() >= modelZoom() ? `${settings.toySize + 16}px` : '';
+      const ring = isToy() && map.getZoom() >= modelZoom() && !props.held ? `${settings.toySize + 16}px` : '';
       if (selEl.style.width !== ring) { selEl.style.width = ring; selEl.style.height = ring; }
       holdLabel();
     },

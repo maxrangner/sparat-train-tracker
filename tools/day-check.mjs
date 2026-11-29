@@ -25,7 +25,8 @@
 //   compass only while turned or tilted, the thumb following a zoom by other means; a followed train stays where it
 //   is held while the slider zooms.
 //   The sun's line: its layer under the cover outside Sweden, Settings → Day and night hides it, night trains marked.
-// Not checkable here: real speed (the test browser draws with the processor), a phone's touch on the ribbon.
+// The ribbon is pressed with a finger (touch events, tools/lib/screen.mjs fingerTap/fingerDrag; since 2026-11-29).
+// Not checkable here: real speed (the test browser draws with the processor), a real phone's own touch handling.
 import { mkdirSync, rmSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -33,7 +34,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { createServer as netServer } from 'node:net';
 import { launch, sleep, PAGE, RUSH_HOUR } from './lib/browser.mjs';
-import { waitForMap, until, openFromMenu, openMenu, toRest } from './lib/screen.mjs';
+import { waitForMap, until, openFromMenu, openMenu, toRest, fingerTap, fingerDrag } from './lib/screen.mjs';
 import { historyOf, historyCounts, HISTORY_MS } from '../src/live-file.js';
 import { buildDaySum } from '../fetcher/files.mjs';
 
@@ -41,6 +42,7 @@ try { await fetch(PAGE); } catch { console.log(`day-check skipped: nothing answe
 const HOLD = process.argv.includes('--hold');   // (keep the servers going and print the address: for pictures by hand)
 const problems = [];
 const expect = (ok, what) => { if (!ok) problems.push(what); return ok; };
+const notes = [];   // (what was not checked, said at the end)
 const freePort = () => new Promise((res, rej) => { const s = netServer().once('error', rej).listen(0, '127.0.0.1', () => { const p = s.address().port; s.close(() => res(p)); }); });
 
 // ---- The files: history from the recording, live from a fetcher replaying it ----
@@ -97,7 +99,7 @@ try {
   expect(!page.errors.length, `errors on the page: ${page.errors.join(' | ')}`);
   const day = () => page.evaluate(() => window.__day?.state());
   // (the play button that shows: the compact row's while it plays, src/day-view.js)
-  const clickPlay = async () => page.click(await page.evaluate(() => (document.getElementById('day').classList.contains('compact') ? '#day .day-mini-play' : '#day .day-row .day-play')));
+  const clickPlay = async () => fingerTap(page, await page.evaluate(() => (document.getElementById('day').classList.contains('compact') ? '#day .day-mini-play' : '#day .day-row .day-play')));
 
   // ---- The ribbon: in its place from its first frame (Max, 2026-11-27: the chips came back late and pushed it) ----
   await openMenu(page);
@@ -132,8 +134,21 @@ try {
     return { day: r('#day'), sheet: r('#sheet'), scale: r('.scale'), geo: r('.maplibregl-ctrl-geolocate'), level: window.__stack.level };
   });
   expect(box.level === 0, `the sheet is not at rest with the ribbon open (level ${box.level})`);
-  expect(box.day.bottom <= box.sheet.top + 1, `the ribbon (bottom ${box.day.bottom}) is not above the sheet (top ${box.sheet.top})`);
+  // (a phone at Home: the bar alone at the bottom, no search bar under it; Max's phone, 2026-11-29: "When rewind is active,
+  // dont show search bar on phone")
+  const bare = await page.evaluate(() => ({ sheet: getComputedStyle(document.getElementById('sheet')).visibility, search: Boolean(document.querySelector('#search')?.checkVisibility?.({ visibilityProperty: true })),
+    grab: Boolean(document.querySelector('#day .day-grab')?.checkVisibility?.()), bottom: Math.round(innerHeight - document.getElementById('day').getBoundingClientRect().bottom) }));
+  expect(bare.sheet === 'hidden' && !bare.search && bare.grab && bare.bottom <= 1, `Rewind open at Home on a phone: the sheet ${bare.sheet}, the search field ${bare.search ? 'shown' : 'hidden'} (want hidden), the grab line ${bare.grab}, the bar ${bare.bottom} px off the bottom`);
   expect(box.scale.bottom <= box.day.top && box.geo.bottom <= box.day.top + 1, `the slider (${box.scale.bottom}) or My location (${box.geo.bottom}) is not above the ribbon (${box.day.top})`);
+  // (the map's buttons above the chips that stand on the bar: the 3D button hid behind Statistik's end; Max's question
+  // 6 of 2026-11-29)
+  await sleep(500);
+  const over = await page.evaluate(() => {
+    const chips = document.getElementById('chips').getBoundingClientRect();
+    const btns = [...document.querySelectorAll('.maplibregl-ctrl-bottom-right button')].filter(b => b.offsetWidth).map(b => Math.round(b.getBoundingClientRect().bottom));
+    return { chipsTop: Math.round(chips.top), lowest: Math.max(...btns), n: btns.length };
+  });
+  expect(over.n && over.lowest <= over.chipsTop, `the map's buttons with Rewind open at Home: the lowest ends at ${over.lowest}, the chips start at ${over.chipsTop} (want above them; ${over.n} buttons)`);
   expect(box.geo.top >= box.scale.bottom - 1, `My location (${box.geo.top}) overlaps the slider (${box.scale.bottom})`);
   // the gap is drawn striped: its part of the ribbon has more than one colour
   const stripes = await page.evaluate((g) => {
@@ -153,10 +168,16 @@ try {
   const dragTo = async (T) => {
     const pt = await page.evaluate((T) => { const r = document.querySelector('.day-track').getBoundingClientRect(), s = window.__day.state();
       return { x: r.left + (T - s.start) / (s.edge - s.start) * r.width, y: r.top + r.height / 2 }; }, T);
-    await page.mouse.move(pt.x + 30, pt.y); await page.mouse.down(); await page.mouse.move(pt.x + 10, pt.y, { steps: 3 }); await page.mouse.move(pt.x, pt.y); await page.mouse.up();
+    await fingerDrag(page, { x: pt.x + 30, y: pt.y }, pt, { steps: 4 });   // (a finger, as on a phone)
   };
+  // (watched every frame from the drag's start: a finger's drag on a busy PC can take longer than the file's 400 ms, so
+  // a single look after it found the file already there; 2026-11-29)
+  await page.evaluate(() => { window.__wait1 = null; const t0 = performance.now(); const f = () => { const c = document.getElementById('day-clock').textContent;
+    if (/Loading/.test(c) && !document.querySelector('#day .day-shimmer').hidden) window.__wait1 = { clock: c, shimmer: true };
+    if (!window.__wait1 && performance.now() - t0 < 5000) requestAnimationFrame(f); }; requestAnimationFrame(f); });
   await dragTo(pick.p.time);
-  const wait1 = await page.evaluate(() => ({ clock: document.getElementById('day-clock').textContent, shimmer: !document.querySelector('#day .day-shimmer').hidden }));
+  await until(page, () => Boolean(window.__wait1), 3000);
+  const wait1 = await page.evaluate(() => window.__wait1 ?? { clock: document.getElementById('day-clock').textContent, shimmer: !document.querySelector('#day .day-shimmer').hidden });
   expect(/Loading/.test(wait1.clock) && wait1.shimmer, `a drag into a slot not fetched yet: the clock says "${wait1.clock}", the slot ${wait1.shimmer ? 'shimmers' : 'does not shimmer'}`);
   const loaded = await until(page, () => document.querySelector('#day .day-shimmer').hidden && !/Loading/.test(document.getElementById('day-clock').textContent), 4000);
   expect(loaded, 'the waiting did not end when the file came');
@@ -225,6 +246,47 @@ try {
   await sleep(1500);
   const heldPx = await onFocus();
   expect(heldPx !== null && heldPx < 4, `the followed train at an earlier moment is ${heldPx === null ? "not followed" : `${Math.round(heldPx)} px off where it is held`} after the moment moved`);
+  // Scrubbed before its trip's start or past its end it stays picked: its bubble and ring at its first or last stop,
+  // followed there, and back in its trip it runs on (Max's phone, 2026-11-29: "When rewinding to the end of a train, it
+  // gets deselected. Should stick around ... so you can scroll back and still have it selected. Same before"; his pick:
+  // its bubble at its end stop)
+  {
+    // (where it must be held: its last point at or before the moment in the files there are (the taken slot is a gap:
+    // a moment in it holds it at its last point before), else its first; side 'after' or 'before')
+    const pointsOf = id => slots.filter(x => x !== GAP).flatMap((x) => { const fx = fileOf(x), r = fx.trains.find(q => q[0] === id); return r ? historyOf(r, fx.t).points : []; }).sort((p, q) => p.time - q.time);
+    const heldWant = (id, t) => { const pts = pointsOf(id), before = pts.filter(q => q.time <= t); return before.length ? { p: before.at(-1), side: 'after' } : { p: pts[0], side: 'before' }; };
+    const look = id => page.evaluate((i) => { const b = document.getElementById('day-bubble'), p = window.__day.placeOf(i);
+      return { picked: window.__day.picked, shown: !b.hidden, text: b.textContent, held: p?.held ?? null, at: p && [p.lon, p.lat], following: Boolean(window.__followFocus?.()) }; }, id);
+    const seekWait = async (t) => { await page.evaluate(x => window.__day.seek(x), t); await until(page, () => !window.__day.state().waiting, 6000); await sleep(900); };
+    const offOf = (s, w) => (s.at ? Math.hypot((s.at[0] - w.lon) * 0.5, s.at[1] - w.lat) * 111195 : null);
+    const st = await page.evaluate(() => window.__day.state());
+    // the picked (and followed) train, before its first point in the files
+    const tb = fp.time - 15 * 60000;
+    if (tb >= st.start) {
+      await seekWait(tb);
+      const s = await look(pick.h.id), w = heldWant(pick.h.id, tb), off = offOf(s, w.p);
+      expect(s.picked === pick.h.id && s.shown && s.text.includes(String(pick.h.number)) && s.held === w.side && off !== null && off < 30 && s.following,
+        `scrubbed out of its trip (before its first point here): train ${pick.h.number} ${s.picked === pick.h.id ? 'still picked' : `let go (${s.picked})`}, bubble ${s.shown ? `"${s.text}"` : 'gone'}, held ${s.held} (want ${w.side}) ${off === null ? '' : `${Math.round(off)} m from that point`}, followed ${s.following}`);
+    } else notes.push('a picked train before its trip: its first point is too near the ribbon start (not checked)');
+    // past a trip's end: a train whose last point is well before the newest slot (picked as a tap on the map does), the
+    // moment 10 minutes into the slot after its last one (within that slot's file it stands at its last point, as drawn)
+    const afterEnd = pts => (Math.floor(pts.at(-1).time / HISTORY_MS) + 1) * HISTORY_MS + 10 * 60000;
+    const ender = slots.filter(x => x !== GAP && x < slots.at(-1) - 1).flatMap((x) => { const fx = fileOf(x); return fx.trains.map(r => r[0]); })
+      .find(id => { const pts = pointsOf(id); return pts.length > 5 && afterEnd(pts) < st.upTo - 60000 && pts.at(-1).time > st.start + 20 * 60000; });
+    if (ender) {
+      const pts = pointsOf(ender), te = afterEnd(pts);
+      await seekWait(pts.at(-3).time);
+      await page.evaluate(id => window.__dayPick(id), ender);   // (as a tap: picked and followed)
+      await seekWait(te);
+      const s = await look(ender), w = heldWant(ender, te), off = offOf(s, w.p);
+      expect(s.picked === ender && s.shown && s.held === 'after' && off !== null && off < 30, `scrubbed past its trip's end: train ${ender} ${s.picked === ender ? 'still picked' : `let go (${s.picked})`}, bubble ${s.shown ? `"${s.text}"` : 'gone'}, held ${s.held} (want after) ${off === null ? '' : `${Math.round(off)} m from its last point`}`);
+      await page.evaluate(id => window.__dayPick(id), pick.h.id);
+    } else notes.push('a picked train past its trip end: no train in the files ends early enough (not checked)');
+    await page.evaluate(t => window.__day.seek(t), pick.p.time);
+    await sleep(900);
+    const back = await look(pick.h.id);
+    expect(back.picked === pick.h.id && !back.held && back.shown && back.following, `scrubbed back into its trip: picked ${back.picked}, held ${back.held} (want none), bubble ${back.shown}, followed ${back.following}`);
+  }
   // the bubble beside the train, not over it (its box clear of the train's point by its ring), and still while it plays
   // followed (Max, 2026-11-27: "Following label covers the train"; "the label jitter when moving")
   const clear = await page.evaluate((id) => {
@@ -235,6 +297,11 @@ try {
   expect(clear && Math.max(clear.dx, clear.dy) >= 8, `the bubble covers the train: ${JSON.stringify(clear)}`);
   await page.evaluate(() => { const el = document.querySelector('#day .day-speed'); el.value = '1'; el.dispatchEvent(new Event('input', { bubbles: true })); });
   await clickPlay();
+  // (a phone's play makes the bar compact, the map's free part grows and a followed train not dragged elsewhere glides
+  // to its new middle in 600 ms (src/map.js): measured after that; the old check's follow had been dragged, so it
+  // stayed put, and a new pick glided 35 px in the first frames)
+  await until(page, () => window.__day.compact, 2000);
+  await sleep(900);
   const moves = await page.evaluate(() => new Promise((res) => {
     const seen = []; const t0 = performance.now();
     const f = () => { const b = document.getElementById('day-bubble').getBoundingClientRect(); seen.push([b.left, b.top, window.__day.state().side, b.width, b.height]); if (performance.now() - t0 < 1500) requestAnimationFrame(f); else res(seen); };
@@ -329,6 +396,36 @@ try {
       const gone = await page.evaluate(() => ({ station: !document.getElementById('day-station').hidden, picked: window.__day.picked, following: Boolean(window.__followFocus?.()) }));
       expect(!gone.station && gone.picked === pick.h.id && gone.following, `${k === 0 ? 'a tap on the map' : 'Esc'} after a station's bubble: ${JSON.stringify(gone)} (the station's bubble gone, the train kept)`);
     }
+    // its bubble across Live and back: "live only" at an earlier moment, its name alone at live (it kept "live only"
+    // at live; Max's question 5 of 2026-11-29)
+    const wasT = await page.evaluate(() => window.__day.state().T);
+    await page.mouse.click(named.x, named.y);
+    await sleep(400);
+    const words = () => page.evaluate(() => ({ shown: !document.getElementById('day-station').hidden, text: document.getElementById('day-station').textContent, past: window.__day.past }));
+    const before = await words();
+    await page.evaluate(() => window.__day.live());
+    await until(page, () => !window.__day.past, 4000);
+    await sleep(300);
+    const atLive = await words();
+    await page.evaluate(t => window.__day.seek(t), wasT);
+    await until(page, () => window.__day.past, 4000);
+    await sleep(300);
+    const back = await words();
+    expect(before.shown && /live only/.test(before.text) && atLive.shown && !/live only/.test(atLive.text) && atLive.text.includes(named.name) && back.shown && /live only/.test(back.text),
+      `a station's bubble across Live and back: ${JSON.stringify(before.text)} -> ${atLive.shown ? JSON.stringify(atLive.text) : 'gone'} -> ${back.shown ? JSON.stringify(back.text) : 'gone'} (want "live only", its name alone, "live only")`);
+    await page.keyboard.press('Escape');
+    await sleep(300);
+    // (Live let the picked train go, as it isn't running now: picked again, as the steps after want it)
+    const re = await page.evaluate((id) => {
+      const x = (window.__last3d ?? []).find(t => t.id === id);
+      if (!x) return null;
+      window.__map.jumpTo({ center: [x.lon, x.lat], zoom: 12 });
+      return true;
+    }, pick.h.id);
+    await sleep(700);
+    const reAt = re && await page.evaluate((id) => { const x = (window.__last3d ?? []).find(t => t.id === id); return x && window.__map.project([x.lon, x.lat]); }, pick.h.id);
+    if (reAt) { await page.mouse.click(reAt.x, reAt.y); await sleep(500); }
+    expect(await page.evaluate(() => window.__day.picked) === pick.h.id, `train ${pick.h.number} picked again after Live and back (the steps after need it)`);
   }
   await page.keyboard.press('Escape');
   await sleep(200);
@@ -339,28 +436,54 @@ try {
   await sleep(400);
   const trailsNow = () => page.evaluate(() => ({ pressed: document.querySelector('#day .day-trails').getAttribute('aria-pressed'),
     tails: window.__map.getSource('day-tails')?.serialize?.().data?.features ?? [], moving: (window.__last3d ?? []).filter(x => x.v > 3).length }));
+  // (their whole length on the map, in degrees: they draw back when paused)
+  const tailLen = t => t.tails.reduce((n, f) => n + f.geometry.coordinates.reduce((m, c, i, a) => (i ? m + Math.hypot(c[0] - a[i - 1][0], c[1] - a[i - 1][1]) : 0), 0), 0);
+  // (played for a while at ×60, the whole bar back: a phone's play makes it compact, and compact has no trails button)
+  const playFor = async (ms) => { await page.evaluate(() => { const el = document.querySelector('#day .day-speed'); el.value = '2'; el.dispatchEvent(new Event('input', { bubbles: true })); if (!window.__day.rate) window.__day.play(); }); await sleep(ms); };
+  const pause = () => page.evaluate(() => { if (window.__day.rate) window.__day.play(); window.__day.expand(); });
   for (let k = 0; k < 2; k++) {
-    await page.click('#day .day-trails');
-    await sleep(700);
+    await fingerTap(page, '#day .day-trails');
+    await playFor(1500);
     const on = await trailsNow();
     const fit = on.tails.every(f => f.geometry.coordinates.length > 1 && ['ontime', 'some', 'late', 'unknown'].includes(f.properties.late));
-    expect(on.pressed === 'true' && on.tails.length >= 3 && fit, `trails on (${k + 1}): button ${on.pressed}, ${on.tails.length} trails for ${on.moving} moving trains`);
-    await page.click('#day .day-trails');
+    expect(on.pressed === 'true' && on.tails.length >= 3 && fit, `trails on and playing (${k + 1}): button ${on.pressed}, ${on.tails.length} trails for ${on.moving} moving trains`);
+    // paused they draw back into their trains (Max, 2026-11-29: "Rewind trails should fade with time. Now they seem to
+    // stay when stopped"): shorter after 2 s, gone after 4.5
+    await pause();
+    await sleep(300);
+    const p0 = tailLen(await trailsNow());
+    await sleep(1900);
+    const p1 = tailLen(await trailsNow());
+    await sleep(2500);
+    const p2 = await trailsNow();
+    expect(p0 > 0 && p1 < p0 * 0.75 && p2.tails.length === 0, `paused, the trails draw back: ${p0.toFixed(3)} then ${p1.toFixed(3)} after 2 s (want under 3/4), ${p2.tails.length} trails after 4.5 s (want none)`);
+    await fingerTap(page, '#day .day-trails');
     await sleep(700);
     const off = await trailsNow();
     expect(off.pressed === 'false' && off.tails.length === 0, `trails off (${k + 1}): button ${off.pressed}, ${off.tails.length} trails left`);
   }
-  // on, then back to live: no trails on the live map; back at an earlier moment they are there again
-  await page.click('#day .day-trails');
+  // after a jump they grow from nothing: none at once, there after a moment of playing
+  await fingerTap(page, '#day .day-trails');
+  await playFor(1200);
+  await pause();
+  await page.evaluate(t => window.__day.seek(t), pick.p.time + 20 * 60000);
+  await until(page, () => !window.__day.state().waiting, 6000);
   await sleep(500);
+  const jumped = await trailsNow();
+  await playFor(1500);
+  const grown = await trailsNow();
+  expect(jumped.tails.length === 0 && grown.tails.length >= 3, `after a jump: ${jumped.tails.length} trails at once (want none), ${grown.tails.length} after 1.5 s of playing`);
+  // on, then back to live: no trails on the live map; back at an earlier moment and playing they are there again
+  await pause();
   await page.evaluate(() => window.__day.live());
   await sleep(700);
   const liveTails = await trailsNow();
   expect(liveTails.tails.length === 0, `trails on the live map: ${liveTails.tails.length} (Rewind only)`);
   await page.evaluate(t => window.__day.seek(t), pick.p.time);
-  await sleep(900);
+  await playFor(1500);
   expect((await trailsNow()).tails.length >= 3, 'trails not back at an earlier moment after live');
-  await page.click('#day .day-trails');
+  await pause();
+  await fingerTap(page, '#day .day-trails');
   await sleep(300);
 
   // ---- The gap: no trains ----
@@ -390,7 +513,9 @@ try {
   await page.evaluate(id => window.__stack.open(`train:${id}`), liveId);
   await sleep(500);
   await page.evaluate(() => document.querySelector('#sheet .pg:last-child .only-live-go')?.click());
-  await sleep(800);
+  // (waited for: the real card comes once the page is replaced; a single look after 800 ms missed it on a busy PC,
+  // 2026-11-29)
+  await until(page, id => !window.__day.past && window.__stack.top() === `train:${id}` && Boolean(document.querySelector('#sheet .pg #panel')), 5000, liveId);
   const real = await page.evaluate(() => ({ past: window.__day.past, top: window.__stack.top(), panel: Boolean(document.querySelector('#sheet .pg #panel')) }));
   expect(!real.past && real.top === `train:${liveId}` && real.panel, `"Back to live": ${JSON.stringify(real)}`);
   await toRest(page);
@@ -424,30 +549,100 @@ try {
   await sleep(300);
   const c = (await day()).T; await sleep(800); const d = (await day()).T;
   expect((await day()).rate === 0 && c === d, `pause: rate ${(await day()).rate}, moved ${d - c} ms`);
-  // paused it stays compact; a tap on its row brings the whole bar back
+  // paused it stays compact; a finger's tap on the thin line does nothing, a drag on it moves through time and stays
+  // compact (Max's phone, 2026-11-29: the line didn't scrub)
   expect((await day()).compact, 'pausing left the compact row');
-  await page.click('#day .day-mini-track');
+  const tBefore = (await day()).T;
+  await fingerTap(page, '#day .day-mini-track');
   await sleep(300);
-  const full = await page.evaluate(() => ({ compact: window.__day.state().compact, h: Math.round(document.getElementById('day').getBoundingClientRect().height), sheet: getComputedStyle(document.getElementById('sheet')).visibility }));
-  expect(!full.compact && full.h > 100 && full.sheet === 'visible', `a tap on the compact row: ${JSON.stringify(full)}`);
-  await page.click('#day .day-live');
+  const tapped = await day();
+  expect(tapped.compact && tapped.T === tBefore, `a tap on the thin line: compact ${tapped.compact}, moved ${tapped.T - tBefore} ms (nothing wanted)`);
+  const line = await page.evaluate(() => { const r = document.querySelector('#day .day-mini-track').getBoundingClientRect(); return { l: r.left, w: r.width, y: r.top + r.height / 2 }; });
+  // (from the thumb to a quarter of the line: earlier, compact still)
+  const lineAt = await page.evaluate(() => { const s = window.__day.state(); return (s.T - s.start) / (s.edge - s.start); });
+  await fingerDrag(page, { x: line.l + lineAt * line.w, y: line.y + 6 }, { x: line.l + line.w * 0.25, y: line.y + 6 });
+  await sleep(300);
+  const dragged = await day();
+  const wantT = dragged.start + 0.25 * (dragged.edge - dragged.start);
+  expect(dragged.compact && dragged.T !== null && Math.abs(dragged.T - wantT) < 0.03 * (dragged.edge - dragged.start), `a drag on the thin line to a quarter: compact ${dragged.compact}, at ${dragged.T === null ? 'live' : ((dragged.T - dragged.start) / (dragged.edge - dragged.start)).toFixed(2)}`);
+  // the grab line on its top edge (Max's phone, 2026-11-29: "Show the little draggable line on top of the card ... you
+  // should be able to drag it to expand / contract"; ⌃ went): a finger's drag up, the whole bar; down, compact again,
+  // paused too; a tap switches
+  const grabAt = () => page.evaluate(() => { const r = document.querySelector('#day .day-grab').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+  const barNow = () => page.evaluate(() => ({ compact: window.__day.state().compact, h: Math.round(document.getElementById('day').getBoundingClientRect().height), sheet: getComputedStyle(document.getElementById('sheet')).visibility,
+    up: Boolean(document.querySelector('#day .day-mini-up')) }));
+  let g = await grabAt();
+  await fingerDrag(page, g, { x: g.x, y: g.y - 60 });
+  await sleep(400);
+  const full = await barNow();
+  expect(!full.compact && full.h > 100 && full.sheet === 'hidden' && !full.up, `the grab line dragged up: ${JSON.stringify(full)} (the whole bar, no search bar under it, no ⌃)`);
+  g = await grabAt();
+  await fingerDrag(page, g, { x: g.x, y: g.y + 60 });
+  await sleep(400);
+  const down = await barNow();
+  expect(down.compact && down.h <= 80 && (await day()).rate === 0, `the grab line dragged down, paused: ${JSON.stringify(down)} (compact wanted)`);
+  await fingerTap(page, '#day .day-grab');
+  await sleep(400);
+  const tapUp = await barNow();
+  await fingerTap(page, '#day .day-grab');
+  await sleep(400);
+  const tapDown = await barNow();
+  expect(!tapUp.compact && tapDown.compact, `a tap on the grab line: ${tapUp.compact ? 'compact' : 'whole'}, again: ${tapDown.compact ? 'compact' : 'whole'} (whole, then compact wanted)`);
+  await fingerTap(page, '#day .day-grab');
+  await sleep(400);
+  // the whole bar's timeline by finger: a drag from the live end to the middle goes there
+  const big = await page.evaluate(() => { const r = document.querySelector('#day .day-track').getBoundingClientRect(); return { l: r.left, w: r.width, y: r.top + r.height / 2 }; });
+  await fingerDrag(page, { x: big.l + big.w - 3, y: big.y }, { x: big.l + big.w / 2, y: big.y });
+  await sleep(300);
+  const mid = await day();
+  expect(mid.T !== null && Math.abs((mid.T - mid.start) / (mid.edge - mid.start) - 0.5) < 0.03, `a finger's drag on the whole bar's timeline to its middle: at ${mid.T === null ? 'live' : ((mid.T - mid.start) / (mid.edge - mid.start)).toFixed(2)}`);
+  await fingerTap(page, '#day .day-live');
   await sleep(300);
   const back = await page.evaluate(() => ({ past: window.__day.past, frame: !document.getElementById('day-frame').hidden, status: getComputedStyle(document.getElementById('status')).visibility,
     trail: window.__map.getSource('day-trail')?.serialize?.().data?.features?.length ?? 0 }));
   expect(!back.past && !back.frame && back.status === 'visible' && !back.trail, `Live: ${JSON.stringify(back)}`);
-  // ☰'s menu over the ribbon (Max, 2026-11-27: "Menu is hidden behind the rewind UI")
-  await openMenu(page);
-  const onTop = await page.evaluate(() => {
-    const n = document.getElementById('nav').getBoundingClientRect(), d = document.getElementById('day').getBoundingClientRect();
-    const l = Math.max(n.left, d.left) + 4, r = Math.min(n.right, d.right) - 4, t = Math.max(n.top, d.top) + 4, b = Math.min(n.bottom, d.bottom) - 4;
-    if (r <= l || b <= t) return 'apart';
-    return document.elementFromPoint((l + r) / 2, (t + b) / 2)?.closest('#nav, #day')?.id ?? 'neither';
+  // (☰'s menu over the ribbon, Max 2026-11-27: on a phone since 2026-11-29 the search bar and its ☰ are gone while Rewind
+  // is open at Home: tools/pc-check.mjs and film's 'menu over rewind' on a computer)
+  // a chip's page brings the sheet back under the bar, and back at Home it goes again
+  await fingerTap(page, '#chips [data-chip="stats"]');
+  await until(page, () => window.__stack.top() === 'stats', 3000);
+  await sleep(800);
+  const withPage = await page.evaluate(() => ({ sheet: getComputedStyle(document.getElementById('sheet')).visibility, bare: document.documentElement.classList.contains('day-bare') }));
+  await page.evaluate(() => window.__stack.home(0));
+  await until(page, () => window.__stack.top() === 'home', 3000);
+  await sleep(800);
+  const homeAgain = await page.evaluate(() => getComputedStyle(document.getElementById('sheet')).visibility);
+  expect(withPage.sheet === 'visible' && !withPage.bare && homeAgain === 'hidden', `a chip's page with Rewind open: the sheet ${withPage.sheet} (want visible), back at Home ${homeAgain} (want hidden)`);
+  // Rewind total at live on a phone (Max's phone, 2026-11-29: "you should NOT be able to open train cards ... Rewind
+  // mode is total, even if not rewinded yet"): a live train tapped by finger gets Rewind's bubble by it, no card; × closes
+  // the bar and its card comes
+  const liveTrain = await page.evaluate(async () => {
+    const all = window.__last3d ?? [], alone = t => !all.some(o => o !== t && Math.hypot((o.lon - t.lon) * 0.5, o.lat - t.lat) * 111195 < 400);
+    const x = all.filter(t => alone(t) && window.__trains.get(t.id))[0];
+    if (!x) return null;
+    window.__map.jumpTo({ center: [x.lon, x.lat], zoom: 12 });
+    await new Promise(r => setTimeout(r, 1200));
+    const n = (window.__last3d ?? []).find(t => t.id === x.id);
+    return n && { id: x.id, ...window.__map.project([n.lon, n.lat]) };
   });
-  expect(onTop === 'nav' || onTop === 'apart', `☰'s menu with the ribbon open: ${onTop} on top where they meet`);
-  await page.click('#nav-button');
-  await until(page, () => document.getElementById('nav').hidden, 3000);
+  if (expect(liveTrain, 'no live train alone on the map to tap at live')) {
+    await page.touchscreen.tap(liveTrain.x, liveTrain.y);
+    await sleep(1500);
+    const tappedLive = await page.evaluate(() => { const b = document.getElementById('day-bubble'), r = b.getBoundingClientRect(), p = window.__map.project(window.__map.getCenter());
+      return { top: window.__stack.top(), picked: window.__day.picked, shown: !b.hidden, far: Math.round(Math.hypot((r.left + r.right) / 2 - p.x, (r.top + r.bottom) / 2 - p.y)) }; });
+    expect(tappedLive.top === 'home' && tappedLive.picked === liveTrain.id && tappedLive.shown && tappedLive.far < 120, `a live train tapped with Rewind open: ${JSON.stringify(tappedLive)} (its bubble by it, no card wanted)`);
+    // (back in time and Live keep it picked: film.mjs 'rewind live pick, back and live', on today's files: here the live
+    // replay and the history files carry the trains under different days' ids, so no train is in both)
+    await fingerTap(page, '#day .day-x');
+    await sleep(800);
+    const closedWith = await page.evaluate(() => ({ top: window.__stack.top(), open: window.__day.isOpen }));
+    expect(!closedWith.open && closedWith.top === `train:${liveTrain.id}`, `× with a train picked at live: ${JSON.stringify(closedWith)} (its card wanted)`);
+    await toRest(page);
+    await openFromMenu(page, 'day');
+    await sleep(500);
+  }
   // × closes; Esc too
-  await page.click('#day .day-x');
+  await fingerTap(page, '#day .day-x');
   await sleep(300);
   expect(await page.evaluate(() => document.getElementById('day').hidden && !document.documentElement.classList.contains('day-open')), '× did not close the ribbon');
   await openFromMenu(page, 'day');
@@ -533,6 +728,7 @@ try {
   await browser.close();
   stopAll();
 }
+for (const n of notes) console.log(`note ${n}`);
 if (problems.length) { for (const p of problems) console.log(`FAIL ${p}`); console.log(`day-check: ${problems.length} failed`); process.exit(1); }
 console.log(`day-check: all good (The day on ${slots.length} history files with a gap, the slider's stops and a followed train, the sun's line)`);
 process.exit(0);

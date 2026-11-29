@@ -66,9 +66,10 @@
 //
 // THE TAP RULES (Max, 2026-11-23: "a lot of FIRST taps did nothing, second closed"). Every part follows them; each has
 // a test in tools/tap-check.mjs.
-//   R1. A tap on the map's empty ground always does something visible, in one tap (mapTap): the sheet shown above the
-//       page's lowest resting height (by more than STEP_PX) goes down to it (an expanded card collapses); already
-//       there, every page closes: Home at rest. A map tap never steps back through earlier pages (a train opened from a
+//   R1. A tap on the map's empty ground always does something visible, in one tap (mapTap): every page closes at once,
+//       at any height, on both sizes: Home at rest (Max, 2026-11-29: the compact train card only by a pull down; a
+//       phone's page at full, its strip of map at the top, too). Home itself raised (no page over it) goes down to its
+//       lowest. A map tap never steps back through earlier pages (a train opened from a
 //       "2 trains" list closes with the list). Anything small that is open closes in that same tap, never as a tap of
 //       its own: the search, ☰'s menu (src/main.js onMapTap), a page's own chooser (def.dismiss(): the
 //       card's "to …" list).
@@ -96,7 +97,7 @@ const MAX_PAGES = 12;          // pages over Home at most (the oldest go)
 // padding på 'mer' pillret"; the pill 24 px tall, 4 px over the bottom bar); a computer's sign has its own band under
 // the page. geo.topRoom: full height leaves this much at the top (the live mark).
 const PAGE_LOW_PX = 140;       // a page resting low: its bar and its first line
-// A page change's end: the longest of them (src/css/tokens.css --t-page-long; Debug → Page change), at the chosen speed (Debug →
+// A page change's end: the longest of them (src/css/tokens.css --t-page-long), at the chosen speed (Debug →
 // Animation speed). The leaving page's picture goes then; the page coming in keeps its class 100 ms more (it surely stands).
 const pageDone = () => Math.max(ms('page'), ms('page-long'));
 const TAP_PX = 14;             // a tap on the handle: the finger moved less than this (a real finger wanders)...
@@ -156,7 +157,7 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   const stack = [];          // [{ key, def, el, scroll, lvl }]
   const top = () => stack[stack.length - 1];
   let idx = 0, H = [homeLow(), 400, 800], fullMax = 800, preSearch = 0, ready = false;
-  let drag = null, touching = false, lastScroll = 0, eatUntil = 0;
+  let drag = null, touching = false, lastScroll = 0, eatUntil = 0, eatGrabUntil = 0;
   const wide = isWide;
   // The search (in the sheet's head) is a page-like entry over Home while it is open, never on the stack: its results
   // are its page, its full their height (searchFull); it rests low as Home does, so any height under full shuts it.
@@ -610,7 +611,9 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     if (!drag || drag.id !== e.pointerId) return;
     if (handleTap(e)) {
       drag = null;
-      eatUntil = performance.now() + 400;   // (the click that may follow)
+      // (the click that may follow, on the handle itself only: every click on the sheet was eaten for 400 ms, the glide's
+      // whole time, so a row tapped as the sheet came to rest did nothing; Max's phone, 2026-11-29, tools/late-tap-check.mjs)
+      eatGrabUntil = performance.now() + 400;
       syncNext();
       const low = keepsLow(cur());
       if (sheet.dataset.next === 'more') setIndex(low && idx === 0 && hasOwnHalf() ? 1 : 2);
@@ -698,7 +701,9 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   }, { passive: false });
   // A drag's click is no tap (the handle's tap: pointerEnd); on the page at low, a tap raises it to half.
   sheet.addEventListener('click', (e) => {
-    if (performance.now() < eatUntil) { e.preventDefault(); e.stopPropagation(); return; }
+    // (a drag's own click: the first one only)
+    if (performance.now() < eatUntil) { eatUntil = 0; e.preventDefault(); e.stopPropagation(); return; }
+    if (performance.now() < eatGrabUntil && e.target.closest('.sh-grab, #sheet-grip')) { eatGrabUntil = 0; e.preventDefault(); e.stopPropagation(); return; }
     // (Rewind's bar in a computer's sheet: its buttons work, the menu closes; its × did nothing with the menu open: Max,
     // 2026-11-28, "When rewind is activated and menu is open, the x to close rewind doesnt work")
     if (frozen && e.target.closest('#day')) { dismissFrozen?.({ now: true }); return; }
@@ -809,7 +814,10 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   // (src/css/sheet.css .pg-ghost); untouchable.
   const FROZEN = ['display', 'visibility', 'opacity', 'boxSizing', 'width', 'height', 'paddingTop', 'paddingRight', 'paddingBottom',
     'paddingLeft', 'marginTop', 'marginRight', 'marginBottom', 'marginLeft', 'position', 'top', 'justifyContent', 'alignItems',
-    'flexDirection', 'gap', 'fontSize', 'lineHeight'];
+    'flexDirection', 'gap', 'fontSize', 'lineHeight',
+    // (a compact train card's title line wraps and shares its room by these, set only while the sheet says a train at
+    // its lowest: its copy put the subtitle beside the number and cut "Malmö C" to "M.." in one frame; 2026-11-29)
+    'flexWrap', 'flexGrow', 'flexShrink', 'flexBasis', 'columnGap', 'rowGap'];
   function ghostOf(el, cut = Infinity) {
     const g = el.cloneNode(true);
     g.classList.remove('in-r', 'in-l');
@@ -908,6 +916,10 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     if (ghost) {
       const d = Math.round(pagesTop0 - pagesEl.getBoundingClientRect().top);
       if (d) ghost.style.inset = `${d}px 0 ${-d}px 0`;
+      // (held above the pages' top, where the head came back: not cut there (src/css/sheet.css .pg-ghost.above); cut, a
+      // phone's compact train card closed by a map tap lost its title line at once and only the feet of its letters slid
+      // away under the search bar; Max's phone, 2026-11-29)
+      if (d < 0) ghost.classList.add('above');
     }
     onChange(pg);
     guard();
@@ -935,7 +947,6 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     if (isRoot(pg)) { openRoot(pg, prev, opts); return true; }
     stack.push(pg);
     while (stack.length > MAX_PAGES + 1) { const gone = stack.splice(1, 1)[0]; gone.def.unmount?.(); gone.el.remove(); }
-    recent(key);
     show(pg, prev, 1, opts);
     return true;
   }
@@ -985,7 +996,11 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     pg.def.dismiss?.();
     // (a computer: every page closes at once, Home at rest; Max, 2026-11-26: "a click on the map with a card open should
     // close it out, not just collapse it in stages")
-    if (wide() && stack.length > 1) { revealed = null; home(0); return 'home'; }
+    // (a phone's train card too, at any height: its compact view comes only from a pull down; Max, 2026-11-29: "With a
+    // train card, tapping the map should dismiss it. Only swiping down manually gets you the super compact view"; and
+    // then every phone page, at full too, where the only map left is a thin strip at the top: one rule on both sizes,
+    // a tap on the map closes (Max, 2026-11-29, question 2: A))
+    if (stack.length > 1) { revealed = null; home(0); return 'home'; }
     fit('dismiss');   // (what was dismissed took its room with it)
     revealed = null;
     // what of the page is shown: below full, at most its half (more is empty room a glide left under it: taking only
@@ -1065,7 +1080,9 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     return true;
   }
 
-  // The pages opened lately (the empty search's "Recent"), newest first.
+  // The pages picked lately from a typed search (the empty search's "Recent"), newest first: src/main.js adds one when a
+  // row of the search's results is tapped with text in the box (Max, 2026-11-29: '"senaste" should only be actively
+  // searched for, not the ones I clicked'). A map tap, a board, Home or a link adds nothing.
   const lately = [];
   function recent(key) {
     if (key === 'home' || key.startsWith('page:') || key.startsWith('pick:')) return;
@@ -1202,7 +1219,7 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     get target() { return { ...target }; },
     whenSettled: () => (gliding ? new Promise((r) => { waiters.push(r); }) : Promise.resolve({ ...target })),
     onSettled(fn) { settledFns.add(fn); return () => settledFns.delete(fn); },
-    openSearch, closeSearch, refreshBar: syncBar, recent: () => [...lately],
+    openSearch, closeSearch, refreshBar: syncBar, recent: () => [...lately], remember: recent,
     onSearch(fn) { onSearch = fn; },
     pageEl: key => stack.find(p => p.key === key)?.el ?? null,
     pageDef: key => stack.find(p => p.key === key)?.def ?? null,

@@ -9,7 +9,8 @@
 //   day.trailOf(id, T)                      // where it has been up to T in the files there are: [[lon, lat], ...] lines
 //   day.headOf(id, T), day.pointBefore(id, T) // the trail's last piece, drawn every frame (below)
 //   day.tailOf(id, T, L, minM)              // its last L ms up to T, for Rewind's trails (below)
-// Between two points a train moves at an even pace from the one to the next: along the rails when the network finds
+// Between two points a train moves from the one to the next, its speed changing gently at each point (along(): since
+// 2026-11-29; an even pace before, its speed jumping at each point): along the rails when the network finds
 // a way between them no longer than 1.5 times the straight line + 300 m (else straight). Each way is worked out once,
 // when a train first needs it, and kept. Before its first point and after its last a train stands at that point; it is
 // on the map while a slot says it was (from its first report or sample .. its last sample + one), so a gap with no
@@ -83,6 +84,26 @@ export function createDayTrains({ net = null } = {}) {
     return poly;
   }
 
+  // How far along its way from point k to k + 1 a train is at T (0 .. 1 of the way), and its speed there against the
+  // way's even pace (Max, 2026-11-29, question 8: "Smooth it: the speed changes gently"; it changed at once at each point,
+  // about once a minute: 173 to 99 km/h in a frame). A cubic between the points (Hermite): at each point the speed is the
+  // harmonic mean of the two ways' even paces (0 next to a standing one, and where it stands before or after, at its first
+  // or last point or by a gap with no report: it sets off and stops gently; it ran into its trip's end at full speed
+  // and stood at once), and the train is at each point exactly at its time. The harmonic
+  // mean is at most twice the slower pace, so the train never goes backwards (Fritsch and Carlson: a² + b² <= 9). The
+  // paces from the straight lines (the same whether a way along the rails is known yet or not, so a way found later
+  // changes no speed). -> { f, r }
+  const pace = (a, b) => (b && b.time - a.time <= MAX_GAP_MS && b.time > a.time ? metres(a, b) / ((b.time - a.time) / 1000) : null);
+  const meet = (x, y) => (x !== null && x > 0 && y > 0 ? (2 * x * y) / (x + y) : 0);
+  function along(tr, k, T) {
+    const pts = tr.points, a = pts[k], b = pts[k + 1], u = Math.max(0, Math.min(1, (T - a.time) / (b.time - a.time)));
+    const v = pace(a, b);
+    if (!v || v < 0.5) return { f: u, r: 1 };   // (standing, or creeping by a few metres: as it is)
+    const al = meet(k > 0 ? pace(pts[k - 1], a) : null, v) / v, be = meet(pace(b, pts[k + 2]), v) / v;
+    const u2 = u * u, u3 = u2 * u;
+    return { f: -2 * u3 + 3 * u2 + al * (u3 - 2 * u2 + u) + be * (u3 - u2), r: -6 * u2 + 6 * u + al * (3 * u2 - 4 * u + 1) + be * (3 * u2 - 2 * u) };
+  }
+
   // route: false for a train far outside the view (src/day-view.js): straight between its points unless its way along
   // the rails is known already (working out every train's way in a fast play cost a frame each time).
   let deadline = Infinity;   // (at(): the time this call may spend working out ways)
@@ -98,13 +119,13 @@ export function createDayTrains({ net = null } = {}) {
     if (!b || i < 0 || b.time - a.time > MAX_GAP_MS) {
       return { ...base, lon: a.lon, lat: a.lat, bearing: a.bearing ?? 0, v: 0 };
     }
-    const f = (T - a.time) / (b.time - a.time), d = metres(a, b);
-    const v = d / ((b.time - a.time) / 1000);
+    const { f, r } = along(tr, i, T), d = metres(a, b);
+    const v = (d / ((b.time - a.time) / 1000)) * r;
     // (a way not worked out yet waits for a later frame when this one has spent its time: straight meanwhile)
     const poly = tr.way.has(wayKey(a, b)) ? tr.way.get(wayKey(a, b)) : route && performance.now() < deadline ? wayOf(tr, i, a, b) : null;
     if (poly) {
       const p = polyAt(poly, f * poly.cum.at(-1));
-      return { ...base, lon: p.lon, lat: p.lat, bearing: p.heading ?? a.bearing ?? 0, v: poly.cum.at(-1) / ((b.time - a.time) / 1000) };
+      return { ...base, lon: p.lon, lat: p.lat, bearing: p.heading ?? a.bearing ?? 0, v: (poly.cum.at(-1) / ((b.time - a.time) / 1000)) * r };
     }
     return { ...base, lon: a.lon + (b.lon - a.lon) * f, lat: a.lat + (b.lat - a.lat) * f,
       bearing: d > 5 ? bearingOf(a, b) : a.bearing ?? 0, v };
@@ -129,7 +150,7 @@ export function createDayTrains({ net = null } = {}) {
       const a = pts[i], b = pts[i + 1], last = i === end;
       if (!cur.length) cur.push([a.lon, a.lat]);
       if (!b || b.time - a.time > MAX_GAP_MS) { if (!last) { if (cur.length > 1) lines.push(cur); cur = []; } continue; }
-      const poly = wayFor(i, a, b), upTo = last ? (T - a.time) / (b.time - a.time) : 1;
+      const poly = wayFor(i, a, b), upTo = last ? along(tr, i, T).f : 1;
       if (poly) {
         const len = poly.cum.at(-1) * upTo;
         for (let k = 1; k < poly.lon.length && poly.cum[k] < len; k++) cur.push([poly.lon[k], poly.lat[k]]);
@@ -148,7 +169,7 @@ export function createDayTrains({ net = null } = {}) {
   function headOf(tr, T) {
     const pts = tr.points, i = lastAtOrBefore(pts, T, 'time'), a = pts[i], b = pts[i + 1];
     if (i < 0 || !b || b.time - a.time > MAX_GAP_MS) return null;
-    const f = (T - a.time) / (b.time - a.time), poly = wayOf(tr, i, a, b);
+    const f = along(tr, i, T).f, poly = wayOf(tr, i, a, b);
     if (!poly) return [[a.lon, a.lat], [a.lon + (b.lon - a.lon) * f, a.lat + (b.lat - a.lat) * f]];
     const len = poly.cum.at(-1) * f, out = [[a.lon, a.lat]];
     for (let k = 1; k < poly.lon.length && poly.cum[k] < len; k++) out.push([poly.lon[k], poly.lat[k]]);
@@ -174,8 +195,8 @@ export function createDayTrains({ net = null } = {}) {
       out.push([lon, lat]);
     };
     for (let k = i; k <= end; k++) {
-      const a = pts[k], b = pts[k + 1], span = b.time - a.time;
-      const f0 = Math.max(0, Math.min(1, (from - a.time) / span)), f1 = k === end ? Math.max(0, Math.min(1, (T - a.time) / span)) : 1;
+      const a = pts[k], b = pts[k + 1];
+      const f0 = from > a.time ? along(tr, k, from).f : 0, f1 = k === end ? along(tr, k, T).f : 1;
       const w = wayKey(a, b), poly = tr.way.has(w) ? tr.way.get(w) : performance.now() < deadline ? wayOf(tr, k, a, b) : null;
       if (poly) {
         const len = poly.cum.at(-1), l0 = f0 * len, l1 = f1 * len, p0 = polyAt(poly, l0);
@@ -221,6 +242,17 @@ export function createDayTrains({ net = null } = {}) {
       const was = deadline;
       deadline = Infinity;
       try { return placeOf(trains.get(id), T); } finally { deadline = was; }
+    },
+    // Where a train stands when it isn't running at T (the picked one, scrubbed past its trip's end or before its start:
+    // Max, 2026-11-29, "Should stick around ... so you can scroll back and still have it selected. Same before"; his
+    // pick: its bubble at its end stop): its last point at or before T, else its first; stale (drawn as "no news") and
+    // held ('before' or 'after'). null: no points of it.
+    heldOf(id, T) {
+      const tr = trains.get(id);
+      if (!tr?.points.length) return null;
+      const i = lastAtOrBefore(tr.points, T, 'time'), a = tr.points[Math.max(0, i)];
+      return { id: tr.id, syncing: false, stale: true, held: i < 0 ? 'before' : 'after', extra: 0, number: tr.number, brand: tr.brand ?? null,
+        start: tr.start, end: tr.end, speed: 0, late: a.late, time: a.time, lon: a.lon, lat: a.lat, bearing: a.bearing ?? 0, v: 0 };
     },
     // Whether the train has a row in that slot's file (Rewind fetches a picked train's earlier slots until one hasn't).
     inSlot: (id, slot) => Boolean(trains.get(id)?.inSlots.has(slot)),

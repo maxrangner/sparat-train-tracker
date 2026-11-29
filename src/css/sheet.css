@@ -131,6 +131,9 @@
   /* A page change is one push: the new page slides in the whole width as the old one slides out, no fade. A leaving
      page's still copy (src/stack.js ghostOf) lies under the page coming in. */
   .sh-pages > .pg-ghost { z-index: 0; pointer-events: none; }
+  /* (a leaving copy held above the pages' top as the head comes back over it: shown there, the sheet's own edge cuts;
+     src/stack.js show) */
+  .sh-pages:has(> .pg-ghost.above) { overflow: visible; }
   .sh-pages > .pg.in-r, .sh-pages > .pg.in-l { z-index: 1; }
   .pg.in-r { animation: pg-in-r calc(var(--t-page) * var(--mk, 1)) var(--ez) both; }
   .pg.in-l { animation: pg-in-l calc(var(--t-page) * var(--mk, 1)) var(--ez) both; }
@@ -146,24 +149,6 @@
   .sh-pages > .pg.out-fade { animation: pg-out-fade calc(.12s * var(--mk, 1)) linear both; pointer-events: none; z-index: 3; }
   .sh-pages:has(> .pg.out-fade) { overflow: visible; }   /* (its title line lies above the pages' top now, where the head came back; the sheet's own edge still cuts) */
   @keyframes pg-out-fade { to { opacity: 0; } }
-  /* The other two ways (Debug → Page change, src/settings.js pageMotion): 'rise', the new page comes as a card from the
-     sheet's edge over the one before, which stays still (back: away the same way); 'strip', the pages one strip along
-     the sheet. The sheet's edge (--edge): the bottom on a phone, the top on a computer. */
-  :root[data-motion="rise"] .sh-pages > .pg { background: var(--bg); }
-  :root[data-motion="rise"] .pg.in-r { animation: pg-rise-in calc(var(--t-page-long) * var(--mk, 1)) var(--ez) both; z-index: 2; }
-  :root[data-motion="rise"] .pg.out-r { animation: pg-rise-out calc(.26s * var(--mk, 1)) cubic-bezier(.4, 0, .8, .4) both; z-index: 2; }
-  :root[data-motion="rise"] :is(.pg.out-l, .pg.in-l) { animation: pg-still calc(var(--t-page-long) * var(--mk, 1)) both; }
-  :root[data-motion="strip"] .pg.in-r { animation: pg-strip-in-r calc(var(--t-page-long) * var(--mk, 1)) var(--ez) both; }
-  :root[data-motion="strip"] .pg.out-l { animation: pg-strip-out-l calc(var(--t-page-long) * var(--mk, 1)) var(--ez) both; }
-  :root[data-motion="strip"] .pg.in-l { animation: pg-strip-in-l calc(var(--t-page-long) * var(--mk, 1)) var(--ez) both; }
-  :root[data-motion="strip"] .pg.out-r { animation: pg-strip-out-r calc(var(--t-page-long) * var(--mk, 1)) var(--ez) both; }
-  @keyframes pg-still { to { transform: none; } }
-  @keyframes pg-rise-in { from { transform: translateY(var(--edge, 100%)); } }
-  @keyframes pg-rise-out { to { transform: translateY(var(--edge, 100%)); } }
-  @keyframes pg-strip-in-r { from { transform: translateY(var(--edge, 100%)); } }
-  @keyframes pg-strip-out-l { to { transform: translateY(calc(-1 * var(--edge, 100%))); } }
-  @keyframes pg-strip-in-l { from { transform: translateY(calc(-1 * var(--edge, 100%))); } }
-  @keyframes pg-strip-out-r { to { transform: translateY(var(--edge, 100%)); } }
 
   /* The start's chips (src/start-chips.js): a row of named buttons, an icon and a number each (as Home's card titles
      were: src/css/page.css .ct-ic, .ct-n); floating over the map just above the bar at rest, in the card's head while
@@ -182,7 +167,8 @@
   .sc:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
   #chips { position: fixed; z-index: 5; left: calc(12px + env(safe-area-inset-left, 0px)); right: calc(12px + env(safe-area-inset-right, 0px)); bottom: 10px;
     transform: translateY(calc(-1 * var(--sheet-shown, 72px)));
-    padding: 6px 0; margin: -6px 0; transition: transform calc(var(--t-glide) * var(--mk, 1)) var(--ez), opacity .18s, visibility 0s; }
+    padding: 6px 0; margin: -6px 0; transition: transform calc(var(--t-glide) * var(--mk, 1)) var(--ez), opacity .18s var(--ez-back), visibility 0s; }
+  /* (coming back they fade in as they faded out, played backwards: --ez-back; a computer's own below) */
   /* (a phone: moved as the sheet is, by a transform, so they glide together on the graphics card; moved by "bottom"
      they glide on the page's own thread and fell behind the sheet's edge whenever it was busy, tools/film.mjs
      'statistik → closed by Esc', 2026-11-26) */
@@ -191,6 +177,8 @@
      search bar is also hit by the search bars shadow". Stepped aside, under it again at once, as the card grows over
      them) */
   html:not(.chips-off) #chips { z-index: 7; }
+  /* (☰'s menu sliding away as they fade back in: under it until it is gone, src/nav-menu.js; over it they cut its card) */
+  html.nav-closing #chips { z-index: 5; }
   /* (stepped aside: a page, the search or ☰'s menu open) */
   .chips-off #chips { opacity: 0; visibility: hidden; pointer-events: none; transition: transform calc(var(--t-glide) * var(--mk, 1)) var(--ez), top calc(var(--t-glide) * var(--mk, 1)) var(--ez), opacity .18s, visibility 0s .18s; }
 
@@ -201,7 +189,7 @@
     #sheet-grip { display: none; }
     /* (the chips under the search box at rest; in a chip's card the box keeps its search field, the chips under it) */
     #chips { left: calc(var(--sheet-inset) + env(safe-area-inset-left, 0px)); right: auto; max-width: var(--sheet-w); bottom: auto; transform: none; top: calc(var(--sheet-shown, 72px) + 20px + env(safe-area-inset-top, 0px));
-      transition: top calc(var(--t-glide) * var(--mk, 1)) var(--ez), opacity .18s, visibility 0s; }
+      transition: top calc(var(--t-glide) * var(--mk, 1)) var(--ez), opacity .18s var(--ez-back), visibility 0s; }
     #sheet[data-root] .sh-head { height: calc(var(--head-h) + var(--chips-row)); }
     #sheet[data-root] .sh-search { bottom: auto; height: var(--head-h); opacity: 1; pointer-events: auto; transform: none; visibility: visible; transition: opacity .2s, transform .28s var(--ez); }
     /* (always under the box, also while they fade as the card closes: back at the head's top they lay over the search
@@ -240,7 +228,6 @@
     #sheet .sh-fade { bottom: var(--grab-h-wide); height: 32px; background: linear-gradient(to bottom, color-mix(in srgb, var(--bg) 0%, transparent), var(--bg) 40%); }
     #sheet[data-page="train"] .sh-fade { bottom: 8px; }
     #sheet .sh-more { display: none; }
-    .sh-pages { --edge: -100%; }
   }
 
   @media (prefers-reduced-motion: reduce) {

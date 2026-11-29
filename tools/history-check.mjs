@@ -10,7 +10,7 @@
 //     timeline labels (src/day-ticks.js): Yesterday, the hours, Today at Swedish midnight, now;
 //   - the page's reader (src/files-source.js history()) on a pretend site: every slot asked by its name, a missing one
 //     a gap (rows null), the slot running now not asked;
-//   - src/day-trains.js: a train between its two points (half-way at half time), standing at its last point, gone after
+//   - src/day-trains.js: a train between its two points (its speed changing gently, from standing at its first), standing at its last point, gone after
 //     its slot, nothing in a gap; on the recording's files every train placed within its two points.
 // Run: node tools/history-check.mjs     exit code 0: all hold; 1: one failed
 import { gzipSync } from 'node:zlib';
@@ -147,6 +147,19 @@ for (const tz of [null, 'UTC', 'America/New_York']) {
   ok(early.midnight !== null && !show(early).includes('Igår') && show(early).startsWith('Idag'), `midnight just after the start: ${show(early)} (no "Igår" on "Idag")`);
   const late = ticksFor(Z('2026-11-26T00:30:00Z'), Z('2026-11-26T23:40:00Z'), 300, words);
   ok(late.midnight !== null && late.midnight > 280 && !show(late).includes('Idag') && show(late).startsWith('Igår') && show(late).endsWith('nu'), `midnight just before now: ${show(late)}, its line at ${late.midnight?.toFixed(1)} px`);
+  // (Max's question 7, 2026-11-29: in English at 11:16 "15" stood on "Yesterday": every 10 minutes of a day, both
+  // languages, no hour's label (about 7 px a letter, centred) within the day word and 6 px)
+  const touching = [];
+  for (const w of [words, { yesterday: 'Yesterday', today: 'Today', now: 'now' }]) {
+    for (let m = 0; m < 24 * 60; m += 10) {
+      const t1 = Z('2026-11-27T00:00:00Z') + m * 60000, r = ticksFor(t1 - 864e5, t1, 297, w);
+      const y = r.ticks.find(t => t.kind === 'yesterday');
+      if (!y) continue;
+      const hit = r.ticks.find(t => t.kind === 'hour' && t.x - t.text.length * 7 / 2 < w.yesterday.length * 7 + 6);
+      if (hit) touching.push(`${w.yesterday} ${new Date(t1).toISOString().slice(11, 16)}Z: ${hit.text} at ${hit.x.toFixed(0)} px`);
+    }
+  }
+  ok(!touching.length, `no hour label on the day word over a whole day, both languages${touching.length ? `: ${touching.slice(0, 4).join('; ')}` : ''}`);
 }
 
 // ---------- 3. the page's reader ----------
@@ -193,8 +206,10 @@ for (const tz of [null, 'UTC', 'America/New_York']) {
   day.add(buildHistory(slot + 2, [{ ...tr, from: t + 2 * HISTORY_MS, until: t + 2 * HISTORY_MS, points: [{ time: t + 2 * HISTORY_MS, lon: 18.1, lat: 59.1, speed: 0, bearing: 0, late: 1 }] }]));
   const mid = day.placeOf('42/2026-11-22', t + 40000), still = day.placeOf('42/2026-11-22', t + 200000), before = day.placeOf('42/2026-11-22', t + 1000);
   const near = (a, b) => Math.abs(a - b) < 1e-9;
-  ok(mid && near(mid.lat, 59.005) && near(mid.lon, 18) && near(mid.bearing, 0) && mid.v > 18 && mid.v < 19 && mid.number === '42' && mid.brand === 'SJ Snabbtåg' && mid.late === 2 && mid.start === 'Mra' && mid.end === 'Cst',
-    `half-way at half time, its number, company, lateness, ends and pace (${mid && `${mid.lat.toFixed(4)}, ${mid.v.toFixed(1)} m/s`})`);
+  // (between its points at half time, not half-way: since 2026-11-29 it sets off gently from its first point, where it
+  // stood, faster than its even pace by then)
+  ok(mid && mid.lat > 59.002 && mid.lat < 59.005 && near(mid.lon, 18) && near(mid.bearing, 0) && mid.v > 18.6 && mid.v < 37 && mid.number === '42' && mid.brand === 'SJ Snabbtåg' && mid.late === 2 && mid.start === 'Mra' && mid.end === 'Cst',
+    `between its points at half time, its number, company, lateness, ends and pace (${mid && `${mid.lat.toFixed(4)}, ${mid.v.toFixed(1)} m/s`})`);
   ok(still && still.lon === 18.02 && still.v === 0 && before?.lat === 59.0, 'standing at its last point after it, at its first before it');
   ok(day.placeOf('42/2026-11-22', t + 3 * 60000 + HISTORY_EVERY_MS + 1000) === null, 'off the map after its slot says it was');
   ok(day.at(t + HISTORY_MS + 300000).length === 0, 'nothing in a gap (no file)');
@@ -202,8 +217,18 @@ for (const tz of [null, 'UTC', 'America/New_York']) {
   ok(back && back.lon === 18.1, 'back in the slot after the gap, at its new point');
   // its trip so far (Rewind's line): the points up to T, the last piece to its place then
   const trail = day.trailOf('42/2026-11-22', t + 100000), line = trail[0] ?? [], end = line.at(-1);
-  ok(trail.length === 1 && line.length === 3 && line[0][1] === 59.0 && line[1][1] === 59.01 && end && Math.abs(end[0] - 18.01) < 1e-9 && end[1] === 59.01,
+  ok(trail.length === 1 && line.length === 3 && line[0][1] === 59.0 && line[1][1] === 59.01 && end && end[0] > 18.005 && end[0] < 18.02 && end[1] === 59.01,
     `the trip so far at 1:40: ${JSON.stringify(trail)}`);
+  // (Max's question 8, 2026-11-29: the speed changed at once at each point, 173 to 99 km/h in a frame) at its points
+  // exactly at their times; its speed the same just before and just after a point; never backwards; the trail's end
+  // where the train is
+  const at = ms => day.placeOf('42/2026-11-22', t + ms);
+  const p1 = at(70000), vIn = at(69900).v, vOut = at(70100).v;
+  let back2 = false, prev = -Infinity;
+  for (let ms = 10000; ms <= 130000; ms += 500) { const q = at(ms), s = (q.lat - 59) * 111195 + (q.lon - 18) * 111195 * Math.cos(59.01 * Math.PI / 180); if (s < prev - 1e-6) back2 = true; prev = s; }
+  const head = day.trailOf('42/2026-11-22', t + 100000)[0]?.at(-1), here = at(100000);
+  ok(p1.lat === 59.01 && p1.lon === 18.0 && Math.abs(vIn - vOut) < 0.05 && !back2 && head && Math.abs(head[0] - here.lon) < 1e-9 && Math.abs(head[1] - here.lat) < 1e-9,
+    `the speed changes gently: at its point at its time (${p1.lat}, ${p1.lon}), ${vIn.toFixed(2)} m/s just before it and ${vOut.toFixed(2)} just after, ${back2 ? 'backwards somewhere' : 'never backwards'}, the trail ending at the train`);
   const keys = Object.keys(mid).sort().join();
   ok(['id', 'lon', 'lat', 'bearing', 'syncing', 'stale', 'v', 'extra'].every(k => k in mid), `the shape of src/trains.js placedAt (${keys})`);
 }

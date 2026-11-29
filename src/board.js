@@ -1,4 +1,4 @@
-// A station's board: the next departures or arrivals (settings.boardRows of them), opened by tapping a station on
+// A station's board: the next departures or arrivals (12 of them, src/pages/station.js), opened by tapping a station on
 // the map or picking it in the search. It sits where the train panel does; tapping a row opens that train.
 // load(sig, activity) -> Promise of rows (trafikverket.js fetchBoard); stationName(sig) -> name.
 // onPickTrain({ id, operational, date, number }); onClose(). (Its ‹ and ☆ are the sheet's: src/stack.js.)

@@ -12,10 +12,13 @@
 // Pictures: shots/film/<size> <scene>.png (not in git). The scenes: SCENES below; add one for each new move.
 import { mkdirSync } from 'node:fs';
 import { launch, sleep, PHONE, CARD_HOUR, address } from './lib/browser.mjs';
-import { toRest, until, openMenu, openChip, openFromMenu, openTrainByNumber, openSearch, typeSearch } from './lib/screen.mjs';
+import { toRest, until, openMenu, openChip, openFromMenu, openTrainByNumber, openSearch, typeSearch, fingerTap, fingerDrag } from './lib/screen.mjs';
 
 const args = process.argv.slice(2), opt = k => (args.includes(k) ? args[args.indexOf(k) + 1] : null);
 const ONLY = opt('--only'), OUT = opt('--out') ?? 'shots/film', SLOW = Number(opt('--slow') ?? 1), FILES = opt('--files'), REPLAY = opt('--replay');
+// --part 0.75-1: a phone's frames only from 75 % of their height to the bottom, twice as large, three a row (a close-up of
+// an edge: the sheet's, a bar's; 2026-11-29)
+const PART = opt('--part')?.split('-').map(Number) ?? null;
 // A fixture's own scenes run only on it, and only they there (scene.only: its name's ending)
 const FIXTURE = ['-handover', '-detour'].find(x => REPLAY?.endsWith(x)) ?? null;   // --slow 4: the CPU four times slower (a slow phone)
 const SIZES = { phone: PHONE, pc: { width: 1400, height: 900, deviceScaleFactor: 1 } };
@@ -96,11 +99,13 @@ const dayTrain = (p, z = 12) => p.evaluate(async (z) => {
   const now = (window.__last3d ?? []).find(t => t.id === x.id);
   return now && { id: x.id, ...window.__map.project([now.lon, now.lat]) };
 }, z);
+// (the grab line on Rewind's bar, a phone's: its middle, or null)
+const grabOf = p => p.evaluate(() => { const r = document.querySelector('#day .day-grab')?.getBoundingClientRect(); return r && r.width ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; });
 const dayPicked = async (p, z = 12) => { await dayBack(p); const t = await dayTrain(p, z); if (t) { await p.mouse.click(t.x, t.y); await sleep(1500); } };
 // (the play button that shows: the compact row's while it plays)
-const playClick = async p => p.click(await p.evaluate(() => (document.getElementById('day').classList.contains('compact') ? '#day .day-mini-play' : '#day .day-row .day-play')));
+const playClick = async p => fingerTap(p, await p.evaluate(() => (document.getElementById('day').classList.contains('compact') ? '#day .day-mini-play' : '#day .day-row .day-play')));
 const speedTo = (p, i) => p.evaluate((i) => { const el = document.querySelector('#day .day-speed'); el.value = String(i); el.dispatchEvent(new Event('input', { bubbles: true })); }, i);
-const dayClosed = async (p) => { if (await p.evaluate(() => window.__day?.isOpen)) { await p.click('#day .day-x'); await sleep(800); } };
+const dayClosed = async (p) => { if (await p.evaluate(() => window.__day?.isOpen)) { await fingerTap(p, '#day .day-x'); await sleep(800); } };
 
 // The open train's trip goes on under its next internal number (VR 2021 at Nässjö, 23001 -> 23002, 2026-11-28): the card
 // follows it and its line stays (src/route-overlay.js handover). setup: the card open, the new number's first report in
@@ -126,6 +131,21 @@ const SCENES = [
     act: p => p.evaluate(() => document.querySelector('#panel .panel-more')?.click()), ms: 1600 },
   { name: 'way not known close', only: '-detour', frames: 60, setup: async (p) => { await toRest(p); await openTrainByNumber(p, '2021'); await sleep(2500); },
     act: clickMap, ms: 1600 },
+  // (the train card at its lowest, a finger's tap on the map: the card goes; Max's phone, 2026-11-29: "With most
+  // compacted train card dismissed there is a animation bug when card goes away")
+  { name: 'train compact map tap', setup: async (p) => { await trainMidTrip(p); await p.evaluate(() => window.__stack.setLevel(0)); await sleep(1200 * SLOW); p.__q = await emptyMap(p); },
+    act: async (p) => { if (p.__q) await p.touchscreen.tap(p.__q.x, p.__q.y); }, ms: 1600, frames: 60 },
+  // (at its opening height too: closed in that one tap, never down to compact first; Max, 2026-11-29)
+  { name: 'train half map tap', setup: async (p) => { await trainMidTrip(p); await sleep(1200 * SLOW); p.__q = await emptyMap(p); },
+    act: async (p) => { if (p.__q) { if (p.viewport()?.hasTouch) await p.touchscreen.tap(p.__q.x, p.__q.y); else await p.mouse.click(p.__q.x, p.__q.y); } }, ms: 1600, frames: 60 },
+  // (a phone's page at full: the only map is the strip at the top; one tap closes it, Max's question 2 of 2026-11-29)
+  { name: 'page full map tap', setup: async (p) => { await openFromMenu(p, 'settings'); await p.evaluate(() => window.__stack.setLevel(2)); await sleep(900 * SLOW);
+    p.__q = await p.evaluate(() => { const top = document.getElementById('sheet').getBoundingClientRect().top, wide = innerWidth >= 440;
+      for (let y = wide ? 300 : 8; y < (wide ? innerHeight - 60 : top - 6); y += 6) for (let x = wide ? 600 : 100; x < innerWidth - 80; x += 20) {
+        if (document.elementFromPoint(x, y)?.tagName === 'CANVAS' && !window.__map.queryRenderedFeatures([[x - 30, Math.max(0, y - 30)], [x + 30, y + 30]]).some(f => /train|station/.test(f.layer.id) || f.layer.type === 'symbol')) return { x, y };
+      }
+      return null; }); },
+    act: async (p) => { if (p.__q) { if (p.viewport()?.hasTouch) await p.touchscreen.tap(p.__q.x, p.__q.y); else await p.mouse.click(p.__q.x, p.__q.y); } }, ms: 1500, frames: 50 },
   { name: 'menu open', setup: toRest, act: p => p.click('#nav-button') },
   { name: 'menu close by its button', setup: async (p) => { await toRest(p); await openMenu(p); }, act: p => p.click('#nav-button') },
   { name: 'menu close by the map', setup: async (p) => { await toRest(p); await openMenu(p); }, act: clickMap },
@@ -176,13 +196,22 @@ const SCENES = [
   // (Max, 2026-11-27: load only what is shown, with feedback: the first slot, not fetched yet, says Loading and shimmers)
   { name: 'rewind loading', files: true, setup: async (p) => { await dayOpen(p); }, act: p => p.evaluate(() => { const s = window.__day.state(); window.__day.seek(s.start + 5 * 60000); }), ms: 1500 },
   // (☰'s menu over the bar: Max, 2026-11-27, "Menu is hidden behind the rewind UI")
-  { name: 'menu over rewind', files: true, setup: async (p) => { await dayOpen(p); }, act: p => p.click('#nav-button'), ms: 900 },
+  // (a computer's: a phone has no search bar, so no ☰, while Rewind is open at Home since 2026-11-29)
+  { name: 'menu over rewind', files: true, wide: true, setup: async (p) => { await dayOpen(p); }, act: p => p.click('#nav-button'), ms: 900 },
   // (Rewind's × with the menu open: Rewind closes, the menu too; Max, 2026-11-28: "the x to close rewind doesnt work")
-  { name: 'rewind × with the menu open', files: true, setup: async (p) => { await dayOpen(p); await p.click('#nav-button'); await sleep(900); }, act: p => p.click('#day .day-x'), ms: 1200 },
+  { name: 'rewind × with the menu open', files: true, wide: true, setup: async (p) => { await dayOpen(p); await p.click('#nav-button'); await sleep(900); }, act: p => fingerTap(p, '#day .day-x'), ms: 1200 },
   { name: 'rewind play', files: true, setup: async (p) => { await dayBack(p); await speedTo(p, 2); }, act: p => playClick(p), ms: 1500 },
-  { name: 'rewind speed', files: true, setup: async (p) => { await dayBack(p); await speedTo(p, 1); await playClick(p); await sleep(800); await p.click('#day .day-mini-track'); await sleep(600); }, act: p => speedTo(p, 4), ms: 1200 },
-  // (the compact row while it plays, and a tap on it: the whole bar back; Max, 2026-11-27: "Yes")
-  { name: 'rewind compact tap', files: true, setup: async (p) => { await dayBack(p); await playClick(p); await sleep(1200); }, act: p => p.click('#day .day-mini-track'), ms: 1200 },
+  { name: 'rewind speed', files: true, setup: async (p) => { await dayBack(p); await speedTo(p, 1); await playClick(p); await sleep(800); await fingerTap(p, '#day .day-grab'); await sleep(600); }, act: p => speedTo(p, 4), ms: 1200 },
+  // (the compact row while it plays: ⌃ brings the whole bar back, a finger drags its thin line through time; Max,
+  // 2026-11-27: "Yes"; 2026-11-29: "no way to expand it again", the line didn't scrub)
+  { name: 'rewind compact up', files: true, setup: async (p) => { await dayBack(p); await playClick(p); await sleep(1200); }, act: p => fingerTap(p, '#day .day-grab'), ms: 1200 },
+  // (the grab line dragged: down, the compact row, up, the whole bar; Max's phone, 2026-11-29)
+  { name: 'rewind grab down', files: true, setup: async (p) => { await dayBack(p); await p.evaluate(() => window.__day.expand()); await sleep(400); }, act: async (p) => { const g = await grabOf(p); if (g) await fingerDrag(p, g, { x: g.x, y: g.y + 70 }); }, ms: 1200 },
+  { name: 'rewind grab up', files: true, setup: async (p) => { await dayBack(p); await speedTo(p, 1); await p.evaluate(() => { window.__day.play(); window.__day.play(); }); await sleep(600); }, act: async (p) => { const g = await grabOf(p); if (g) await fingerDrag(p, g, { x: g.x, y: g.y - 70 }); }, ms: 1200 },
+  { name: 'rewind compact scrub', files: true, setup: async (p) => { await dayBack(p); await playClick(p); await sleep(1200); },
+    act: async (p) => { const r = await p.evaluate(() => { const b = document.querySelector('#day .day-mini-track').getBoundingClientRect(), s = window.__day.state(); return { l: b.left, w: b.width, y: b.top + 2, at: (s.T - s.start) / (s.edge - s.start) }; }); await fingerDrag(p, { x: r.l + r.at * r.w, y: r.y }, { x: r.l + r.w * 0.2, y: r.y }, { steps: 20, stepMs: 30 }); }, ms: 1500 },
+  { name: 'rewind scrub', files: true, setup: async (p) => { await dayOpen(p); },
+    act: async (p) => { const r = await p.evaluate(() => { const b = document.querySelector('#day .day-track').getBoundingClientRect(); return { l: b.left, w: b.width, y: b.top + b.height / 2 }; }); await fingerDrag(p, { x: r.l + r.w - 3, y: r.y }, { x: r.l + r.w * 0.6, y: r.y }, { steps: 20, stepMs: 30 }); }, ms: 1800 },
   { name: 'rewind pause', files: true, setup: async (p) => { await dayBack(p); await playClick(p); await sleep(800); }, act: p => playClick(p), ms: 900 },
   { name: 'rewind follow', files: true, setup: async (p) => { await dayBack(p); p.__dayTrain = await dayTrain(p); }, act: async (p) => { if (p.__dayTrain) await p.mouse.click(p.__dayTrain.x, p.__dayTrain.y); }, ms: 1800 },
   { name: 'rewind follow playing', files: true, setup: async (p) => { await dayPicked(p); await speedTo(p, 2); }, act: p => playClick(p), ms: 1800 },
@@ -191,8 +220,31 @@ const SCENES = [
   { name: 'rewind follow close', files: true, setup: async (p) => { await dayBack(p); p.__dayTrain = await dayTrain(p, 15.5); }, act: async (p) => { if (p.__dayTrain) await p.mouse.click(p.__dayTrain.x, p.__dayTrain.y); }, ms: 1800 },
   { name: 'rewind follow close playing', files: true, setup: async (p) => { await dayPicked(p, 15.5); await speedTo(p, 1); }, act: p => playClick(p), ms: 2500 },
   { name: 'rewind map tap', files: true, setup: dayPicked, act: clickMap, ms: 900 },
-  { name: 'rewind live with a train', files: true, setup: dayPicked, act: async (p) => { if (await p.evaluate(() => window.__day.compact)) { await p.click('#day .day-mini-track'); await sleep(400); } await p.click('#day .day-live'); }, ms: 2200 },
-  { name: 'rewind close', files: true, setup: async (p) => { await dayBack(p); }, act: p => p.click('#day .day-x'), ms: 1200 },
+  // (a picked train taken out of its trip, a day back where it hadn't started, and back: it stays picked, its bubble and
+  // grey ring at its first stop, the camera there; Max's phone, 2026-11-29: "Should stick around")
+  { name: 'rewind pick out of its trip', files: true, setup: async (p) => { await dayPicked(p); p.__dayT = await p.evaluate(() => window.__day.moment); },
+    act: p => p.evaluate(() => window.__day.seek(window.__day.state().start + 10 * 60000)), ms: 2500, frames: 60 },
+  { name: 'rewind pick back into its trip', files: true, setup: async (p) => { await dayPicked(p); p.__dayT = await p.evaluate(() => window.__day.moment);
+    await p.evaluate(() => window.__day.seek(window.__day.state().start + 10 * 60000)); await until(p, () => !window.__day.state().waiting, 8000); await sleep(1200); },
+    act: p => p.evaluate(t => window.__day.seek(t), p.__dayT), ms: 2500, frames: 60 },
+  { name: 'rewind live with a train', files: true, setup: dayPicked, act: async (p) => { if (await p.evaluate(() => window.__day.compact)) { await fingerTap(p, '#day .day-grab'); await sleep(400); } await fingerTap(p, '#day .day-live'); }, ms: 2200 },
+  // (Rewind open at live, a phone: a tap on a train or a station gives Rewind's bubble, no card or page; Max's phone,
+  // 2026-11-29: "Rewind mode is total, even if not rewinded yet")
+  { name: 'rewind live tap train', files: true, setup: async (p) => { await dayOpen(p); await p.evaluate(() => window.__day.live()); p.__dayTrain = await dayTrain(p); },
+    act: async (p) => { if (p.__dayTrain) await p.touchscreen.tap(p.__dayTrain.x, p.__dayTrain.y); }, ms: 1800 },
+  // (a train picked at live, 20 min back, then Live: picked and followed throughout, its bubble by it, no card)
+  { name: 'rewind live pick, back and live', files: true, setup: async (p) => { await dayOpen(p); await p.evaluate(() => window.__day.live()); const t = await dayTrain(p); if (t) { await p.touchscreen.tap(t.x, t.y); await sleep(1500); }
+    await p.evaluate(() => { const s = window.__day.state(); window.__day.seek(s.edge - 20 * 60000); }); await until(p, () => !window.__day.state().waiting, 8000); await sleep(1200); },
+    act: p => fingerTap(p, '#day .day-live'), ms: 1800 },
+  { name: 'rewind live tap station', files: true, setup: async (p) => { await dayOpen(p); await p.evaluate(() => { window.__day.live(); window.__map.jumpTo({ center: [18.058, 59.33], zoom: 13 }); }); await sleep(1200);
+    p.__st = await p.evaluate(() => { const f = window.__map.queryRenderedFeatures({ layers: ['station-dots'] })[0]; return f && window.__map.project(f.geometry.coordinates); }); },
+    act: async (p) => { if (p.__st) await p.touchscreen.tap(p.__st.x, p.__st.y); }, ms: 1200 },
+  // (trails on, playing, then paused: they draw back into their trains in 4 s; Max, 2026-11-29: "Rewind trails should fade
+  // with time. Now they seem to stay when stopped")
+  { name: 'rewind trails pause', files: true, setup: async (p) => { await dayBack(p); await p.evaluate(() => { window.__map.jumpTo({ zoom: 10 }); }); await speedTo(p, 3);
+    if (await p.evaluate(() => document.querySelector('#day .day-trails').getAttribute('aria-pressed') !== 'true')) await fingerTap(p, '#day .day-trails');
+    await playClick(p); await sleep(2500); }, act: p => playClick(p), ms: 4800, frames: 60 },
+  { name: 'rewind close', files: true, setup: async (p) => { await dayBack(p); }, act: p => fingerTap(p, '#day .day-x'), ms: 1200 },
 ];
 
 const browser = await launch();
@@ -214,6 +266,7 @@ try {
       if (ONLY && !sc.name.includes(ONLY)) continue;
       if (sc.live && !args.includes('--live') && !FILES) continue;   // (Störningar: only with today's trains)
       if (sc.files && !FILES) continue;   // (Rewind: only with the fetcher's files)
+      if (sc.wide && size !== 'pc') continue;   // (a computer's only)
       if ((sc.only ?? null) !== FIXTURE) continue;   // (a fixture's scenes: only on it, and only they there)
       await sc.setup(page);
       await sleep(400);
@@ -232,15 +285,17 @@ try {
       let last = shown.length - 1;
       while (last > 0 && shown[last].data === shown[last - 1].data) last--;
       const keep = shown.slice(0, Math.min(last + 2, sc.frames ?? 40));
-      const cols = size === 'pc' ? 4 : 6, cw = size === 'pc' ? 460 : 260, ch = size === 'pc' ? 300 : Math.round(260 * view.height / view.width);
+      const part = size === 'phone' && PART ? PART : null;
+      const cols = size === 'pc' ? 4 : part ? 3 : 6, cw = size === 'pc' ? 460 : part ? 520 : 260, full = Math.round(cw * view.height / view.width);
+      const ch = size === 'pc' ? 300 : part ? Math.round(full * (part[1] - part[0])) : full, lift = part ? Math.round(full * part[0]) : 0;
       const html = `<body style="margin:0;padding:10px;background:#fff;font:600 15px 'Segoe UI',sans-serif;width:${cols * (cw + 6)}px">
         <div style="font:800 26px 'Segoe UI',sans-serif;margin-bottom:6px">${size === 'pc' ? 'Computer' : 'Phone'}: ${sc.name}</div>
         <div style="color:#57606a;margin-bottom:8px">every painted frame, numbered (about 16 ms apart when the PC keeps up); ${args.includes('--live') ? 'live' : FILES ? "the fetcher's files" : REPLAY ? `replay ${REPLAY}` : 'replay 17 Nov 15:00'}${size === 'pc' ? '; the sheet\'s corner of the screen' : ''}</div>
-        <div style="display:grid;grid-template-columns:repeat(${cols},${cw}px);gap:6px">${keep.map((f, i) => `<div><div>${i + 1}</div><div style="width:${cw}px;height:${ch}px;overflow:hidden;border:2px solid #1b1f24;border-radius:4px"><img style="display:block;width:${size === 'pc' ? 920 : cw}px" src="data:image/jpeg;base64,${f.data}"></div></div>`).join('')}</div></body>`;
+        <div style="display:grid;grid-template-columns:repeat(${cols},${cw}px);gap:6px">${keep.map((f, i) => `<div><div>${i + 1}</div><div style="width:${cw}px;height:${ch}px;overflow:hidden;border:2px solid #1b1f24;border-radius:4px"><img style="display:block;width:${size === 'pc' ? 920 : cw}px;margin-top:-${lift}px" src="data:image/jpeg;base64,${f.data}"></div></div>`).join('')}</div></body>`;
       const sheet = await browser.newPage();
       await sheet.setViewport({ width: cols * (cw + 6) + 20, height: 400 });
       await sheet.setContent(html);
-      const file = `${OUT}/${size}${SLOW > 1 ? ` slow${SLOW}` : ''} ${sc.name.replace(/[^\p{L}\p{N} →-]/gu, '')}.png`;
+      const file = `${OUT}/${size}${SLOW > 1 ? ` slow${SLOW}` : ''}${part ? ` part ${part.join('-')}` : ''} ${sc.name.replace(/[^\p{L}\p{N} →-]/gu, '')}.png`;
       await sheet.screenshot({ path: file, fullPage: true });
       await sheet.close();
       made.push(`${file} (${keep.length} frames)`);

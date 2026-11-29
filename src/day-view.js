@@ -58,17 +58,23 @@ const AHEAD_S = 25;                   // a play fetches the slots it reaches wit
 const TRAIL_MS = 200;                 // the picked train's line worked out again at most this often
 // Trails (Max, 2026-11-28: "Give all moving trains a little trail that fades out after a while"; "this has to be tuned,
 // and should look good at all speeds"): as long as the speed chosen plays in TAIL_WATCH_S seconds of watching, at least
-// TAIL_MIN_MS and at most TAIL_MAX_MS of the trains' time (×1, ×10: 2 min; ×60: 4; ×180: 12; ×600: 40). Paused, the
-// length of the speed chosen. A train that went less than TAIL_MIN_M in it gets none (standing).
+// TAIL_MIN_MS and at most TAIL_MAX_MS of the trains' time (×1, ×10: 2 min; ×60: 4; ×180: 12; ×600: 40). A train that went
+// less than TAIL_MIN_M in it gets none (standing).
+// They fade with time (Max, 2026-11-29: "Rewind trails should fade with time. Now they seem to stay when stopped"): never
+// longer than what has played since the last jump (a scrub, a seek: they grow from nothing), and paused they draw back
+// into their trains in TAIL_FADE_MS of watching.
 const TAIL_WATCH_S = 4;
+const TAIL_FADE_MS = 4000;
 const TAIL_MIN_MS = 2 * 60000;
 const TAIL_MAX_MS = 40 * 60000;
 const TAIL_MIN_M = 50;
 
-export function createDayView({ history, overview = async () => null, stationName = sig => sig, now, delay, net, onMode = () => {}, onClose = () => {}, onPick = () => {}, onGone = () => {}, onCompact = () => {}, canCompact = () => true }) {
+export function createDayView({ history, overview = async () => null, stationName = sig => sig, now, delay, net, liveOf = () => null, onMode = () => {}, onClose = () => {}, onPick = () => {}, onGone = () => {}, onCompact = () => {}, canCompact = () => true }) {
   const root = document.documentElement;
   let day = null;                     // src/day-trains.js, made at the first open (the rail network is there by then)
   let shown = false, T = null, rate = 0, speed = FIRST_SPEED, lastTs = null, waiting = false, timer = null;
+  // the trails' length: the trains' time played since the last jump (ms), and, paused, the length then and when
+  let played = 0, stillFrom = null, stillLen = 0;
   const slots = new Map();            // slot -> { state: 'loading' | 'ok' | 'gap', n, c: { ontime, some, late, unknown }, at }
   let sum = null, sumFirst = null, sumAt = 0;   // the day's overview: slot -> { n, c } (null: none yet), its first slot, made when
   const queue = [];
@@ -79,22 +85,27 @@ export function createDayView({ history, overview = async () => null, stationNam
   el.id = 'day';
   el.hidden = true;
   el.setAttribute('role', 'group');
-  el.innerHTML = '<div class="day-row"><button type="button" class="day-play"></button>' +
+  // (a phone: a grab line on its top edge, as the sheet's: a drag down makes it the compact row, up the whole bar, a tap
+  // switches; Max's phone, 2026-11-29: "Show the little draggable line on top of the card to incidcate you can drag it ...
+  // With that we can remove the expand arrow in the compact view")
+  el.innerHTML = '<button type="button" class="day-grab"><i></i></button><div class="day-row"><button type="button" class="day-play"></button>' +
     `<input type="range" class="day-speed" min="0" max="${SPEEDS.length - 1}" step="1" value="${FIRST_SPEED}"><output class="day-rate"></output>` +
     `<i class="day-grow"></i><button type="button" class="day-trails" aria-pressed="false">${icon('trail', 16)}<span></span></button>` +
     `<button type="button" class="day-x">${icon('close', 18)}</button></div>` +
     '<div class="day-track-row"><div class="day-track" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100"><canvas></canvas><b class="day-handle"></b></div>' +
     '<button type="button" class="day-live"><i></i><span></span></button></div><div class="day-ticks"></div>' +
     // the compact stage while it plays (Max, 2026-11-27: "Needs a compact view stage. Most compact can remove search, and
-    // thin the scroll bar"; "Yes" to its sketch): play/pause, a thin timeline, ✕; a tap on it brings the whole bar back
-    `<div class="day-mini"><button type="button" class="day-play day-mini-play"></button><div class="day-mini-track"><i></i><b></b></div><button type="button" class="day-x day-mini-x">${icon('close', 18)}</button></div>`;
+    // thin the scroll bar"; "Yes" to its sketch): play/pause, a thin timeline a finger drags through time, ✕; the grab line
+    // above brings the whole bar back (its ⌃ until 2026-11-29)
+    `<div class="day-mini"><button type="button" class="day-play day-mini-play"></button><div class="day-mini-track" role="slider" tabindex="-1"><i></i><b></b></div>` +
+    `<button type="button" class="day-x day-mini-x">${icon('close', 18)}</button></div>`;
   const track = el.querySelector('.day-track'), canvas = track.querySelector('canvas'), handle = track.querySelector('.day-handle');
   const shimmer = Object.assign(document.createElement('i'), { className: 'day-shimmer', hidden: true });   // the slot loading
   track.insertBefore(shimmer, handle);
   const ticksEl = el.querySelector('.day-ticks'), liveBtn = el.querySelector('.day-live');
   const miniPlay = el.querySelector('.day-mini-play'), miniTrack = el.querySelector('.day-mini-track');
   const playBtn = el.querySelector('.day-row .day-play'), speedEl = el.querySelector('.day-speed'), rateEl = el.querySelector('.day-rate');
-  const trailsBtn = el.querySelector('.day-trails');
+  const trailsBtn = el.querySelector('.day-trails'), grabEl = el.querySelector('.day-grab');
   const clock = Object.assign(document.createElement('div'), { id: 'day-clock', hidden: true });
   clock.setAttribute('aria-live', 'polite');
   const frameEl = Object.assign(document.createElement('div'), { id: 'day-frame', hidden: true });
@@ -190,16 +201,25 @@ export function createDayView({ history, overview = async () => null, stationNam
   function keepUp() { takeOverview(); }
 
   // ---------- the moment ----------
-  let wasPast = false;
+  let wasPast = false, closing = false;
+  // Rewind is total on a phone while its bar is open, at live too (Max's phone, 2026-11-29: "you should NOT be able to
+  // open train cards ... Rewind mode is total, even if not rewinded yet"): a train tapped at live gets the same bubble
+  // (liveOf), and back to live (Live, a play's end) the picked train keeps its bubble and is followed on; its card comes
+  // only as the bar closes. A computer: as before (back to live, its card).
+  const totalAtLive = () => shown && !closing && !isWide();
   function setMode(past) {
     const was = wasPast;
     wasPast = past;
     root.classList.toggle('day-past', past);
     frameEl.hidden = !past;
     clock.hidden = !past;
-    const pick = picked;   // (back to live: the train picked then, src/day.js follows it on live if it is there)
-    if (!past) { hideBubble(); hideStation(); }
-    if (was !== past) onMode(past, pick);
+    const keep = !past && totalAtLive();
+    const pick = keep ? null : picked;   // (back to live: the train picked then, src/day.js follows it on live if it is there)
+    if (!past && !keep) { hideBubble(); hideStation(); }
+    // (a station's bubble kept across Live, either way: its words for now; it said "board: live only" at live too,
+    // Max's question 5 of 2026-11-29)
+    else if (station && was !== past) showStation(station);
+    if (was !== past || closing) onMode(past, pick);
   }
   function seek(at, { keep = false } = {}) {
     if (!day) return;
@@ -207,13 +227,14 @@ export function createDayView({ history, overview = async () => null, stationNam
     if (at >= end - 1000) { live(); return; }
     T = Math.max(startT(), at);
     if (!keep) rate = 0;
+    played = 0; stillFrom = null;   // (a jump: the trails grow again from nothing)
     need(T);
     setMode(true);
     draw();
   }
   // Compact while it plays, on a phone only (Max, 2026-11-27: "I did NOT want those changes for pc. That was a phone
-  // conversation"): pressing play makes it so, a tap on the compact row (or Live, ✕) brings the whole bar back;
-  // pausing leaves it as it is. onCompact(): src/day.js places the bar and steps the search card and chips away.
+  // conversation"): pressing play makes it so, the grab line (a drag up, a tap) or Live brings the whole bar back, and
+  // a drag down on it makes it compact again, playing or not; pausing leaves it as it is. onCompact(): src/day.js places the bar and steps the search card and chips away.
   let compact = false;
   function setCompact(on) {
     if (compact === on) return;
@@ -223,6 +244,7 @@ export function createDayView({ history, overview = async () => null, stationNam
     requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('day-snap')));
     el.classList.toggle('compact', on);
     root.classList.toggle('day-compact', on);
+    grabEl.setAttribute('aria-label', t(on ? 'dayWhole' : 'dayCompact'));
     onCompact(on);
     draw();
   }
@@ -239,8 +261,10 @@ export function createDayView({ history, overview = async () => null, stationNam
     if (!day) return;
     if (rate) { rate = 0; draw(); return; }
     const at = Math.max(startT(), T ?? edge() - BACK_FROM_LIVE);
+    const from = T === null ? 0 : tailMs();   // (on again: the trails go on from the length they had drawn back to)
     rate = SPEEDS[speed]; lastTs = null;
     seek(at, { keep: true });
+    played = from;
     // (only at Home at rest: over an open page Play hid it; the code review of 2026-11-28)
     if (!isWide() && canCompact()) setCompact(true);
   }
@@ -259,8 +283,21 @@ export function createDayView({ history, overview = async () => null, stationNam
     const next = T + dt * rate;
     if (next >= upTo() - 1000) { live(); return true; }
     if (historySlot(next) !== historySlot(T)) need(next);
+    played = Math.min(TAIL_MAX_MS, played + (next - T));
     T = next;
     return dt > 0;
+  }
+
+  // The trails' length now (ms of the trains' time): the speed's, up to what has played since the last jump; paused, it
+  // draws back to nothing in TAIL_FADE_MS of watching.
+  function tailMs() {
+    const full = Math.min(played, Math.max(TAIL_MIN_MS, Math.min(TAIL_MAX_MS, SPEEDS[speed] * TAIL_WATCH_S * 1000)));
+    if (rate) { stillFrom = null; return full; }
+    const t = performance.now();
+    if (stillFrom === null) { stillFrom = t; stillLen = full; }
+    const left = stillLen * Math.max(0, 1 - (t - stillFrom) / TAIL_FADE_MS);
+    if (!left) played = 0;
+    return left;
   }
 
   // ---------- drawing ----------
@@ -359,6 +396,9 @@ export function createDayView({ history, overview = async () => null, stationNam
     el.setAttribute('aria-label', t('theDay'));
     track.setAttribute('aria-label', t('dayDrag'));
     el.querySelector('.day-x').setAttribute('aria-label', t('dayClose'));
+    el.querySelector('.day-mini-x').setAttribute('aria-label', t('dayClose'));
+    grabEl.setAttribute('aria-label', t(compact ? 'dayWhole' : 'dayCompact'));
+    miniTrack.setAttribute('aria-label', t('dayDrag'));
     speedEl.setAttribute('aria-label', t('daySpeed'));
     delete playBtn.dataset.on;   // (its name again in the new language)
     liveBtn.lastElementChild.textContent = t('dayLive');
@@ -369,18 +409,32 @@ export function createDayView({ history, overview = async () => null, stationNam
   }
 
   // ---------- the finger, the keys, the buttons ----------
-  const atX = clientX => { const r = track.getBoundingClientRect(), t0 = startT(); return t0 + ((clientX - r.left) / Math.max(1, r.width)) * (edge() - t0); };
-  let dragging = null;
-  track.addEventListener('pointerdown', (e) => {
-    e.preventDefault(); e.stopPropagation();
-    track.setPointerCapture(e.pointerId);
-    dragging = e.pointerId; track.classList.add('held');
-    seek(atX(e.clientX));
-  });
-  track.addEventListener('pointermove', (e) => { if (dragging === e.pointerId) seek(atX(e.clientX)); });
-  const let_ = (e) => { if (dragging !== e.pointerId) return; dragging = null; track.classList.remove('held'); };
-  track.addEventListener('pointerup', let_);
-  track.addEventListener('pointercancel', let_);
+  // The whole bar's timeline and the compact row's thin one: a finger (or mouse) down on it goes to that moment and
+  // drags through time, as the whole bar's (a drag pauses, as there). The thin one moves only once the finger has moved
+  // DRAG_PX: a tap on it does nothing (⌃ brings the whole bar).
+  const DRAG_PX = 6;
+  const scrubber = (bar, { slack = 0 } = {}) => {
+    const atX = clientX => { const r = bar.getBoundingClientRect(), t0 = startT(); return t0 + ((clientX - r.left) / Math.max(1, r.width)) * (edge() - t0); };
+    let dragging = null, x0 = 0, moved = false;
+    bar.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      bar.setPointerCapture(e.pointerId);
+      dragging = e.pointerId; x0 = e.clientX; moved = !slack; bar.classList.add('held');
+      if (moved) seek(atX(e.clientX));
+    });
+    bar.addEventListener('pointermove', (e) => {
+      if (dragging !== e.pointerId) return;
+      if (!moved && Math.abs(e.clientX - x0) < slack) return;
+      moved = true;
+      seek(atX(e.clientX));
+    });
+    const let_ = (e) => { if (dragging !== e.pointerId) return; dragging = null; bar.classList.remove('held'); };
+    bar.addEventListener('pointerup', let_);
+    bar.addEventListener('pointercancel', let_);
+    bar.addEventListener('click', e => e.stopPropagation());
+  };
+  scrubber(track);
+  scrubber(miniTrack, { slack: DRAG_PX });
   track.addEventListener('keydown', (e) => {
     const k = e.key, step = (e.shiftKey ? 60 : 5) * 60000;
     if (k === 'End') { e.preventDefault(); live(); return; }
@@ -393,7 +447,35 @@ export function createDayView({ history, overview = async () => null, stationNam
   playBtn.addEventListener('click', (e) => { e.stopPropagation(); play(); });
   miniPlay.addEventListener('click', (e) => { e.stopPropagation(); play(); });
   el.querySelector('.day-mini-x').addEventListener('click', (e) => { e.stopPropagation(); close(); });
-  el.querySelector('.day-mini').addEventListener('click', (e) => { e.stopPropagation(); setCompact(false); });
+  // The grab line (a phone): a drag of GRAB_PX up or down, or a quick flick, makes the bar whole or compact; a tap
+  // switches. From the finger, not the click (a click after a tap that moved the bar lands elsewhere: src/tap.js).
+  const GRAB_PX = 24, GRAB_TAP_PX = 10, GRAB_FLICK = 0.3;   // (px/ms)
+  const toCompact = on => { if (on ? canCompact() : true) setCompact(on); };
+  let grab = null;
+  grabEl.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    grabEl.setPointerCapture(e.pointerId);
+    grab = { id: e.pointerId, y0: e.clientY, t0: performance.now(), done: false };
+  });
+  grabEl.addEventListener('pointermove', (e) => {
+    if (!grab || grab.id !== e.pointerId || grab.done) return;
+    const dy = e.clientY - grab.y0;
+    if (dy <= -GRAB_PX && compact) { grab.done = true; toCompact(false); }
+    else if (dy >= GRAB_PX && !compact) { grab.done = true; toCompact(true); }
+  });
+  const grabEnd = (e) => {
+    if (!grab || grab.id !== e.pointerId) return;
+    const g = grab;
+    grab = null;
+    if (g.done || e.type === 'pointercancel') return;
+    const dy = e.clientY - g.y0, v = Math.abs(dy) / Math.max(1, performance.now() - g.t0);
+    if (Math.abs(dy) < GRAB_TAP_PX) toCompact(!compact);
+    else if (v > GRAB_FLICK) toCompact(dy > 0);
+  };
+  grabEl.addEventListener('pointerup', grabEnd);
+  grabEl.addEventListener('pointercancel', grabEnd);
+  grabEl.addEventListener('click', e => e.stopPropagation());
+  grabEl.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toCompact(!compact); } });
   speedEl.addEventListener('input', () => setSpeed(Number(speedEl.value)));
   liveBtn.addEventListener('click', (e) => { e.stopPropagation(); live(); });
   trailsBtn.addEventListener('click', (e) => { e.stopPropagation(); setSetting('dayTrails', !settings.dayTrails); draw(); });
@@ -406,14 +488,31 @@ export function createDayView({ history, overview = async () => null, stationNam
   // its trip's start → end (Max, 2026-11-27: no time, it is at the top; no Follow, "just follow whatever train is
   // selected"); else a group's trains, a row each, a tap on a row picks it.
   let bubbleIds = null, bubbleAll = null, bubbleFor = null, bubbleW = null, bubbleH = null, picked = null;
+  // (a train at the moment shown, or live while the bar is open at live: { id, number, brand, late, start, end, lon, lat });
+  // the picked one also where it isn't running then: held at its end stop (or its first, before it starts), its bubble
+  // and ring kept there, so a scrub back finds it still picked (Max, 2026-11-29: "When rewinding to the end of a train,
+  // it gets deselected ... Same before"); live, at its last place on the live map
+  let lastLive = null;   // { id, p }: the picked train's last live place
+  function placeAt(id) {
+    if (T === null) {
+      if (!shown) return null;
+      const p = liveOf(id);
+      if (p && id === picked) lastLive = { id, p };
+      return p ?? (id === picked && lastLive?.id === id ? { ...lastLive.p, stale: true, held: 'after' } : null);
+    }
+    return day.placeOf(id, T) ?? (id === picked ? day.heldOf(id, T) : null);
+  }
+  const minuteNow = () => Math.floor((T ?? now()) / 60000);
   const hold = { side: 'down', sideAt: 0, held: null };   // where it sits by its train (src/map.js labelAt)
   function bubble(ids, pick = null) {
-    if (!day || T === null || !ids?.length) { hideBubble(); return; }
+    if (!day || (T === null && !shown) || !ids?.length) { hideBubble(); return; }
     const same = bubbleIds && bubbleIds[0] === ids[0] && !bubbleEl.hidden;   // (its words again: it stays where it is)
     picked = pick;
     bubbleAll = ids;
     bubbleIds = ids.slice(0, 4);
-    const rows = bubbleIds.map(id => day.placeOf(id, T)).filter(Boolean);
+    const rows = bubbleIds.map(placeAt).filter(Boolean);
+    // (the moment's file still coming: kept as it is, a train picked at live taken back in time; src/day-view.js placeAt)
+    if (!rows.length && T !== null && !ready(T) && !bubbleEl.hidden) return;
     if (!rows.length) { hideBubble(); return; }
     const row = p => `${p.brand ? `<span class="co">${esc(p.brand)}</span>` : ''}<b>${esc(String(p.number))}</b>` +
       `<span class="m ${lateClass(p.late)}">${p.late === null || p.late === undefined ? esc(t('dayLateUnknown')) : esc(minutesText(p.late))}</span>`;
@@ -422,9 +521,9 @@ export function createDayView({ history, overview = async () => null, stationNam
       : rows.map(p => `<button type="button" class="db-row db-pick" data-id="${esc(String(p.id))}">${row(p)}</button>`).join('')) +
       (ids.length > bubbleIds.length ? `<div class="db-more">+${ids.length - bubbleIds.length}</div>` : '');
     bubbleEl.classList.toggle('picked', Boolean(picked));
-    if (picked && walk?.id !== picked) startWalk(picked);
+    if (picked && T !== null && walk?.id !== picked) startWalk(picked);
     bubbleEl.hidden = false;
-    bubbleFor = Math.floor(T / 60000);
+    bubbleFor = minuteNow();
     bubbleW = null;   // (measured again where it is placed)
     if (!same) hold.held = null;
   }
@@ -497,14 +596,15 @@ export function createDayView({ history, overview = async () => null, stationNam
   let lastPlace = null;
   function placeBubble(place = lastPlace) {
     lastPlace = place;
-    if (station && T !== null && place) {
+    if (station && place) {
       place(stationHold, station.lon, station.lat, station.w, station.h, false);
       put(stationEl, stationHold, station.w);
     }
-    if (!bubbleIds || T === null || !place) return;
-    const p = day.placeOf(bubbleIds[0], T);
+    if (!bubbleIds || !place) return;
+    const p = placeAt(bubbleIds[0]);
+    if (!p && T !== null && !ready(T)) return;   // (its file still coming: held where it is)
     if (!p) { const was = picked; hideBubble(); if (was) onGone(); return; }
-    if (bubbleFor !== Math.floor(T / 60000)) bubble(bubbleAll, picked);
+    if (bubbleFor !== minuteNow()) bubble(bubbleAll, picked);
     if (bubbleW === null) { bubbleW = bubbleEl.offsetWidth; bubbleH = bubbleEl.offsetHeight; }
     place(hold, p.lon, p.lat, bubbleW, bubbleH);
     put(bubbleEl, hold, bubbleW);
@@ -531,10 +631,11 @@ export function createDayView({ history, overview = async () => null, stationNam
   let station = null;
   const stationHold = { side: 'down', sideAt: 0, held: null };
   function showStation(st) {
-    if (!day || T === null || !st || st.lon === null || st.lon === undefined) { hideStation(); return; }
-    stationEl.innerHTML = `<div class="db-ends">${esc(st.name ?? '')}</div><small>${esc(t('dayBoardLive'))}</small>`;
+    if (!day || (T === null && !shown) || !st || st.lon === null || st.lon === undefined) { hideStation(); return; }
+    // (at live its name alone: the board is live, only not shown while Rewind is open)
+    stationEl.innerHTML = `<div class="db-ends">${esc(st.name ?? '')}</div>${T === null ? '' : `<small>${esc(t('dayBoardLive'))}</small>`}`;
     stationEl.hidden = false;
-    station = { sig: st.sig, lon: st.lon, lat: st.lat, w: stationEl.offsetWidth, h: stationEl.offsetHeight };
+    station = { sig: st.sig, name: st.name, lon: st.lon, lat: st.lat, w: stationEl.offsetWidth, h: stationEl.offsetHeight };
     stationHold.held = null;
     placeBubble();
   }
@@ -547,8 +648,10 @@ export function createDayView({ history, overview = async () => null, stationNam
     if (shown) return;
     shown = true;
     el.hidden = false;
-    // (it fades in where it is, already in its place: ☰'s menu went at once, src/nav-menu.js)
-    if (!reduceMotion()) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms('fold') * 0.6, easing: 'linear' });
+    // (it fades in where it is, already in its place: ☰'s menu went at once, src/nav-menu.js; a phone's at once, as the
+    // search bar it takes the place of goes at once: faded in, the bottom was empty map for two frames; film 'rewind
+    // open', 2026-11-29)
+    if (!reduceMotion() && isWide()) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms('fold') * 0.6, easing: 'linear' });
     root.classList.add('day-open');
     relabel();
     keepUp();
@@ -557,7 +660,9 @@ export function createDayView({ history, overview = async () => null, stationNam
   }
   function close() {
     if (!shown) return;
+    closing = true;
     live();
+    closing = false;
     setCompact(false);
     shown = false;
     el.hidden = true;
@@ -569,17 +674,23 @@ export function createDayView({ history, overview = async () => null, stationNam
   return {
     el, open, close, live, seek, play, setSpeed, tick, relabel, draw, bubble, hideBubble, placeBubble, trail, trailHead,
     station: showStation, hideStation,
+    refreshBubble() { if (bubbleIds) { bubble(bubbleAll, picked); placeBubble(); } },
     // Rewind's trails: on (the button in the bar), their length now (ms of the trains' time), a train's
     get trails() { return Boolean(settings.dayTrails); },
-    tailMs: () => Math.max(TAIL_MIN_MS, Math.min(TAIL_MAX_MS, SPEEDS[speed] * TAIL_WATCH_S * 1000)),
+    tailMs,
+    // (paused with trails still drawing back: src/frame.js draws them each frame then, not 4 times a second)
+    get tailsFading() { return Boolean(settings.dayTrails && T !== null && !rate && stillFrom !== null && performance.now() - stillFrom < TAIL_FADE_MS && stillLen > 0); },
     tailOf: (id, L) => (day && T !== null ? day.tailOf(id, T, L, TAIL_MIN_M) : null),
     get stationShown() { return Boolean(station); },
     at: (at, near) => (day ? day.at(at, { near, budgetMs: 6 }) : []),   // (6 ms a frame for new ways along the rails)
-    placeOf: id => (day && T !== null ? day.placeOf(id, T) : null),     // (one train at the moment shown)
+    placeOf: id => (day && T !== null ? placeAt(id) : null),     // (one train at the moment shown; the picked one held where it isn't running)
+    // The picked train where it is held at live (gone from the live map): src/day.js keeps following it there
+    heldLive: id => (T === null && id === picked && lastLive?.id === id ? { ...lastLive.p, stale: true, held: 'after' } : null),
     get isOpen() { return shown; },
     get compact() { return compact; },
     expand: () => setCompact(false),
     get past() { return T !== null; },
+    get waiting() { return T !== null && !ready(T); },   // (the moment's file still coming)
     get moment() { return T; },
     get rate() { return rate; },
     get speed() { return SPEEDS[speed]; },

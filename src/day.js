@@ -19,8 +19,24 @@ import { t } from './i18n.js';
 
 const SQUEEZE = { over: 74, slider: 190, room: 52 };   // the scale slider (74 px over the sheet, 190 tall) goes when it would reach the live mark
 
-export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromFiles, now, drawDelay, buzz = () => {}, openTrain = () => false, stationName = sig => sig, stationAt = () => null }) {
+export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromFiles, now, drawDelay, buzz = () => {}, openTrain = () => false, stationName = sig => sig, stationAt = () => null, liveOf = () => null, routeOf = async () => null }) {
   let view = null, sheetPad = 0;
+  // Its taps: at an earlier moment, and on a phone also at live while the bar is open (Max's phone, 2026-11-29:
+  // "Rewind mode is total, even if not rewinded yet"; src/day-view.js setMode). A computer at live: the live map's own.
+  const mine = () => Boolean(view?.past || (view?.isOpen && !isWide()));
+  // A live train's trip ends for its bubble: its route, asked once (src/trafikverket.js fetchRoute, as its card does)
+  const ends = new Map();   // id -> { start, end } | 'asking'
+  function live(id) {
+    const p = liveOf(id);
+    if (!p) return null;
+    const e = ends.get(id);
+    if (!e) {
+      ends.set(id, 'asking');
+      routeOf(id).then((r) => { ends.set(id, { start: r?.from ?? null, end: r?.to ?? null }); if (view?.picked === id) view.refreshBubble(); })
+        .catch(() => ends.set(id, { start: null, end: null }));
+    }
+    return { ...p, start: e?.start ?? null, end: e?.end ?? null };
+  }
 
   // A computer: the bar inside the search card, under the search box (src/css/day.css; Max, 2026-11-27: "always sit on
   // top where it is when active"); a phone: on its own, on the sheet's top edge.
@@ -35,14 +51,19 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
     return inside;
   }
   function pad() {
-    const inside = place();
-    const h = view?.isOpen && !inside ? view.el.offsetHeight : 0, root = document.documentElement;
+    const inside = place(), root = document.documentElement;
+    // (a phone at Home: the bar alone at the bottom, no search bar under it (Max's phone, 2026-11-29: "When rewind is
+    // active, dont show search bar on phone"); a page or the search opening brings the sheet back, the bar on it)
+    const st0 = stack();
+    const bare = Boolean(view?.isOpen) && !isWide() && st0?.top() === 'home' && !st0.searching;
+    root.classList.toggle('day-bare', bare);
+    const h = view?.isOpen && !inside ? view.el.offsetHeight : 0;
     root.style.setProperty('--ribbon-h', !isWide() && h ? `${h}px` : '0px');
     root.style.setProperty('--day-h', `${h}px`);   // (the pills step past it: src/css/day.css)
     // (not while the card's "to …" chooser is open: it shuts back to the same height, and the map stays still)
     const st = stack();
     const choosing = panelEl.classList.contains('picking') && panel.openId && !panel.hidden && st?.top() === `train:${panel.openId}`;
-    const below = view?.compact ? h : sheetPad + h;   // (compact: the bar alone at the bottom, the sheet stepped away)
+    const below = view?.compact || bare ? h : sheetPad + h;   // (compact, or a phone at Home: the bar alone at the bottom, the sheet stepped away)
     if (!choosing) map.setSheet(below);
     root.classList.toggle('scale-squeezed', innerHeight - (!isWide() ? below : 0) - SQUEEZE.over - SQUEEZE.slider < SQUEEZE.room);
   }
@@ -51,7 +72,9 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
   // ---------- the picked train ----------
   // (always followed while picked, Max 2026-11-27: "just follow whatever train is selected"; dragged off the screen it is
   // let go)
-  const follow = id => map.follow(() => frame.placeNow(id), () => unpick());
+  // (while the moment's file comes, its last place: a train picked at live taken back in time isn't let go)
+  // (and where it isn't running, at its end stop: src/day-view.js placeAt; live, its last place on the live map)
+  const follow = (id) => { let last = null; map.follow(() => { const p = frame.placeNow(id) ?? view?.heldLive(id); if (p) last = p; return p ?? (view?.waiting ? last : null); }, () => unpick(), { jumpFar: true }); };
   function pick(id) {
     buzz();
     view.hideStation();
@@ -69,10 +92,11 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
   }
 
   function make() {
-    view = createDayView({ history: (a, b) => feeds().history(a, b), overview: () => feeds().fileOf('daysum').catch(() => null), stationName, now, delay: drawDelay, net,
+    view = createDayView({ history: (a, b) => feeds().history(a, b), overview: () => feeds().fileOf('daysum').catch(() => null), stationName, now, delay: drawDelay, net, liveOf: live,
       onMode(past, picked) {
         frame.invalidate(!past);   // (back to live: the live trains at once, from the next frame)
-        if (past) { stack().home(0); map.unfollow(); }
+        // (a train picked at live and followed: still followed at the earlier moment, its place from there)
+        if (past) { stack().home(0); if (view.picked) follow(view.picked); else map.unfollow(); }
         else {
           if (picked) { map.unfollow(); map.select(null); }
           const top = stack().top();
@@ -94,11 +118,15 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
     // (a page or the search opening while it is compact, a station tapped on the map: the whole bar and the search card
     // back, or the page would open unseen)
     stack().onSettled?.(() => { const st = stack(); if (view.compact && (st.top() !== 'home' || st.level > 0 || st.searching)) view.expand(); });
-    if (import.meta.env.DEV) window.__day = view;   // (tools/day-check.mjs)
+    // (__dayPick: a train picked as a tap on the map does, its follow too; the check's own picks with view.bubble left
+    // the follow on the train before, which let the new one go where the old one wasn't running)
+    if (import.meta.env.DEV) { window.__day = view; window.__dayPick = pick; }   // (tools/day-check.mjs)
   }
   return {
     get view() { return view; },
     get past() { return Boolean(view?.past); },
+    // (the map's taps are Rewind's: src/main.js)
+    get taps() { return mine(); },
     // (open: the shop window waits; src/shop-window.js)
     get busy() { return Boolean(view?.isOpen || view?.past); },
     toggle() {
@@ -106,6 +134,10 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
       if (!view) make();
       if (view.isOpen) { view.close(); return; }
       stack().home(0);
+      // (in its place from its first frame: on a phone at the bottom now, not gliding down from the search bar's top)
+      const root = document.documentElement;
+      root.classList.add('day-snap');
+      requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('day-snap')));
       view.open();
       pad();
       stack().guard();   // (the browser's back closes it: src/back.js)
@@ -113,7 +145,7 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
     // A tap on the map at an earlier moment (src/main.js onTrainTap): a train picks it (and follows it); nothing lets
     // the train go. false: not The day's (live, or nothing of it shown).
     tap(id) {
-      if (!view?.past) return false;
+      if (!mine()) return false;
       if (id) { pick(id); return true; }
       if (view.stationShown) { view.hideStation(); return true; }   // (the station's bubble first: the train stays)
       if (view.bubbleShown) { unpick(); return true; }
@@ -121,7 +153,7 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
     },
     // A station tapped at an earlier moment: its bubble (src/day-view.js station), not its page. false: live.
     station(sig) {
-      if (!view?.past) return false;
+      if (!mine()) return false;
       buzz();
       view.station(stationAt(sig));
       stack().guard();   // (the browser's back takes it away: src/back.js)
@@ -138,6 +170,8 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
     },
     held: () => Boolean(view?.bubbleShown || view?.stationShown || view?.isOpen),
     pad(h) { sheetPad = h; pad(); },
+    // (a page came, or the search: on a phone the search bar comes back under the bar, or goes again at Home)
+    sync() { if (view?.isOpen) pad(); },
     relabel() { view?.relabel(); },
     draw() { view?.draw(); },
   };

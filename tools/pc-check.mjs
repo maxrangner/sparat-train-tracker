@@ -99,16 +99,14 @@ try {
   //    holds still (a wheel over it moves nothing); a choice opens its page, the menu goes. Since the start chips: Filter
   //    first among its choices; opened over a chip's card, the card closes first and the menu comes under the box.
   await openChip(page, 'stats');
+  const roomBefore = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--chips-h').trim());
   await page.evaluate(() => document.getElementById('nav-button')?.click()); await sleep(1300);
-  // (the chips stay, the menu lies over them where they meet: Max, 2026-11-28, "The three permanent pills disappear,
-  // and then reappear when menu is gone")
-  const overCard = await page.evaluate(() => {
-    const n = document.getElementById('nav').getBoundingClientRect();
-    const hit = [...document.querySelectorAll('#chips .sc')].map(c => c.getBoundingClientRect()).find(c => c.right > n.left + 4 && c.bottom > n.top + 4 && c.top < n.bottom);
-    const onTop = hit ? document.elementFromPoint(Math.max(hit.left, n.left) + 3, (Math.max(hit.top, n.top) + Math.min(hit.bottom, n.bottom)) / 2)?.closest('#nav, #chips')?.id : 'nav';
-    return { top: window.__stack.top(), open: !document.getElementById('nav').hidden, chips: getComputedStyle(document.getElementById('chips')).visibility, onTop };
-  });
-  ok(overCard.top === 'home' && overCard.open && overCard.chips === 'visible' && overCard.onTop === 'nav', `☰ over Statistik's card: the card closed (${overCard.top}), the menu open (${overCard.open}), the chips stay (${overCard.chips}), the menu over them (${overCard.onTop})`);
+  // (the chips step aside as on a phone, keeping their room so the filter pills under them hold still: Max, 2026-11-29,
+  // "The pills dissapear on phone. Do the same on PC"; from 2026-11-28 to then they stayed under the menu)
+  const overCard = await page.evaluate(() => ({ top: window.__stack.top(), open: !document.getElementById('nav').hidden,
+    chips: getComputedStyle(document.getElementById('chips')).visibility, room: getComputedStyle(document.documentElement).getPropertyValue('--chips-h').trim() }));
+  const roomHome = await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--chips-h').trim());
+  ok(overCard.top === 'home' && overCard.open && overCard.chips === 'hidden' && overCard.room !== '0px', `☰ over Statistik's card: the card closed (${overCard.top}), the menu open (${overCard.open}), the chips aside (${overCard.chips}), their room kept (${overCard.room}; ${roomBefore} over the card, ${roomHome})`);
   const menu = await page.evaluate(() => { const n = document.getElementById('nav'), b = document.getElementById('nav-button').getBoundingClientRect(), s = document.getElementById('sheet').getBoundingClientRect(); if (!n || n.hidden) return null;
     const r = n.getBoundingClientRect(); return { at: Math.round(r.right), right: Math.round(r.right - s.right), gap: Math.round(r.top - s.bottom), icons: n.querySelectorAll('.nav-row .nav-ic svg').length,
       field: Boolean(document.querySelector('#sheet .sh-field').offsetParent), rows: n.querySelectorAll('.nav-row').length }; });
@@ -166,7 +164,20 @@ try {
     `back from Settings: the menu ${again ? 'open again' : 'NOT open'} on ${again?.top}, its right edge at ${again?.at} px (before Settings ${menu?.at}), ${again?.gap} px under the box (want 6 to 16; ${again?.where})`);
   // 6b. ☰ again shuts it (the bar alone has no arrow under it since the start chips, Max 2026-11-25); Home stays at rest,
   //     the chips come back under the box
-  await page.mouse.click(...(await page.evaluate(() => { const b = document.getElementById('nav-button').getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; }))); await sleep(900);
+  // (they start fading back in as the menu starts sliding away, under it: Max, 2026-11-29, "have the pills start fading
+  // in at the same time as menu is sliding away"; until then they waited for the slide's end, 260 ms)
+  const fadeStart = page.evaluate(() => new Promise((done) => {
+    const t0 = performance.now(), c = document.getElementById('chips');
+    const f = () => { const o = Number(getComputedStyle(c).opacity), n = document.getElementById('nav'), r = n.getBoundingClientRect();
+      if (o > 0) { const hit = [...c.querySelectorAll('.sc')].map(x => x.getBoundingClientRect()).find(x => !n.hidden && x.right > r.left + 2 && x.left < r.right - 2 && x.bottom > r.top + 2 && x.top < r.bottom - 2);
+        const onTop = hit ? document.elementFromPoint(Math.max(hit.left, r.left) + 2, (Math.max(hit.top, r.top) + Math.min(hit.bottom, r.bottom)) / 2)?.closest('#nav, #chips')?.id ?? 'neither' : 'apart';
+        return done({ ms: Math.round(performance.now() - t0), menuGone: n.hidden, onTop }); }
+      if (performance.now() - t0 < 1500) requestAnimationFrame(f); else done(null); };
+    requestAnimationFrame(f); }));
+  await page.mouse.click(...(await page.evaluate(() => { const b = document.getElementById('nav-button').getBoundingClientRect(); return [b.x + b.width / 2, b.y + b.height / 2]; })));
+  const fs = await fadeStart;
+  ok(fs && fs.ms <= 120 && !fs.menuGone && fs.onTop !== 'chips', `☰ again: the chips start fading in ${fs?.ms} ms after the click (want 120 at most), while the menu slides (${fs && !fs.menuGone}), never over it (${fs?.onTop})`);
+  await sleep(900);
   const shut = await page.evaluate(() => ({ open: !document.getElementById('nav').hidden, lvl: window.__stack.level, chips: getComputedStyle(document.getElementById('chips')).visibility }));
   ok(!shut.open && shut.lvl === 0 && shut.chips === 'visible', `☰ again: the menu ${shut.open ? 'still open' : 'shut'}, Home at ${shut.lvl}, the chips ${shut.chips}`);
 

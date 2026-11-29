@@ -19,8 +19,6 @@ export function createStatus({ feeds, trains, stations, stats, panel, frame, mod
   const connPage = document.getElementById('conn-page');
   const conn = createConnection(connPage, { getTrains: () => frame.all, reportTimeOf: id => trains.get(id)?.time ?? null });
   const statusEl = document.getElementById('status'), statusCount = statusEl.querySelector('.count');
-  const settingsPage = document.getElementById('settings-page');
-  const debugDataEl = document.getElementById('set-data');   // Settings → Debug: the positions' rate and age
   const { state } = feeds;
   let beatSeen = null, beatAt = 0;
 
@@ -100,10 +98,6 @@ export function createStatus({ feeds, trains, stations, stats, panel, frame, mod
       }
       statusEl.classList.toggle('problem', Boolean(error) || noData || paused || outdated);
       if (!connPage.hidden) showConn(s);
-      if (!settingsPage.hidden) {
-        const r = stats.rate(tNow);
-        debugDataEl.textContent = r ? t('stDebugRate', r.perSecond.toFixed(0), r.ageS.toFixed(0)) : '–';
-      }
       if (panel.openId) panel.setStatus(lineOf(panel.openId, s));
     },
   };
