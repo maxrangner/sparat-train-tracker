@@ -27,3 +27,27 @@ export function onTap(el, fn) {
     e.preventDefault(); e.stopPropagation();
   }, true);
 }
+
+// A press stays with what the finger came down on, also when it moved away under the finger before it lifted (Max's
+// phone, 2026-11-29: "Clicks when animations are still playing is not registered. Annoying when trying to click right at
+// the perceived end of an animation"). A start chip gliding down with a closing card, a row rising with the sheet: the
+// finger went down on one button and up over another, between them or over the map once they had glided away, and the
+// browser gave the click to what was there then: nothing, or the map under it (tools/late-tap-check.mjs). Such a click
+// is given to the button pressed, once; a finger that moved itself (a drag, a swipe) keeps the browser's way.
+const PRESSABLE = 'button, a, label, [role="button"], [data-go], [data-act], [data-chip]';
+export function keepPressed(doc = document) {
+  let down = null;
+  doc.addEventListener('pointerdown', (e) => {
+    down = { el: e.target.closest?.(PRESSABLE) ?? null, id: e.pointerId, x: e.clientX, y: e.clientY, ux: e.clientX, uy: e.clientY, at: performance.now() };
+  }, true);
+  doc.addEventListener('pointerup', (e) => { if (down && e.pointerId === down.id) { down.ux = e.clientX; down.uy = e.clientY; } }, true);
+  doc.addEventListener('click', (e) => {
+    const d = down;
+    down = null;
+    if (!d?.el || !e.isTrusted || performance.now() - d.at > 1000 || !d.el.isConnected || d.el.disabled || d.el.inert) return;
+    if (e.target instanceof Node && d.el.contains(e.target)) return;   // (its own click)
+    if (Math.hypot(d.ux - d.x, d.uy - d.y) > 12) return;   // (the finger moved: not a tap)
+    e.preventDefault(); e.stopPropagation();
+    d.el.click();
+  }, true);
+}

@@ -157,7 +157,7 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   const stack = [];          // [{ key, def, el, scroll, lvl }]
   const top = () => stack[stack.length - 1];
   let idx = 0, H = [homeLow(), 400, 800], fullMax = 800, preSearch = 0, ready = false;
-  let drag = null, touching = false, lastScroll = 0, eatUntil = 0;
+  let drag = null, touching = false, lastScroll = 0, eatUntil = 0, eatGrabUntil = 0;
   const wide = isWide;
   // The search (in the sheet's head) is a page-like entry over Home while it is open, never on the stack: its results
   // are its page, its full their height (searchFull); it rests low as Home does, so any height under full shuts it.
@@ -611,7 +611,9 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     if (!drag || drag.id !== e.pointerId) return;
     if (handleTap(e)) {
       drag = null;
-      eatUntil = performance.now() + 400;   // (the click that may follow)
+      // (the click that may follow, on the handle itself only: every click on the sheet was eaten for 400 ms, the glide's
+      // whole time, so a row tapped as the sheet came to rest did nothing; Max's phone, 2026-11-29, tools/late-tap-check.mjs)
+      eatGrabUntil = performance.now() + 400;
       syncNext();
       const low = keepsLow(cur());
       if (sheet.dataset.next === 'more') setIndex(low && idx === 0 && hasOwnHalf() ? 1 : 2);
@@ -699,7 +701,9 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   }, { passive: false });
   // A drag's click is no tap (the handle's tap: pointerEnd); on the page at low, a tap raises it to half.
   sheet.addEventListener('click', (e) => {
-    if (performance.now() < eatUntil) { e.preventDefault(); e.stopPropagation(); return; }
+    // (a drag's own click: the first one only)
+    if (performance.now() < eatUntil) { eatUntil = 0; e.preventDefault(); e.stopPropagation(); return; }
+    if (performance.now() < eatGrabUntil && e.target.closest('.sh-grab, #sheet-grip')) { eatGrabUntil = 0; e.preventDefault(); e.stopPropagation(); return; }
     // (Rewind's bar in a computer's sheet: its buttons work, the menu closes; its × did nothing with the menu open: Max,
     // 2026-11-28, "When rewind is activated and menu is open, the x to close rewind doesnt work")
     if (frozen && e.target.closest('#day')) { dismissFrozen?.({ now: true }); return; }
