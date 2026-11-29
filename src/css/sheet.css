@@ -30,6 +30,10 @@
   .sh-search, .sh-bar { position: absolute; inset: 0; display: flex; align-items: center; gap: 8px; transition: opacity .2s, transform .28s var(--ez); }
   #sheet:not([data-page="home"]) .sh-search { opacity: 0; pointer-events: none; transform: translateY(8px); visibility: hidden; transition: opacity .2s, transform .28s var(--ez), visibility 0s .28s; }
   #sheet:is([data-page="home"], [data-root]) .sh-bar { opacity: 0; pointer-events: none; transform: translateY(-8px); visibility: hidden; transition: opacity .2s, transform .28s var(--ez), visibility 0s .28s; }
+  /* (back on Home: the page's title line goes quickly, the search box comes once it is gone; the two faded over each
+     other, "‹ Settings" on "spårat Search…" (a phone's film 'settings → back', 2026-11-29); a computer's own below) */
+  #sheet[data-page="home"] .sh-bar { transition: opacity .1s, transform .28s var(--ez), visibility 0s .1s; }
+  #sheet[data-page="home"] .sh-search { transition: opacity .18s .14s, transform .28s var(--ez) .14s; }
   /* A chip's card (src/stack.js roots): the chips in the head, the lit one marked (a computer: under the search box) */
   .sh-chips { position: absolute; inset: 0; transition: opacity .2s, transform .28s var(--ez); }
   #sheet:not([data-root]) .sh-chips { opacity: 0; pointer-events: none; transform: translateY(8px); visibility: hidden; transition: opacity .2s, transform .28s var(--ez), visibility 0s .28s; }
@@ -149,6 +153,13 @@
   .sh-pages > .pg.out-fade { animation: pg-out-fade calc(.12s * var(--mk, 1)) linear both; pointer-events: none; z-index: 3; }
   .sh-pages:has(> .pg.out-fade) { overflow: visible; }   /* (its title line lies above the pages' top now, where the head came back; the sheet's own edge still cuts) */
   @keyframes pg-out-fade { to { opacity: 0; } }
+  /* (a phone, back to Home: no slide, it rides down with the sheet over the head, in the sheet's colour so the search
+     box coming in under it isn't seen through it; it fades as the sheet nears its rest (the glide's curve is most of the
+     way there at 35 % of its time; faded at its end, its title line lay over the search box ~20 frames); src/stack.js
+     show) */
+  .sh-pages > .pg.out-down { animation: pg-out-down calc(var(--t-glide) * var(--mk, 1)) linear both; pointer-events: none; z-index: 3; background: var(--bg); }
+  .sh-pages:has(> .pg.out-down) { overflow: visible; }
+  @keyframes pg-out-down { 10% { opacity: 1; } 40%, to { opacity: 0; } }
 
   /* The start's chips (src/start-chips.js): a row of named buttons, an icon and a number each (as Home's card titles
      were: src/css/page.css .ct-ic, .ct-n); floating over the map just above the bar at rest, in the card's head while
