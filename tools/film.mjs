@@ -138,6 +138,13 @@ const SCENES = [
   // (at its opening height too: closed in that one tap, never down to compact first; Max, 2026-11-29)
   { name: 'train half map tap', setup: async (p) => { await trainMidTrip(p); await sleep(1200 * SLOW); p.__q = await emptyMap(p); },
     act: async (p) => { if (p.__q) { if (p.viewport()?.hasTouch) await p.touchscreen.tap(p.__q.x, p.__q.y); else await p.mouse.click(p.__q.x, p.__q.y); } }, ms: 1600, frames: 60 },
+  // (a finger moving the map: a phone's train card goes to its smallest, a computer's stays; Max's phone, 2026-11-29)
+  { name: 'train half map drag', setup: async (p) => { await trainMidTrip(p); await sleep(1200 * SLOW); p.__q = await emptyMap(p); },
+    act: async (p) => { if (p.__q) await fingerDrag(p, p.__q, { x: p.__q.x - 80, y: p.__q.y + 40 }); }, ms: 1600, frames: 60 },
+  { name: 'train full map drag', setup: async (p) => { await trainMidTrip(p); await p.evaluate(() => window.__stack.setLevel(2)); await sleep(1200 * SLOW);
+    // (a phone at full: only the strip of map at the top is left, above the sheet's grip)
+    p.__q = (await emptyMap(p)) ?? await p.evaluate(() => ({ x: innerWidth / 2 + 60, y: Math.max(8, (document.getElementById('sheet').getBoundingClientRect().top - 24) / 2) })); },
+    act: async (p) => { if (p.__q) await fingerDrag(p, p.__q, { x: p.__q.x - 80, y: p.__q.y + 20 }); }, ms: 1600, frames: 60 },
   // (a phone's page at full: the only map is the strip at the top; one tap closes it, Max's question 2 of 2026-11-29)
   { name: 'page full map tap', setup: async (p) => { await openFromMenu(p, 'settings'); await p.evaluate(() => window.__stack.setLevel(2)); await sleep(900 * SLOW);
     p.__q = await p.evaluate(() => { const top = document.getElementById('sheet').getBoundingClientRect().top, wide = innerWidth >= 440;

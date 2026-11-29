@@ -2314,6 +2314,12 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     hoverMore(fn) { hoverMoreOf = fn; hoverId = null; },
     // fn() after every move of the camera, before the map draws it (a label kept with its train); -> stop
     onMove(fn) { map.on('move', fn); return () => map.off('move', fn); },   // (#map fills the window from its top left)
+    // fn() when a finger or the mouse starts moving the map: a drag, a pinch or a wheel's zoom, a turn, a tilt (the
+    // camera's own moves, a follow or a fly, carry no event of the hand and don't count)
+    onHandMove(fn) {
+      const go = (e) => { if (e.originalEvent) fn(); };
+      for (const type of ['dragstart', 'zoomstart', 'rotatestart', 'pitchstart']) map.on(type, go);
+    },
     get slider() { return slider; },
     sliderShow,
     // After a settings change (look, toys, zoom): our layers again, and for light/dark the other base map
