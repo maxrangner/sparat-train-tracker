@@ -107,6 +107,10 @@ function cleanStatus(s) {
       .map(([k, v]) => [k, { name: /^[a-z0-9.-]{1,60}$/.test(obj(v).name ?? '') ? v.name : null, bytes: num(obj(v).bytes), gz: num(obj(v).gz) }])),
     cpu: pick(obj(s.cpu), ['user', 'system']),
     viewers: cleanViewers(s.viewers),
+    // the kinds whose newest file is late (fetcher/files.mjs lateKinds; until 2026-11-28 left out here, so the
+    // "data stopped updating" mail never went: the code review of 2026-11-28, finding 1)
+    late: (Array.isArray(s.late) ? s.late : []).slice(0, 40).filter(k => /^[a-z0-9-]{1,20}$/.test(obj(k).kind ?? ''))
+      .map(k => ({ kind: k.kind, age: num(k.age) ?? 0, every: num(k.every) ?? 0 })),
   };
 }
 // The viewer count (fetcher/viewers.mjs; 2026-11-23): days and hours, numbers only.

@@ -12,13 +12,17 @@
 // service files included). `sparat update` checks every fingerprint before it switches; tools/release.mjs compares
 // manifests to say exactly what changed for the Linux PC. Beside the package: <name>.sha256, its own fingerprint.
 // Run: node tools/pack-linux.mjs     -> dist-linux/sparat/, dist-linux/sparat-<version>.tar.gz and .tar.gz.sha256
+//      --out <folder>: made there instead (tools/release.mjs --dry: the package handed out to the Linux PC stays as it
+//      was; a dry run on a newer main rebuilt it under the same name; the code review of 2026-11-28)
 // On the Linux PC: sudo sparat update ~/sparat-<version>.tar.gz (docs/deploy.md section 4).
 import { readFileSync, writeFileSync, mkdirSync, rmSync, copyFileSync, existsSync, readdirSync, statSync } from 'node:fs';
 import { dirname, join, posix, relative } from 'node:path';
 import { spawnSync, execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 
-const OUT = 'dist-linux', DIR = `${OUT}/sparat`;
+const outAt = process.argv.indexOf('--out');
+const OUT = outAt > 0 ? process.argv[outAt + 1] : 'dist-linux', DIR = `${OUT}/sparat`;
+if (!/^[A-Za-z0-9._-]+$/.test(OUT ?? '')) throw new Error('--out: a plain folder name in the project');
 const STARTS = ['fetcher/main.mjs', 'fetcher/self-check.mjs', 'monitor/main.mjs', 'monitor/top.mjs'];
 const ALSO = ['fetcher/data.htaccess', 'fetcher/example.env', 'fetcher/sparat-fetcher.service',
   'monitor/page.html', 'monitor/example.env', 'monitor/sparat-monitor.service', 'LICENSE', 'NOTICE'];

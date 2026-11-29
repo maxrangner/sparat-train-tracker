@@ -29,8 +29,12 @@ export function dayId(day, storage, mem) {
   return mem.id;
 }
 
+// (reading localStorage throws where site data is blocked: the page stopped there, before the sheet and menu were
+// made; the code review of 2026-11-28)
+function storeOrNull() { try { return globalThis.localStorage ?? null; } catch { return null; } }
+
 // Starts counting. Returns a stop function (the check uses it). All outside things come in, so the check can fake them.
-export function startCount({ url, kind, now = () => Date.now(), doc = globalThis.document, storage = globalThis.localStorage,
+export function startCount({ url, kind, now = () => Date.now(), doc = globalThis.document, storage = storeOrNull(),
   send = (u, body) => fetch(u, { method: 'POST', body, mode: 'no-cors', keepalive: true, credentials: 'omit' }).catch(() => {}),
   off = () => false, robot = Boolean(globalThis.navigator?.webdriver), every = setInterval, stopEvery = clearInterval } = {}) {
   if (!url || robot || !['a', 's'].includes(kind)) return () => {};

@@ -53,8 +53,10 @@ export function createSwedenMap() {
   const dens = new Float32Array(W * H), lateSum = new Float32Array(W * H), lateW = new Float32Array(W * H);
 
   let snap = null, inView = true, dirty = true;
-  new IntersectionObserver(([e]) => { inView = e.isIntersecting; draw(); }).observe(cv);
-  document.addEventListener('visibilitychange', () => draw());
+  const seen = new IntersectionObserver(([e]) => { inView = e.isIntersecting; draw(); });
+  seen.observe(cv);
+  const onVisible = () => draw();
+  document.addEventListener('visibilitychange', onVisible);
   const visible = () => inView && !document.hidden && cv.isConnected && cv.offsetParent !== null;
 
   function draw() {
@@ -111,5 +113,7 @@ export function createSwedenMap() {
     },
     // The switch beside the map: 'trains' or 'lateness'.
     setMode(m) { mode = m; dirty = true; if (snap) this.update(snap); },
+    // (each build of the page made a new map and kept the old ones alive, ~1 MB each, drawn on every tab switch; the code review of 2026-11-28)
+    destroy() { seen.disconnect(); document.removeEventListener('visibilitychange', onVisible); snap = null; },
   };
 }

@@ -145,11 +145,14 @@ export function follow({ makeQuery, onResult, onStatus, silentMs = 60000, retryS
   async function poll() {
     if (stopped) return;
     try {
+      // (the first answer may come here, when the stream failed three times before it: said so, as openStream does;
+      // the code review of 2026-11-28, finding 3: the 90 minutes' backlog read as new)
+      const first = lastChangeId === null;
       const result = await ask(makeQuery({ changeId: lastChangeId, stream: false }));
       if (stopped) return;
       lastChangeId = result.INFO?.LASTCHANGEID ?? lastChangeId;
       pollFails = 0;
-      deliver(result);
+      deliver(result, { first });
       onStatus({ mode: 'polling' });
     } catch (e) {
       pollFails++;

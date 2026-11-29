@@ -56,6 +56,7 @@ export function createViewers({ read, list, log = () => {}, now = () => Date.now
     d.offset += Buffer.byteLength(text, 'utf8');
     addLines(d, text);
   }
+  let again = null;   // a failed read tried again after a minute, not at the next round in 10 (review 2026-11-28, finding 5)
   async function round() {
     if (busy) return;
     busy = true;
@@ -74,8 +75,9 @@ export function createViewers({ read, list, log = () => {}, now = () => Date.now
       for (const day of days.keys()) if (day < addDays(today, -(DAYS - 1))) days.delete(day);
       stats.at = now(); if (stats.error) log('viewers: read again'); stats.error = null;
     } catch (e) {
-      if (!stats.error) log(`viewers: ${e.message}`);
+      if (!stats.error) log(`viewers: ${e.message}`);   // (logged once, however long it lasts)
       stats.error = String(e.message).slice(0, 200);
+      if (!again) { again = setTimeout(() => { again = null; round(); }, 60000); again.unref?.(); }
     } finally { busy = false; }
   }
   function status() {

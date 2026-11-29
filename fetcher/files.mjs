@@ -40,7 +40,9 @@ export const KINDS = {
 export function lateKinds(names, now) {
   const out = [];
   for (const [kind, [every]] of Object.entries(KINDS)) {
-    if (kind === 'live' || !names[kind]) continue;
+    // (history: named by its 15-minute slot, not its time, so it read as late always; the day's overview, made with each
+    // slot's end whether it had trains or not, stands for it: the code review of 2026-11-28, findings 2 and 7)
+    if (kind === 'live' || kind === 'history' || !names[kind]) continue;
     const made = Number(/-(\d+)\.json$/.exec(names[kind])?.[1]);
     if (!Number.isFinite(made)) continue;
     if (now - made > Math.max(3 * every, 10 * MIN)) out.push({ kind, age: Math.round((now - made) / 1000), every: Math.round(every / 1000) });

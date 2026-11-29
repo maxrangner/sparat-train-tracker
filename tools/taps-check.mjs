@@ -16,7 +16,7 @@ import { readdirSync } from 'node:fs';
 
 if (process.argv.includes('--format')) {
   const file = readdirSync('data/measure').filter(n => /^day-.*.json$/.test(n)).sort().at(-1);
-  if (!file) { console.log('taps-check --format: no saved day (data/measure/day-*.json): skipped'); process.exit(0); }
+  if (!file) { console.log('taps-check --format: no saved day (data/measure/day-*.json): skipped'); process.exit(3); }   // (3: not checked; tools/check.mjs)
   const raw = JSON.parse(readFileSync(`data/measure/${file}`, 'utf8'));
   const back = decodeRows(encodeRows(raw));
   const norm = (k, v) => (/Time/.test(k) && v ? Math.round(Date.parse(v) / 1000) : v === undefined || v === null || v === false || v === '' ? null : JSON.stringify(v));
