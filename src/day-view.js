@@ -85,24 +85,27 @@ export function createDayView({ history, overview = async () => null, stationNam
   el.id = 'day';
   el.hidden = true;
   el.setAttribute('role', 'group');
-  el.innerHTML = '<div class="day-row"><button type="button" class="day-play"></button>' +
+  // (a phone: a grab line on its top edge, as the sheet's: a drag down makes it the compact row, up the whole bar, a tap
+  // switches; Max's phone, 2026-11-29: "Show the little draggable line on top of the card to incidcate you can drag it ...
+  // With that we can remove the expand arrow in the compact view")
+  el.innerHTML = '<button type="button" class="day-grab"><i></i></button><div class="day-row"><button type="button" class="day-play"></button>' +
     `<input type="range" class="day-speed" min="0" max="${SPEEDS.length - 1}" step="1" value="${FIRST_SPEED}"><output class="day-rate"></output>` +
     `<i class="day-grow"></i><button type="button" class="day-trails" aria-pressed="false">${icon('trail', 16)}<span></span></button>` +
     `<button type="button" class="day-x">${icon('close', 18)}</button></div>` +
     '<div class="day-track-row"><div class="day-track" role="slider" tabindex="0" aria-valuemin="0" aria-valuemax="100"><canvas></canvas><b class="day-handle"></b></div>' +
     '<button type="button" class="day-live"><i></i><span></span></button></div><div class="day-ticks"></div>' +
     // the compact stage while it plays (Max, 2026-11-27: "Needs a compact view stage. Most compact can remove search, and
-    // thin the scroll bar"; "Yes" to its sketch): play/pause, a thin timeline a finger drags through time, ⌃ for the
-    // whole bar again, ✕ (Max's phone, 2026-11-29: "no way to expand it again"; the line's thumb moved nothing)
+    // thin the scroll bar"; "Yes" to its sketch): play/pause, a thin timeline a finger drags through time, ✕; the grab line
+    // above brings the whole bar back (its ⌃ until 2026-11-29)
     `<div class="day-mini"><button type="button" class="day-play day-mini-play"></button><div class="day-mini-track" role="slider" tabindex="-1"><i></i><b></b></div>` +
-    `<button type="button" class="day-x day-mini-up">${icon('chevronUp', 20)}</button><button type="button" class="day-x day-mini-x">${icon('close', 18)}</button></div>`;
+    `<button type="button" class="day-x day-mini-x">${icon('close', 18)}</button></div>`;
   const track = el.querySelector('.day-track'), canvas = track.querySelector('canvas'), handle = track.querySelector('.day-handle');
   const shimmer = Object.assign(document.createElement('i'), { className: 'day-shimmer', hidden: true });   // the slot loading
   track.insertBefore(shimmer, handle);
   const ticksEl = el.querySelector('.day-ticks'), liveBtn = el.querySelector('.day-live');
   const miniPlay = el.querySelector('.day-mini-play'), miniTrack = el.querySelector('.day-mini-track');
   const playBtn = el.querySelector('.day-row .day-play'), speedEl = el.querySelector('.day-speed'), rateEl = el.querySelector('.day-rate');
-  const trailsBtn = el.querySelector('.day-trails');
+  const trailsBtn = el.querySelector('.day-trails'), grabEl = el.querySelector('.day-grab');
   const clock = Object.assign(document.createElement('div'), { id: 'day-clock', hidden: true });
   clock.setAttribute('aria-live', 'polite');
   const frameEl = Object.assign(document.createElement('div'), { id: 'day-frame', hidden: true });
@@ -227,8 +230,8 @@ export function createDayView({ history, overview = async () => null, stationNam
     draw();
   }
   // Compact while it plays, on a phone only (Max, 2026-11-27: "I did NOT want those changes for pc. That was a phone
-  // conversation"): pressing play makes it so, a tap on the compact row (or Live, ✕) brings the whole bar back;
-  // pausing leaves it as it is. onCompact(): src/day.js places the bar and steps the search card and chips away.
+  // conversation"): pressing play makes it so, the grab line (a drag up, a tap) or Live brings the whole bar back, and
+  // a drag down on it makes it compact again, playing or not; pausing leaves it as it is. onCompact(): src/day.js places the bar and steps the search card and chips away.
   let compact = false;
   function setCompact(on) {
     if (compact === on) return;
@@ -238,6 +241,7 @@ export function createDayView({ history, overview = async () => null, stationNam
     requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('day-snap')));
     el.classList.toggle('compact', on);
     root.classList.toggle('day-compact', on);
+    grabEl.setAttribute('aria-label', t(on ? 'dayWhole' : 'dayCompact'));
     onCompact(on);
     draw();
   }
@@ -390,7 +394,7 @@ export function createDayView({ history, overview = async () => null, stationNam
     track.setAttribute('aria-label', t('dayDrag'));
     el.querySelector('.day-x').setAttribute('aria-label', t('dayClose'));
     el.querySelector('.day-mini-x').setAttribute('aria-label', t('dayClose'));
-    el.querySelector('.day-mini-up').setAttribute('aria-label', t('dayWhole'));
+    grabEl.setAttribute('aria-label', t(compact ? 'dayWhole' : 'dayCompact'));
     miniTrack.setAttribute('aria-label', t('dayDrag'));
     speedEl.setAttribute('aria-label', t('daySpeed'));
     delete playBtn.dataset.on;   // (its name again in the new language)
@@ -440,7 +444,35 @@ export function createDayView({ history, overview = async () => null, stationNam
   playBtn.addEventListener('click', (e) => { e.stopPropagation(); play(); });
   miniPlay.addEventListener('click', (e) => { e.stopPropagation(); play(); });
   el.querySelector('.day-mini-x').addEventListener('click', (e) => { e.stopPropagation(); close(); });
-  el.querySelector('.day-mini-up').addEventListener('click', (e) => { e.stopPropagation(); setCompact(false); });
+  // The grab line (a phone): a drag of GRAB_PX up or down, or a quick flick, makes the bar whole or compact; a tap
+  // switches. From the finger, not the click (a click after a tap that moved the bar lands elsewhere: src/tap.js).
+  const GRAB_PX = 24, GRAB_TAP_PX = 10, GRAB_FLICK = 0.3;   // (px/ms)
+  const toCompact = on => { if (on ? canCompact() : true) setCompact(on); };
+  let grab = null;
+  grabEl.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    grabEl.setPointerCapture(e.pointerId);
+    grab = { id: e.pointerId, y0: e.clientY, t0: performance.now(), done: false };
+  });
+  grabEl.addEventListener('pointermove', (e) => {
+    if (!grab || grab.id !== e.pointerId || grab.done) return;
+    const dy = e.clientY - grab.y0;
+    if (dy <= -GRAB_PX && compact) { grab.done = true; toCompact(false); }
+    else if (dy >= GRAB_PX && !compact) { grab.done = true; toCompact(true); }
+  });
+  const grabEnd = (e) => {
+    if (!grab || grab.id !== e.pointerId) return;
+    const g = grab;
+    grab = null;
+    if (g.done || e.type === 'pointercancel') return;
+    const dy = e.clientY - g.y0, v = Math.abs(dy) / Math.max(1, performance.now() - g.t0);
+    if (Math.abs(dy) < GRAB_TAP_PX) toCompact(!compact);
+    else if (v > GRAB_FLICK) toCompact(dy > 0);
+  };
+  grabEl.addEventListener('pointerup', grabEnd);
+  grabEl.addEventListener('pointercancel', grabEnd);
+  grabEl.addEventListener('click', e => e.stopPropagation());
+  grabEl.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toCompact(!compact); } });
   speedEl.addEventListener('input', () => setSpeed(Number(speedEl.value)));
   liveBtn.addEventListener('click', (e) => { e.stopPropagation(); live(); });
   trailsBtn.addEventListener('click', (e) => { e.stopPropagation(); setSetting('dayTrails', !settings.dayTrails); draw(); });
@@ -613,8 +645,10 @@ export function createDayView({ history, overview = async () => null, stationNam
     if (shown) return;
     shown = true;
     el.hidden = false;
-    // (it fades in where it is, already in its place: ☰'s menu went at once, src/nav-menu.js)
-    if (!reduceMotion()) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms('fold') * 0.6, easing: 'linear' });
+    // (it fades in where it is, already in its place: ☰'s menu went at once, src/nav-menu.js; a phone's at once, as the
+    // search bar it takes the place of goes at once: faded in, the bottom was empty map for two frames; film 'rewind
+    // open', 2026-11-29)
+    if (!reduceMotion() && isWide()) el.animate([{ opacity: 0 }, { opacity: 1 }], { duration: ms('fold') * 0.6, easing: 'linear' });
     root.classList.add('day-open');
     relabel();
     keepUp();

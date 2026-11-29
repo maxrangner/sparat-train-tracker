@@ -134,7 +134,11 @@ try {
     return { day: r('#day'), sheet: r('#sheet'), scale: r('.scale'), geo: r('.maplibregl-ctrl-geolocate'), level: window.__stack.level };
   });
   expect(box.level === 0, `the sheet is not at rest with the ribbon open (level ${box.level})`);
-  expect(box.day.bottom <= box.sheet.top + 1, `the ribbon (bottom ${box.day.bottom}) is not above the sheet (top ${box.sheet.top})`);
+  // (a phone at Home: the bar alone at the bottom, no search bar under it; Max's phone, 2026-11-29: "When rewind is active,
+  // dont show search bar on phone")
+  const bare = await page.evaluate(() => ({ sheet: getComputedStyle(document.getElementById('sheet')).visibility, search: Boolean(document.querySelector('#search')?.checkVisibility?.({ visibilityProperty: true })),
+    grab: Boolean(document.querySelector('#day .day-grab')?.checkVisibility?.()), bottom: Math.round(innerHeight - document.getElementById('day').getBoundingClientRect().bottom) }));
+  expect(bare.sheet === 'hidden' && !bare.search && bare.grab && bare.bottom <= 1, `Rewind open at Home on a phone: the sheet ${bare.sheet}, the search field ${bare.search ? 'shown' : 'hidden'} (want hidden), the grab line ${bare.grab}, the bar ${bare.bottom} px off the bottom`);
   expect(box.scale.bottom <= box.day.top && box.geo.bottom <= box.day.top + 1, `the slider (${box.scale.bottom}) or My location (${box.geo.bottom}) is not above the ribbon (${box.day.top})`);
   expect(box.geo.top >= box.scale.bottom - 1, `My location (${box.geo.top}) overlaps the slider (${box.scale.bottom})`);
   // the gap is drawn striped: its part of the ribbon has more than one colour
@@ -502,7 +506,7 @@ try {
   const c = (await day()).T; await sleep(800); const d = (await day()).T;
   expect((await day()).rate === 0 && c === d, `pause: rate ${(await day()).rate}, moved ${d - c} ms`);
   // paused it stays compact; a finger's tap on the thin line does nothing, a drag on it moves through time and stays
-  // compact, ⌃ brings the whole bar back (Max's phone, 2026-11-29: "no way to expand it again"; the line didn't scrub)
+  // compact (Max's phone, 2026-11-29: the line didn't scrub)
   expect((await day()).compact, 'pausing left the compact row');
   const tBefore = (await day()).T;
   await fingerTap(page, '#day .day-mini-track');
@@ -517,10 +521,31 @@ try {
   const dragged = await day();
   const wantT = dragged.start + 0.25 * (dragged.edge - dragged.start);
   expect(dragged.compact && dragged.T !== null && Math.abs(dragged.T - wantT) < 0.03 * (dragged.edge - dragged.start), `a drag on the thin line to a quarter: compact ${dragged.compact}, at ${dragged.T === null ? 'live' : ((dragged.T - dragged.start) / (dragged.edge - dragged.start)).toFixed(2)}`);
-  await fingerTap(page, '#day .day-mini-up');
-  await sleep(300);
-  const full = await page.evaluate(() => ({ compact: window.__day.state().compact, h: Math.round(document.getElementById('day').getBoundingClientRect().height), sheet: getComputedStyle(document.getElementById('sheet')).visibility }));
-  expect(!full.compact && full.h > 100 && full.sheet === 'visible', `⌃ on the compact row: ${JSON.stringify(full)}`);
+  // the grab line on its top edge (Max's phone, 2026-11-29: "Show the little draggable line on top of the card ... you
+  // should be able to drag it to expand / contract"; ⌃ went): a finger's drag up, the whole bar; down, compact again,
+  // paused too; a tap switches
+  const grabAt = () => page.evaluate(() => { const r = document.querySelector('#day .day-grab').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+  const barNow = () => page.evaluate(() => ({ compact: window.__day.state().compact, h: Math.round(document.getElementById('day').getBoundingClientRect().height), sheet: getComputedStyle(document.getElementById('sheet')).visibility,
+    up: Boolean(document.querySelector('#day .day-mini-up')) }));
+  let g = await grabAt();
+  await fingerDrag(page, g, { x: g.x, y: g.y - 60 });
+  await sleep(400);
+  const full = await barNow();
+  expect(!full.compact && full.h > 100 && full.sheet === 'hidden' && !full.up, `the grab line dragged up: ${JSON.stringify(full)} (the whole bar, no search bar under it, no ⌃)`);
+  g = await grabAt();
+  await fingerDrag(page, g, { x: g.x, y: g.y + 60 });
+  await sleep(400);
+  const down = await barNow();
+  expect(down.compact && down.h <= 80 && (await day()).rate === 0, `the grab line dragged down, paused: ${JSON.stringify(down)} (compact wanted)`);
+  await fingerTap(page, '#day .day-grab');
+  await sleep(400);
+  const tapUp = await barNow();
+  await fingerTap(page, '#day .day-grab');
+  await sleep(400);
+  const tapDown = await barNow();
+  expect(!tapUp.compact && tapDown.compact, `a tap on the grab line: ${tapUp.compact ? 'compact' : 'whole'}, again: ${tapDown.compact ? 'compact' : 'whole'} (whole, then compact wanted)`);
+  await fingerTap(page, '#day .day-grab');
+  await sleep(400);
   // the whole bar's timeline by finger: a drag from the live end to the middle goes there
   const big = await page.evaluate(() => { const r = document.querySelector('#day .day-track').getBoundingClientRect(); return { l: r.left, w: r.width, y: r.top + r.height / 2 }; });
   await fingerDrag(page, { x: big.l + big.w - 3, y: big.y }, { x: big.l + big.w / 2, y: big.y });
@@ -532,17 +557,18 @@ try {
   const back = await page.evaluate(() => ({ past: window.__day.past, frame: !document.getElementById('day-frame').hidden, status: getComputedStyle(document.getElementById('status')).visibility,
     trail: window.__map.getSource('day-trail')?.serialize?.().data?.features?.length ?? 0 }));
   expect(!back.past && !back.frame && back.status === 'visible' && !back.trail, `Live: ${JSON.stringify(back)}`);
-  // ☰'s menu over the ribbon (Max, 2026-11-27: "Menu is hidden behind the rewind UI")
-  await openMenu(page);
-  const onTop = await page.evaluate(() => {
-    const n = document.getElementById('nav').getBoundingClientRect(), d = document.getElementById('day').getBoundingClientRect();
-    const l = Math.max(n.left, d.left) + 4, r = Math.min(n.right, d.right) - 4, t = Math.max(n.top, d.top) + 4, b = Math.min(n.bottom, d.bottom) - 4;
-    if (r <= l || b <= t) return 'apart';
-    return document.elementFromPoint((l + r) / 2, (t + b) / 2)?.closest('#nav, #day')?.id ?? 'neither';
-  });
-  expect(onTop === 'nav' || onTop === 'apart', `☰'s menu with the ribbon open: ${onTop} on top where they meet`);
-  await page.click('#nav-button');
-  await until(page, () => document.getElementById('nav').hidden, 3000);
+  // (☰'s menu over the ribbon, Max 2026-11-27: on a phone since 2026-11-29 the search bar and its ☰ are gone while Rewind
+  // is open at Home: tools/pc-check.mjs and film's 'menu over rewind' on a computer)
+  // a chip's page brings the sheet back under the bar, and back at Home it goes again
+  await fingerTap(page, '#chips [data-chip="stats"]');
+  await until(page, () => window.__stack.top() === 'stats', 3000);
+  await sleep(800);
+  const withPage = await page.evaluate(() => ({ sheet: getComputedStyle(document.getElementById('sheet')).visibility, bare: document.documentElement.classList.contains('day-bare') }));
+  await page.evaluate(() => window.__stack.home(0));
+  await until(page, () => window.__stack.top() === 'home', 3000);
+  await sleep(800);
+  const homeAgain = await page.evaluate(() => getComputedStyle(document.getElementById('sheet')).visibility);
+  expect(withPage.sheet === 'visible' && !withPage.bare && homeAgain === 'hidden', `a chip's page with Rewind open: the sheet ${withPage.sheet} (want visible), back at Home ${homeAgain} (want hidden)`);
   // Rewind total at live on a phone (Max's phone, 2026-11-29: "you should NOT be able to open train cards ... Rewind
   // mode is total, even if not rewinded yet"): a live train tapped by finger gets Rewind's bubble by it, no card; × closes
   // the bar and its card comes

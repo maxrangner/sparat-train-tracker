@@ -306,6 +306,7 @@ stack = createStack({
     route.pageOnTop(pg.def.kind);
     pageBar.follow(pg.el);
     chips?.sync();
+    day?.sync();
   },
   onBack: () => back.step(),
   held: () => back.held(),
@@ -316,6 +317,7 @@ stack.onSearch((on) => {
   if (on) search.open();
   pageBar.follow(on ? document.getElementById('search-results') : stack.pageEl(stack.top()));
   chips.sync();
+  day.sync();
 });
 chips = createStartChips({ stack: () => stack, held: () => nav.holding, has: key => key !== 'dislist' || live,
   counts: { dis: () => (live && disruptions.loaded ? start.disChip() : null), saved: () => start.savedCount() } });

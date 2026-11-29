@@ -119,12 +119,13 @@
     /* (the phone's join: not here) */
     .day-open:not(.sheet-high) #sheet { border-radius: var(--radius); box-shadow: var(--shadow); }
     .day-open:not(.sheet-high) #chips { transform: none; }
+    #day .day-grab { display: none; }   /* (a phone's only: a computer's bar has no compact stage) */
   }
 
   /* The compact stage while it plays, a phone only (src/day-view.js setCompact): one row, play/pause, a thin timeline, ✕;
      the search card and the chips step away; at the bottom edge, the map's buttons over it */
   .day-mini { display: none; align-items: center; gap: 10px; }
-  #day.compact > :not(.day-mini) { display: none; }
+  #day.compact > :not(.day-mini, .day-grab) { display: none; }
   #day.compact .day-mini { display: flex; }
   /* (the thin line: a finger drags it through time; its reach 20 px over and under it, so a finger finds it) */
   .day-mini-track { position: relative; flex: 1; height: 4px; margin: 0 6px 0 4px; border-radius: 2px; background: var(--hover); cursor: ew-resize; touch-action: none; }
@@ -135,12 +136,23 @@
     border: 3px solid var(--accent); box-sizing: border-box; }
   .day-snap :is(#day, #chips, #sheet, .maplibregl-ctrl-bottom-right, .scale, #credit) { transition: none !important; }
   .day-compact :is(#sheet, #sheet-grip) { visibility: hidden; }
+  /* The grab line on its top edge, a phone's (src/day-view.js): the sheet's dash (src/css/sheet.css .sh-grab), its reach
+     the bar's whole width and 22 px high, over the bar's top padding */
+  .day-grab { display: block; position: relative; height: 14px; margin: -8px 0 -4px; padding: 0; border: 0; background: none; cursor: grab; touch-action: none; }
+  .day-grab::before { content: ''; position: absolute; left: 0; right: 0; top: -8px; bottom: -4px; }
+  .day-grab i { display: block; width: 40px; height: 5px; margin: 0 auto; border-radius: 3px; background: var(--muted); opacity: .45; }
+  .day-grab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
   .day-compact #chips { opacity: 0; visibility: hidden; pointer-events: none; }
   .day-compact #day { bottom: 0; padding: 12px calc(14px + env(safe-area-inset-right, 0px)) calc(14px + env(safe-area-inset-bottom, 0px)) calc(14px + env(safe-area-inset-left, 0px)); }
   @media (max-width: 439px) {
-    .day-compact .maplibregl-map .maplibregl-ctrl-bottom-right { bottom: calc(var(--day-h, 0px) + env(safe-area-inset-bottom, 0px)); }
-    .day-compact .scale { bottom: calc(var(--day-h, 0px) + 74px + env(safe-area-inset-bottom, 0px)); }
-    .day-compact #credit { bottom: calc(var(--day-h, 0px) + 10px + env(safe-area-inset-bottom, 0px)); }
+    /* (a phone at Home with Rewind open: the bar alone at the bottom, no search bar under it, src/day.js pad; the chips
+       just above it) */
+    .day-bare :is(#sheet, #sheet-grip) { visibility: hidden; }
+    .day-bare #day { bottom: 0; padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
+    .day-bare:not(.sheet-high) #chips { transform: translateY(calc(-1 * var(--day-h, 0px))); }
+    :is(.day-compact, .day-bare) .maplibregl-map .maplibregl-ctrl-bottom-right { bottom: calc(var(--day-h, 0px) + env(safe-area-inset-bottom, 0px)); }
+    :is(.day-compact, .day-bare) .scale { bottom: calc(var(--day-h, 0px) + 74px + env(safe-area-inset-bottom, 0px)); }
+    :is(.day-compact, .day-bare) #credit { bottom: calc(var(--day-h, 0px) + 10px + env(safe-area-inset-bottom, 0px)); }
   }
 
   @media (prefers-reduced-motion: reduce) {

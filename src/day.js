@@ -51,14 +51,19 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
     return inside;
   }
   function pad() {
-    const inside = place();
-    const h = view?.isOpen && !inside ? view.el.offsetHeight : 0, root = document.documentElement;
+    const inside = place(), root = document.documentElement;
+    // (a phone at Home: the bar alone at the bottom, no search bar under it (Max's phone, 2026-11-29: "When rewind is
+    // active, dont show search bar on phone"); a page or the search opening brings the sheet back, the bar on it)
+    const st0 = stack();
+    const bare = Boolean(view?.isOpen) && !isWide() && st0?.top() === 'home' && !st0.searching;
+    root.classList.toggle('day-bare', bare);
+    const h = view?.isOpen && !inside ? view.el.offsetHeight : 0;
     root.style.setProperty('--ribbon-h', !isWide() && h ? `${h}px` : '0px');
     root.style.setProperty('--day-h', `${h}px`);   // (the pills step past it: src/css/day.css)
     // (not while the card's "to …" chooser is open: it shuts back to the same height, and the map stays still)
     const st = stack();
     const choosing = panelEl.classList.contains('picking') && panel.openId && !panel.hidden && st?.top() === `train:${panel.openId}`;
-    const below = view?.compact ? h : sheetPad + h;   // (compact: the bar alone at the bottom, the sheet stepped away)
+    const below = view?.compact || bare ? h : sheetPad + h;   // (compact, or a phone at Home: the bar alone at the bottom, the sheet stepped away)
     if (!choosing) map.setSheet(below);
     root.classList.toggle('scale-squeezed', innerHeight - (!isWide() ? below : 0) - SQUEEZE.over - SQUEEZE.slider < SQUEEZE.room);
   }
@@ -127,6 +132,10 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
       if (!view) make();
       if (view.isOpen) { view.close(); return; }
       stack().home(0);
+      // (in its place from its first frame: on a phone at the bottom now, not gliding down from the search bar's top)
+      const root = document.documentElement;
+      root.classList.add('day-snap');
+      requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('day-snap')));
       view.open();
       pad();
       stack().guard();   // (the browser's back closes it: src/back.js)
@@ -159,6 +168,8 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
     },
     held: () => Boolean(view?.bubbleShown || view?.stationShown || view?.isOpen),
     pad(h) { sheetPad = h; pad(); },
+    // (a page came, or the search: on a phone the search bar comes back under the bar, or goes again at Home)
+    sync() { if (view?.isOpen) pad(); },
     relabel() { view?.relabel(); },
     draw() { view?.draw(); },
   };
