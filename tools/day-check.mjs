@@ -25,7 +25,8 @@
 //   compass only while turned or tilted, the thumb following a zoom by other means; a followed train stays where it
 //   is held while the slider zooms.
 //   The sun's line: its layer under the cover outside Sweden, Settings → Day and night hides it, night trains marked.
-// Not checkable here: real speed (the test browser draws with the processor), a phone's touch on the ribbon.
+// The ribbon is pressed with a finger (touch events, tools/lib/screen.mjs fingerTap/fingerDrag; since 2026-11-29).
+// Not checkable here: real speed (the test browser draws with the processor), a real phone's own touch handling.
 import { mkdirSync, rmSync, readdirSync, readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -33,7 +34,7 @@ import { spawn, execFileSync } from 'node:child_process';
 import { createServer } from 'node:http';
 import { createServer as netServer } from 'node:net';
 import { launch, sleep, PAGE, RUSH_HOUR } from './lib/browser.mjs';
-import { waitForMap, until, openFromMenu, openMenu, toRest } from './lib/screen.mjs';
+import { waitForMap, until, openFromMenu, openMenu, toRest, fingerTap, fingerDrag } from './lib/screen.mjs';
 import { historyOf, historyCounts, HISTORY_MS } from '../src/live-file.js';
 import { buildDaySum } from '../fetcher/files.mjs';
 
@@ -97,7 +98,7 @@ try {
   expect(!page.errors.length, `errors on the page: ${page.errors.join(' | ')}`);
   const day = () => page.evaluate(() => window.__day?.state());
   // (the play button that shows: the compact row's while it plays, src/day-view.js)
-  const clickPlay = async () => page.click(await page.evaluate(() => (document.getElementById('day').classList.contains('compact') ? '#day .day-mini-play' : '#day .day-row .day-play')));
+  const clickPlay = async () => fingerTap(page, await page.evaluate(() => (document.getElementById('day').classList.contains('compact') ? '#day .day-mini-play' : '#day .day-row .day-play')));
 
   // ---- The ribbon: in its place from its first frame (Max, 2026-11-27: the chips came back late and pushed it) ----
   await openMenu(page);
@@ -153,7 +154,7 @@ try {
   const dragTo = async (T) => {
     const pt = await page.evaluate((T) => { const r = document.querySelector('.day-track').getBoundingClientRect(), s = window.__day.state();
       return { x: r.left + (T - s.start) / (s.edge - s.start) * r.width, y: r.top + r.height / 2 }; }, T);
-    await page.mouse.move(pt.x + 30, pt.y); await page.mouse.down(); await page.mouse.move(pt.x + 10, pt.y, { steps: 3 }); await page.mouse.move(pt.x, pt.y); await page.mouse.up();
+    await fingerDrag(page, { x: pt.x + 30, y: pt.y }, pt, { steps: 4 });   // (a finger, as on a phone)
   };
   await dragTo(pick.p.time);
   const wait1 = await page.evaluate(() => ({ clock: document.getElementById('day-clock').textContent, shimmer: !document.querySelector('#day .day-shimmer').hidden }));
@@ -340,18 +341,18 @@ try {
   const trailsNow = () => page.evaluate(() => ({ pressed: document.querySelector('#day .day-trails').getAttribute('aria-pressed'),
     tails: window.__map.getSource('day-tails')?.serialize?.().data?.features ?? [], moving: (window.__last3d ?? []).filter(x => x.v > 3).length }));
   for (let k = 0; k < 2; k++) {
-    await page.click('#day .day-trails');
+    await fingerTap(page, '#day .day-trails');
     await sleep(700);
     const on = await trailsNow();
     const fit = on.tails.every(f => f.geometry.coordinates.length > 1 && ['ontime', 'some', 'late', 'unknown'].includes(f.properties.late));
     expect(on.pressed === 'true' && on.tails.length >= 3 && fit, `trails on (${k + 1}): button ${on.pressed}, ${on.tails.length} trails for ${on.moving} moving trains`);
-    await page.click('#day .day-trails');
+    await fingerTap(page, '#day .day-trails');
     await sleep(700);
     const off = await trailsNow();
     expect(off.pressed === 'false' && off.tails.length === 0, `trails off (${k + 1}): button ${off.pressed}, ${off.tails.length} trails left`);
   }
   // on, then back to live: no trails on the live map; back at an earlier moment they are there again
-  await page.click('#day .day-trails');
+  await fingerTap(page, '#day .day-trails');
   await sleep(500);
   await page.evaluate(() => window.__day.live());
   await sleep(700);
@@ -360,7 +361,7 @@ try {
   await page.evaluate(t => window.__day.seek(t), pick.p.time);
   await sleep(900);
   expect((await trailsNow()).tails.length >= 3, 'trails not back at an earlier moment after live');
-  await page.click('#day .day-trails');
+  await fingerTap(page, '#day .day-trails');
   await sleep(300);
 
   // ---- The gap: no trains ----
@@ -423,11 +424,11 @@ try {
   expect((await day()).rate === 0 && c === d, `pause: rate ${(await day()).rate}, moved ${d - c} ms`);
   // paused it stays compact; a tap on its row brings the whole bar back
   expect((await day()).compact, 'pausing left the compact row');
-  await page.click('#day .day-mini-track');
+  await fingerTap(page, '#day .day-mini-track');
   await sleep(300);
   const full = await page.evaluate(() => ({ compact: window.__day.state().compact, h: Math.round(document.getElementById('day').getBoundingClientRect().height), sheet: getComputedStyle(document.getElementById('sheet')).visibility }));
   expect(!full.compact && full.h > 100 && full.sheet === 'visible', `a tap on the compact row: ${JSON.stringify(full)}`);
-  await page.click('#day .day-live');
+  await fingerTap(page, '#day .day-live');
   await sleep(300);
   const back = await page.evaluate(() => ({ past: window.__day.past, frame: !document.getElementById('day-frame').hidden, status: getComputedStyle(document.getElementById('status')).visibility,
     trail: window.__map.getSource('day-trail')?.serialize?.().data?.features?.length ?? 0 }));
@@ -444,7 +445,7 @@ try {
   await page.click('#nav-button');
   await until(page, () => document.getElementById('nav').hidden, 3000);
   // × closes; Esc too
-  await page.click('#day .day-x');
+  await fingerTap(page, '#day .day-x');
   await sleep(300);
   expect(await page.evaluate(() => document.getElementById('day').hidden && !document.documentElement.classList.contains('day-open')), '× did not close the ribbon');
   await openFromMenu(page, 'day');
