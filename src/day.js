@@ -190,6 +190,7 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
     tap(id, at = null) {
       if (!mine()) return false;
       if (letGo) { clearTimeout(letGo); letGo = null; if (!id) return true; }   // (the second tap of a double tap: a zoom)
+      if (!id && stack()?.pinching) return true;   // (a tap the phone made of a pinch's lifting finger: nothing let go)
       if (id) { pick(id); return true; }
       if (view.picked && byPicked(at)) { if (!map.following) follow(view.picked); return true; }
       if (view.stationShown) { view.hideStation(); return true; }   // (the station's bubble first: the train stays)
