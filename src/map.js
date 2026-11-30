@@ -421,7 +421,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   const geolocate = new GeolocateControl({ positionOptions: { enableHighAccuracy: true }, fitBoundsOptions: { maxZoom: 14 } });
   map.addControl(geolocate, 'bottom-right');
   const geoBox = geolocate._container;   // the control's own box (its button is inside)
-  geoBox?.addEventListener('click', () => { if (following) stopFollowing(); }, true);
+  geoBox?.addEventListener('click', () => { if (following) stopFollowing(true, 'away'); }, true);
   const note = document.createElement('div');
   note.className = 'map-note card';
   note.hidden = true;
@@ -736,7 +736,11 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
         'text-overlap': 'never',
         // Under the train; where that is taken (a station's name, another label), above it or to a side, rather than
         // left out (Max, 2026-11-15: labels lost near Älvsjö).
-        'text-variable-anchor': ['top', 'bottom', 'left', 'right'],
+        // (since 2026-11-30 one side only, under the train, and of two that collide the lower train number always wins: each
+        // label looked again for a free side at every refresh and the map left out whichever collided, so labels jumped
+        // round their trains and came and went; Rewind's measured, then Max: live too, his answer B)
+        'text-variable-anchor': ['top'],
+        'symbol-sort-key': ['to-number', ['get', 'num'], 0],
         'text-radial-offset': 1.0,
       },
       paint: { 'text-color': ['case', ['has', 'point_count'], C.group, C.label], 'text-halo-color': C.halo, 'text-halo-width': 1.5,
@@ -941,7 +945,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
         if (hit) { if (hit.layer.id === 'disruption-icons') popSign(hit); return onDisruptionTap(hit.properties.id); }
       }
       if (nearest) return tapTrain(nearest.properties.id, e.point);
-      onTrainTap?.(null);
+      onTrainTap?.(null, e.point);
     });
     // A tapped disruption sign or station answers: a copy of it over it grows to 130% and back (src/css/map.css .sign-pop;
     // Max's pick 8, 2026-11-20). A page element riding on the map (a Marker), so the map itself doesn't draw again;
@@ -1537,6 +1541,14 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   // changed for this: in a tilted view a change of it changes the perspective, so the whole map jumped when a drag
   // was let go (Max, 2026-11-13 evening: "snaps into a slightly different position after letting go", "snaps and
   // turns"; measured at 55° tilt: the size round the train jumped 29 % in one frame; flat, nothing moved).
+  let pastLabelsOn = false;   // (Rewind's far-out labels: pastLabels)
+  const PAST_LABELS_MS = 200;
+  let groupsSentAt = 0, groupsTimer = 0, groupsWaiting = null;
+  function sendGroups(fc) {
+    groupsSentAt = performance.now(); groupsWaiting = null;
+    data['train-groups'] = fc;
+    map.getSource('train-groups')?.setData(fc);
+  }
   let following = null;       // { getPlace, onEnd, locked, focus: { x, y }, place }
   let rideStop = null;        // a ride under way (ride below): stops it
   if (import.meta.env.DEV) window.__followFocus = () => following?.focus ?? null;   // for tools/follow-check.mjs
@@ -1629,13 +1641,15 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     map.dragRotate.disable();
     map.dragRotate.enable(on ? { around: 'center' } : { around: 'pointer' });
   }
-  function stopFollowing(tell = true) {
+  // why, told to onEnd: 'lost' (no place for it any more) or 'away' (the user took the camera elsewhere: dragged it off
+  // the screen, My location); Rewind keeps its picked train on 'away' (src/day.js)
+  function stopFollowing(tell = true, why = 'lost') {
     const end = following?.onEnd;
     following = null;
     zoomAroundCenter(false);
     followRotation(false);
     map.setTransformCameraUpdate(null);
-    if (tell) end?.();
+    if (tell) end?.(why);
   }
   // A drag while following re-frames it: where the train is on the screen when the map comes to rest becomes its
   // focus (Max, 2026-11-13: "when clicking, dragging, then releasing - that should be the new center for the follow
@@ -1667,7 +1681,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     const p = following?.getPlace();
     if (!p) return;
     const { w, h } = size, at = map.project([p.lon, p.lat]);
-    if (at.x < -LET_GO_PX || at.x > w + LET_GO_PX || at.y < -LET_GO_PX || at.y > h + LET_GO_PX || behindCard(at, -LET_GO_PX)) return stopFollowing(true);
+    if (at.x < -LET_GO_PX || at.x > w + LET_GO_PX || at.y < -LET_GO_PX || at.y > h + LET_GO_PX || behindCard(at, -LET_GO_PX)) return stopFollowing(true, 'away');
     // Kept 30 px inside the edges, and 30 px clear of the card.
     const x0 = Math.max(30, Math.min(w - 30, at.x)), x = !sheetSide() ? x0 : Math.max(Math.min(w - 30, cardRight() + 30), x0);
     following.focus = { x, y: Math.max(TOP + 20, Math.min((behindCard({ x, y: h }, 30) ? panelTop() : h) - 30, at.y)) };
@@ -1906,6 +1920,13 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       return (lon, lat) => lon >= w && lon <= e && lat >= s && lat <= n;
     },
     // Called 30 times a second with the trains in and near the view, where they are now.
+    // Rewind's far-out labels (Max, 2026-11-30: "When zoomed out in rewind, the labels pop and teleport A LOT. They go back
+    // and forth and jitter"): the trains move 60-600 times as fast and are sent 30 times a second, and each time every
+    // label looked again for a free side of its train and the map left out whichever collided: ~100 labels a second came
+    // or went at ×600 (tools/rewind-probe.mjs --labels). In Rewind each label keeps its side, under its train, and of two
+    // that collide the same one always wins (the lower train number): the layer's own look since (train-labels). In Rewind
+    // its group source is also sent at most every PAST_LABELS_MS (setTrains); live sends far less often anyway.
+    pastLabels(on) { pastLabelsOn = on; },
     setTrains(geojson) {
       data.trains = geojson;
       nearProps = new globalThis.Map(geojson.features.map(f => [f.properties.id, f.properties]));   // the close-in labels' words
@@ -1940,8 +1961,12 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       if (!labelsOnPage() && (sent === true || (groupsStale && !map.isMoving()) || groupsFor !== selected)) {
         groupsFor = selected;
         groupsStale = false;
-        data['train-groups'] = selected ? { type: 'FeatureCollection', features: geojson.features.filter(f => f.properties.id !== selected) } : geojson;
-        map.getSource('train-groups')?.setData(data['train-groups']);
+        const fc = selected ? { type: 'FeatureCollection', features: geojson.features.filter(f => f.properties.id !== selected) } : geojson;
+        // (Rewind: at most every PAST_LABELS_MS, the last one sent when it is due; a whole new group source 30 times a
+        // second left the map no time to place its labels: they came and went; the dots still every frame)
+        const wait = pastLabelsOn ? PAST_LABELS_MS - (t - groupsSentAt) : 0;
+        if (wait <= 0) { clearTimeout(groupsTimer); groupsTimer = 0; sendGroups(fc); }
+        else { groupsWaiting = fc; groupsTimer ||= setTimeout(() => { groupsTimer = 0; if (groupsWaiting) sendGroups(groupsWaiting); }, wait); }
       }
     },
     // Follow a train: hold it in the middle of the view above the train panel (which covers up to 45 % of the

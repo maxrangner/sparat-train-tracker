@@ -353,7 +353,9 @@ try {
       await sleep(600);
       // (folded first: open or folded is remembered on the device)
       if (await p.evaluate(() => document.querySelector('#panel .tv-box')?.classList.contains('open'))) { await p.evaluate(() => document.querySelector('#panel .tv-fold').click()); await sleep(500); }
-      // the messages' row at the bottom of what is shown
+      // the messages' row at the bottom of what is shown (once the card has drawn it: on a busy PC its notes came late and
+      // the row wasn't there yet, the round's check of 2026-11-30)
+      await until(p, () => Boolean(document.querySelector('#panel .tv-toggle')), 8000);
       const row = await p.evaluate(() => {
         const pg = document.querySelector('#panel').closest('.pg'), b = document.querySelector('#panel .tv-toggle');
         const view = pg.getBoundingClientRect(), shownBottom = Math.min(view.bottom, innerHeight);
@@ -401,6 +403,37 @@ try {
         await p.evaluate(c => window.__map.jumpTo(c), cam);
         await sleep(600);
       }
+    }
+    // ---- R1 (g): a double tap on the map (a zoom) leaves a train's card open; a phone's two-finger pinch never closes it
+    // (Max, 2026-11-30: "Yes" to the double tap; a pinch "sometimes totally dismissed the card, that should also not
+    // happen"; it may make a phone's card small) ----
+    await toRest(p);
+    const tg = await openChooserTrain();
+    const pg = tg && await emptySpot();
+    if (!pg) notes.push(`${dev} R1g: no train or no empty map (not checked)`);
+    else {
+      await setLevel(p, 1);
+      const cam = await p.evaluate(() => ({ center: window.__map.getCenter(), zoom: window.__map.getZoom() })), e0 = p.errors.length;
+      if (dev === 'phone') { await p.touchscreen.tap(pg.x, pg.y); await sleep(90); await p.touchscreen.tap(pg.x, pg.y); }
+      else { await p.mouse.click(pg.x, pg.y); await sleep(90); await p.mouse.click(pg.x, pg.y, { clickCount: 2 }); }   // (a real double click: two clicks, the second its dblclick)
+      await sleep(900);
+      const d1 = await state();
+      ok(d1.top.startsWith('train:'), `${dev} R1g: a double tap on the map: ${say(d1)} (want the card open)`);
+      if (dev === 'phone') {
+        const cdp = await p.createCDPSession(), t = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y, id]) => ({ x, y, id })) });
+        // (one finger lands, then the other, they spread, one lifts and the other stays a while: a hand's pinch)
+        await t('touchStart', [[pg.x - 15, pg.y, 1]]); await sleep(80);
+        await t('touchStart', [[pg.x - 15, pg.y, 1], [pg.x + 15, pg.y, 2]]);
+        for (let i = 1; i <= 8; i++) { await t('touchMove', [[pg.x - 15 - 8 * i, pg.y, 1], [pg.x + 15 + 8 * i, pg.y, 2]]); await sleep(16); }
+        await t('touchEnd', [[pg.x + 79, pg.y, 2]]); await sleep(300); await t('touchEnd', []);
+        await sleep(900);
+        const d2 = await state();
+        ok(d2.top.startsWith('train:'), `${dev} R1g: a two-finger pinch: ${say(d2)} (want the card open, small allowed)`);
+      }
+      p.errors.splice(e0, Infinity, ...p.errors.slice(e0).filter(m => !/Ignored attempt to cancel a touchmove/.test(m)));
+      await toRest(p);
+      await p.evaluate(c => window.__map.jumpTo(c), cam);
+      await sleep(600);
     }
 
     await toRest(p);

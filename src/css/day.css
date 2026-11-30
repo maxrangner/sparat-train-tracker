@@ -119,6 +119,13 @@
     .day-in #sheet .sh-chips { top: calc(var(--head-h) + var(--day-in, 0px)); }
     .day-in #sheet.no-bar .sh-head { height: var(--day-in, 0px); }
     .day-in #sheet.no-bar #day { top: 0; }
+    /* (Home and the chips' cards without the search box while it is open: the bar at the box's top, as over a train's
+       card, so going back in time from a card moves nothing; Max's PC, 2026-11-30; src/stack.js noSearch) */
+    .day-in #sheet:is([data-page="home"], [data-root]) .sh-search { opacity: 0; visibility: hidden; pointer-events: none; transition: none; }
+    .day-in #sheet[data-page="home"] .sh-head { height: var(--day-in, 0px); }
+    .day-in #sheet[data-root] .sh-head { height: calc(var(--day-in, 0px) + var(--chips-row)); }
+    .day-in #sheet:is([data-page="home"], [data-root]) #day { top: 0; }
+    .day-in #sheet[data-root] .sh-chips { top: var(--day-in, 0px); }
     .day-in.sheet-high #day { opacity: 1; pointer-events: auto; }
     /* (the phone's join: not here) */
     .day-open:not(.sheet-high) #sheet { border-radius: var(--radius); box-shadow: var(--shadow); }
@@ -152,7 +159,12 @@
     /* (a phone at Home with Rewind open: the bar alone at the bottom, no search bar under it, src/day.js pad; the chips
        just above it) */
     .day-bare :is(#sheet, #sheet-grip) { visibility: hidden; }
-    .day-bare #day { bottom: 0; padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px)); }
+    .day-bare #day { bottom: 0; padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px)); transition: bottom var(--t-glide) var(--ez), opacity .18s var(--ez-back); }
+    /* (a chip's page open: the page instead of the bar, which waits faded out where it rests at Home, so it only fades back
+       in as the page closes, no glide; the sheet its own corners and shadow; src/day.js pad) */
+    .day-aside #day { bottom: 0; padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px)); opacity: 0; visibility: hidden; pointer-events: none;
+      transition: opacity .18s, visibility 0s .18s; }
+    .day-open.day-aside:not(.sheet-high) #sheet { border-top-left-radius: var(--radius); border-top-right-radius: var(--radius); box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.14); }
     .day-bare:not(.sheet-high) #chips { transform: translateY(calc(-1 * var(--day-h, 0px))); }
     :is(.day-compact, .day-bare) .maplibregl-map .maplibregl-ctrl-bottom-right { bottom: calc(var(--day-h, 0px) + env(safe-area-inset-bottom, 0px)); }
     :is(.day-compact, .day-bare) .scale { bottom: calc(var(--day-h, 0px) + 74px + env(safe-area-inset-bottom, 0px)); }

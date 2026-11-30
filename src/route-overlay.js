@@ -19,9 +19,8 @@
 // way along the rails through the places Trafikverket lists, a guess that is almost always right. Where it is known to
 // be wrong (src/way-unknown.js: a leg Trafikverket took a stop out of, a leg the train left) it is not drawn: from the
 // last place known to be passed (or the train, or the leg's start) to the leg's end a dashed line goes straight
-// instead (Max's pick E; Settings -> Debug -> Way not known: along the rails, C).
+// instead (Max's pick E; the rails way, C, was a Debug choice until 2026-11-30).
 import { pathOf as straightPath, progressAlong, progressAt } from './path.js';
-import { settings } from './settings.js';
 import { unknownLegs } from './way-unknown.js';
 import { followPath } from './path-follow.js';
 import { createPathSearch } from './path-async.js';
@@ -43,13 +42,6 @@ const UNKNOWN_MOVE_M = 200;
 const LEFT_M = 2000, LEFT_FOR_MS = 30000, LEFT_EVERY_MS = 1000;
 const R = Math.PI / 180;
 const metres = (a, b) => Math.hypot((b[0] - a[0]) * Math.cos(a[1] * R), b[1] - a[1]) * R * 6371000;
-// The point of a line (coords, prog: progressAlong) at line progress f.
-function pointAt(c, prog, f) {
-  let k = 1;
-  while (k < c.length - 1 && prog[k] < f) k++;
-  const u = prog[k] > prog[k - 1] ? Math.max(0, Math.min(1, (f - prog[k - 1]) / (prog[k] - prog[k - 1]))) : 1;
-  return [c[k - 1][0] + (c[k][0] - c[k - 1][0]) * u, c[k - 1][1] + (c[k][1] - c[k - 1][1]) * u];
-}
 // How far a place ({ lon, lat }) is from a line (metres, roughly: to its nearest point).
 function offLine(path, p) {
   const c = path.coords, kx = Math.cos(p.lat * R);
@@ -133,7 +125,7 @@ export function createRouteOverlay({ map, panel, trains, stations, net, netReady
       if (unknownAt) { map.setUnknown(null); unknownAt = null; }
       return;
     }
-    const c = path.coords, at = path.at, prog = progressAlong(path), rails = settings.unknownWay === 'rails';
+    const c = path.coords, at = path.at, prog = progressAlong(path);   // (dashed straight to each known stop: Max's E, 2026-11-28; the rails way C left Debug 2026-11-30)
     const list = [];
     let start = null;
     for (const s of sp.legs) {
@@ -142,18 +134,12 @@ export function createRouteOverlay({ map, panel, trains, stations, net, netReady
       const a = prog[at[k0]], b = prog[at[s.j]];
       if (!(b > a)) continue;
       const inside = Boolean(place) && (sp.places[s.i].actual || f > prog[at[s.i]]);
-      const first = !inside ? c[at[k0]] : rails ? pointAt(c, prog, Math.max(a, f)) : [place.lon, place.lat];
+      const first = !inside ? c[at[k0]] : [place.lon, place.lat];
       start ??= first;
-      const key0 = `${rails}|${list.length}:${a}:${b}`;
-      list.push({ a, b, key0, build: () => {
-        const coords = [first];
-        if (rails) { const from = inside ? Math.max(a, f) : a; for (let k = at[k0]; k <= at[s.j]; k++) if (prog[k] > from) coords.push(c[k]); }
-        else coords.push(c[at[s.j]]);
-        return coords;
-      } });
+      const key0 = `${list.length}:${a}:${b}`;
+      list.push({ a, b, key0, build: () => [first, c[at[s.j]]] });
     }
     const key = list.map(u => u.key0).join(',');
-    // (the key and the start first: the points are made only when drawn, rails mode's thousands among them)
     if (!force && unknownAt?.key === key && (!start || (unknownAt.start && metres(start, unknownAt.start) < UNKNOWN_MOVE_M))) return;
     unknownAt = { key, start };
     map.setUnknown(list.length ? list.map(u => ({ a: u.a, b: u.b, coords: u.build() })) : null);

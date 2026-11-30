@@ -296,6 +296,9 @@ try {
   await act('a station over a train: back', ev(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))), 1500);
   // (read once the sheet stands: on live data the card's stops can still come in and move it; once failed so, 2026-11-25)
   await page.evaluate(() => window.__stack.whenSettled());
+  // (and until the buttons' height has caught up: on a busy PC the chips' room came a moment after the sheet stood, the
+  // round's check of 2026-11-30: 120 px for a 72 px sheet; alone it never did)
+  await until(page, () => getComputedStyle(document.documentElement).getPropertyValue('--sheet-h').trim() === `${Math.round(innerHeight - document.getElementById('sheet').getBoundingClientRect().top)}px`, 3000);
   const h = await page.evaluate(() => { const s = getComputedStyle(document.documentElement);
     return [s.getPropertyValue('--sheet-h').trim(), `${Math.round(innerHeight - document.getElementById('sheet').getBoundingClientRect().top)}px`, window.__stack.top()]; });
   state(h[0] === h[1], `the map's buttons at ${h[0]}, the sheet (${h[2]}) ${h[1]} tall`);

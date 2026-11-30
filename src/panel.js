@@ -19,6 +19,8 @@ import { settings } from './settings.js';
 import { abroadEnds, flagSvg } from './abroad.js';
 
 import { esc } from './html.js';
+import { isWide } from './layout.js';
+import { ownList } from './own-list.js';
 
 const time = t => (t ? hhmm(t) : '');
 
@@ -321,7 +323,7 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
     const x = here ? s.dep ?? s.arr : s.arr ?? s.dep;
     if (x.actual) return { at: x.actual, kind: 'actual' };
     if (x.estimated) return { at: x.estimated, kind: 'est' };
-    if (settings.noEstimate === 'guess' && late > 0) return { at: x.planned + late * 60000, kind: 'guess' };
+    if (late > 0) return { at: x.planned + late * 60000, kind: 'guess' };
     return { at: x.planned, kind: 'planned' };
   }
 
@@ -656,10 +658,25 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
     if (infoScrolled) el.querySelector('.panel-info-box').scrollTop = infoScrolled;
     if (scrolled !== undefined) { const box = el.querySelector('.panel-table'); if (box) box.scrollTop = scrolled; } else toNext();
   }
+  // A computer's full card: what is above the stops stays, the stops (or "i"'s numbers) scroll in a box of their own
+  // that fills the rest of the card, "Fewer" under it always in sight (Max's PC, 2026-11-30: "Expanded train cards should
+  // always show the part above the stations, and stations are scrollable by themselves"; "Mindre ^ ... should always be
+  // visible"); src/own-list.js, src/css/train-card.css; the sheet's full measured without it (src/pages/train.js atFull).
+  const stopsBox = ownList(el, { box: () => el.querySelector(el.classList.contains('info') ? '.panel-info-box' : '.panel-table'),
+    after: () => el.querySelector('.panel-more'), on: () => isWide() && el.classList.contains('full') });
+  new MutationObserver(stopsBox.fit).observe(el, { attributes: true, attributeFilter: ['class'] });
   // Scroll the timeline (only it) so the train's place is in view; it shows only on the full card.
   function toNext(glide = false) {
     const box = el.querySelector('.panel-table'), next = el.querySelector('.tl-now') ?? el.querySelector('.tl-row.next');
     if (!box || !next) return;
+    if (stopsBox.active(box)) {
+      // (a list that nearly fits stays: the glide to the train moved every stop 4 px in one frame, the most it could
+      // scroll; ui-sweep 'train more', 2026-11-30)
+      if (box.scrollHeight - box.clientHeight < 24) return;
+      const at = next.getBoundingClientRect().top - box.getBoundingClientRect().top;
+      if (at > box.clientHeight - 60 || at < 0) box.scrollTo({ top: box.scrollTop + at - box.clientHeight * 0.4, behavior: glide && !reduceMotion() ? 'smooth' : 'auto' });
+      return;
+    }
     // In the sheet the page scrolls, not the timeline (src/stack.js): the page, so the train's place is in its middle.
     const page = el.closest('.pg');
     // (only when the train's place is below the fold: the card's head and tiles stay in view when they can)
@@ -808,5 +825,5 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
     showGlance();
   }
   const toggleFollow = () => { if (!openId || !canFollow) return; setFollowing(!following); onFollow?.(openId, following); };
-  return { open, close, hide, show, setFollowing, toggleFollow, closePick, get following() { return following && canFollow; }, get canFollow() { return Boolean(openId) && canFollow; }, get number() { return number; }, get route() { return shown?.train?.id === openId ? shown.route ?? null : null; }, setStatus, relabel, wake, reroute, placesReady, wayChanged, get openId() { return openId; }, get hidden() { return el.hidden; } };
+  return { measureWhole: fn => stopsBox.without(fn), open, close, hide, show, setFollowing, toggleFollow, closePick, get following() { return following && canFollow; }, get canFollow() { return Boolean(openId) && canFollow; }, get number() { return number; }, get route() { return shown?.train?.id === openId ? shown.route ?? null : null; }, setStatus, relabel, wake, reroute, placesReady, wayChanged, get openId() { return openId; }, get hidden() { return el.hidden; } };
 }

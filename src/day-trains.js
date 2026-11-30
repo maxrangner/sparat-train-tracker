@@ -93,13 +93,16 @@ export function createDayTrains({ net = null } = {}) {
   // mean is at most twice the slower pace, so the train never goes backwards (Fritsch and Carlson: a² + b² <= 9). The
   // paces from the straight lines (the same whether a way along the rails is known yet or not, so a way found later
   // changes no speed). -> { f, r }
-  const pace = (a, b) => (b && b.time - a.time <= MAX_GAP_MS && b.time > a.time ? metres(a, b) / ((b.time - a.time) / 1000) : null);
+  // (along the rails where that way is known: by straight lines a train's speed on the screen changed at each point where
+  // its two ways bent differently, about once a train-minute: jitter at ×60 and up, Max 2026-11-30)
+  const lengthOf = (tr, a, b) => tr?.way.get(wayKey(a, b))?.cum.at(-1) ?? metres(a, b);
+  const pace = (a, b, tr = null) => (b && b.time - a.time <= MAX_GAP_MS && b.time > a.time ? lengthOf(tr, a, b) / ((b.time - a.time) / 1000) : null);
   const meet = (x, y) => (x !== null && x > 0 && y > 0 ? (2 * x * y) / (x + y) : 0);
   function along(tr, k, T) {
     const pts = tr.points, a = pts[k], b = pts[k + 1], u = Math.max(0, Math.min(1, (T - a.time) / (b.time - a.time)));
-    const v = pace(a, b);
+    const v = pace(a, b, tr);
     if (!v || v < 0.5) return { f: u, r: 1 };   // (standing, or creeping by a few metres: as it is)
-    const al = meet(k > 0 ? pace(pts[k - 1], a) : null, v) / v, be = meet(pace(b, pts[k + 2]), v) / v;
+    const al = meet(k > 0 ? pace(pts[k - 1], a, tr) : null, v) / v, be = meet(pace(b, pts[k + 2], tr), v) / v;
     const u2 = u * u, u3 = u2 * u;
     return { f: -2 * u3 + 3 * u2 + al * (u3 - 2 * u2 + u) + be * (u3 - u2), r: -6 * u2 + 6 * u + al * (3 * u2 - 4 * u + 1) + be * (3 * u2 - 2 * u) };
   }
@@ -107,6 +110,7 @@ export function createDayTrains({ net = null } = {}) {
   // route: false for a train far outside the view (src/day-view.js): straight between its points unless its way along
   // the rails is known already (working out every train's way in a fast play cost a frame each time).
   let deadline = Infinity;   // (at(): the time this call may spend working out ways)
+  const ahead = [];          // ([train, point] whose next way to work out with the time left)
   function placeOf(tr, T, route = true) {
     const k = lastAtOrBefore(tr.spans, T, 'from');
     if (k < 0 || T > tr.spans[k].until) return null;
@@ -123,6 +127,9 @@ export function createDayTrains({ net = null } = {}) {
     const v = (d / ((b.time - a.time) / 1000)) * r;
     // (a way not worked out yet waits for a later frame when this one has spent its time: straight meanwhile)
     const poly = tr.way.has(wayKey(a, b)) ? tr.way.get(wayKey(a, b)) : route && performance.now() < deadline ? wayOf(tr, i, a, b) : null;
+    // (the next way, worked out ahead with the time left (at): a way found only once the train was on it put it on the
+    // rails from straight in one frame, a sideways snap)
+    if (route && pts[i + 2] && !tr.way.has(wayKey(b, pts[i + 2]))) ahead.push([tr, i + 1]);
     if (poly) {
       const p = polyAt(poly, f * poly.cum.at(-1));
       return { ...base, lon: p.lon, lat: p.lat, bearing: p.heading ?? a.bearing ?? 0, v: (poly.cum.at(-1) / ((b.time - a.time) / 1000)) * r };
@@ -228,11 +235,13 @@ export function createDayTrains({ net = null } = {}) {
     // a later call has the time.
     at(T, { near = null, budgetMs = Infinity } = {}) {
       deadline = performance.now() + budgetMs;
+      ahead.length = 0;
       const out = [];
       for (const tr of trains.values()) {
         const p = placeOf(tr, T, !near || nearAt(tr, T, near));
         if (p) out.push(p);
       }
+      for (const [tr, k] of ahead) { if (performance.now() >= deadline) break; wayOf(tr, k, tr.points[k], tr.points[k + 1]); }
       return out;
     },
     // One train (the picked one, each frame): always along the rails when a way is found, as its trail (headOf) is drawn;

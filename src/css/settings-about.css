@@ -4,7 +4,6 @@
   #settings { overflow: auto; min-height: 0; display: grid; gap: 4px; }
   .set-row { display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 40px; }
   .set-row > span:first-child, .set-row > label { font-size: 14px; }
-  .set-sub { display: block; color: var(--muted); font-size: 12px; font-weight: 500; }
   .seg { display: flex; gap: 2px; padding: 3px; border-radius: 999px; background: var(--hover); }
   .seg button { font: inherit; font-size: 14px; font-weight: 600; padding: 6px 12px; border: 0; border-radius: 999px; background: transparent; color: var(--ink); cursor: pointer; }
   .seg button[aria-pressed="true"] { background: var(--accent); color: var(--accent-ink); }

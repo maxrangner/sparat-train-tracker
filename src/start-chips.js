@@ -61,9 +61,14 @@ export function createStartChips({ stack, counts, held, has = () => true }) {
       root.classList.toggle('chips-off', !on);
       float.inert = !on;
     }
+    // (the filter's pills and the line's other pills go with them for the menu, and come back with them; a phone's map
+    // buttons too, which the menu's card lies over: src/css/map.css nav-held; Max, 2026-11-30: "When filter is activated,
+    // the pill/s for that does not go away when menu is called. All should go away. Should follow the other pills")
+    root.classList.toggle('nav-held', Boolean(held()));
     // (a chip's height and the 10 px over it; hidden the row takes no room)
-    // (aside for the menu, a computer's keep their room: the filter pills under them don't jump up and back)
-    const wait = !on && isWide() && st.top() === 'home' && !st.searching && held();
+    // (aside for the menu they keep their room, on both sizes: what stands on them (the filter pills, a phone's map buttons
+    // with Rewind open) holds still as it fades; on a phone the pills glided down into their place, 2026-11-30)
+    const wait = !on && st.top() === 'home' && !st.searching && held();
     const h = on || wait ? (float.querySelector('.sc')?.offsetHeight ?? 0) + 10 : 0;
     root.style.setProperty('--chips-h', `${h}px`);
     const low = isWide() ? 0 : h || room;   // (hidden: kept, the map's buttons stay where they stand at rest)

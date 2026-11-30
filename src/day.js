@@ -15,6 +15,7 @@
 //   (the sheet's resting height came) }; stack and feeds are getters; openTrain(id) -> bool: its live card, followed.
 import { createDayView } from './day-view.js';
 import { isWide } from './layout.js';
+import { START_KEYS } from './start-chips.js';
 import { t } from './i18n.js';
 
 const SQUEEZE = { over: 74, slider: 190, room: 52 };   // the scale slider (74 px over the sheet, 190 tall) goes when it would reach the live mark
@@ -57,7 +58,13 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
     const st0 = stack();
     const bare = Boolean(view?.isOpen) && !isWide() && st0?.top() === 'home' && !st0.searching;
     root.classList.toggle('day-bare', bare);
-    const h = view?.isOpen && !inside ? view.el.offsetHeight : 0;
+    // (a phone with a chip's page open (Statistik, Sparade, Störningar): the page instead of the bar, which waits faded
+    // out at the bottom, its room given up, and fades back in place as the page closes; Max's phone, 2026-11-30:
+    // "pressing statistics or the outer pills shows the rewind bar on top. They should display instead of the rewind bar,
+    // then appear again when they are dismissed"; src/css/day.css)
+    const aside = Boolean(view?.isOpen) && !isWide() && START_KEYS.includes(st0?.top()) && !st0.searching;
+    root.classList.toggle('day-aside', aside);
+    const h = view?.isOpen && !inside && !aside ? view.el.offsetHeight : 0;
     root.style.setProperty('--ribbon-h', !isWide() && h ? `${h}px` : '0px');
     root.style.setProperty('--day-h', `${h}px`);   // (the pills step past it: src/css/day.css)
     // (not while the card's "to …" chooser is open: it shuts back to the same height, and the map stays still)
@@ -74,7 +81,32 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
   // let go)
   // (while the moment's file comes, its last place: a train picked at live taken back in time isn't let go)
   // (and where it isn't running, at its end stop: src/day-view.js placeAt; live, its last place on the live map)
-  const follow = (id) => { let last = null; map.follow(() => { const p = frame.placeNow(id) ?? view?.heldLive(id); if (p) last = p; return p ?? (view?.waiting ? last : null); }, () => unpick(), { jumpFar: true }); };
+  // (its last place kept across a new follow: a train picked at live, then the first scrub back into a moment whose
+  // file was still coming, had none and was let go; found 2026-11-30)
+  // (only a train that has no place any more is let go; the camera taken elsewhere, dragged off the screen or My location,
+  // only stops following, as live: a tap on the train or its bubble follows it again; Max's phone, 2026-11-30: a picked
+  // train "zoomed in, it disappeared")
+  let last = null;   // { id, p }
+  const follow = (id) => {
+    map.follow(() => { const p = frame.placeNow(id) ?? view?.heldLive(id); if (p) last = { id, p }; return p ?? (view?.waiting && last?.id === id ? last.p : null); },
+      (why) => { if (why === 'lost') unpick(); }, { jumpFar: true });
+  };
+  // A tap on the map by the picked train (its ring, its grey see-through model that has no dot, its bubble, which lets
+  // taps through): followed again, not let go.
+  function byPicked(at) {
+    const id = view?.picked;
+    if (!id || !at) return false;
+    const b = document.getElementById('day-bubble')?.getBoundingClientRect();
+    if (b && b.width && at.x >= b.left - 6 && at.x <= b.right + 6 && at.y >= b.top - 6 && at.y <= b.bottom + 6) return true;
+    const p = frame.placeNow(id) ?? view?.heldLive(id);
+    if (!p) return false;
+    const q = map.project(p.lon, p.lat);
+    return Math.hypot(q.x - at.x, q.y - at.y) <= 30;
+  }
+  // A tap on empty map lets the picked train go once no second tap follows: the first tap of a double tap (a zoom) let it
+  // go (Max's phone, 2026-11-30)
+  const DOUBLE_MS = 320;
+  let letGo = null;
   function pick(id) {
     buzz();
     view.hideStation();
@@ -92,7 +124,7 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
   }
 
   function make() {
-    view = createDayView({ history: (a, b) => feeds().history(a, b), overview: () => feeds().fileOf('daysum').catch(() => null), stationName, now, delay: drawDelay, net, liveOf: live,
+    view = createDayView({ history: (a, b) => feeds().history(a, b), overview: () => feeds().fileOf('daysum').catch(() => null), stationName, now, delay: drawDelay, net, liveOf: live, labelAt: (...a) => map.labelAt(...a),
       onMode(past, picked) {
         frame.invalidate(!past);   // (back to live: the live trains at once, from the next frame)
         // (a train picked at live and followed: still followed at the earlier moment, its place from there)
@@ -101,12 +133,18 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
         // rewind and at live, pressing a train and scrubbing back always loses the train")
         if (past) {
           const top = stack().top(), carded = !view.picked && top?.startsWith('train:') ? top.slice(6) : null;
-          stack().home(0);
-          if (view.picked) follow(view.picked);
-          // (once the moment's file is in: picked before, it had no place there and was dropped; still earlier, nothing
-          // picked meanwhile, no page opened)
-          else if (carded) view.whenReady(() => { if (view.past && !view.picked && stack().top() === 'home') pick(carded); });
-          else map.unfollow();
+          const back = () => {
+            if (!view.past) return;   // (live again before the finger lifted)
+            stack().home(0);
+            if (view.picked) follow(view.picked);
+            // (once the moment's file is in: picked before, it had no place there and was dropped; still earlier, nothing
+            // picked meanwhile, no page opened)
+            else if (carded) view.whenReady(() => { if (view.past && !view.picked && stack().top() === 'home') pick(carded); });
+            else map.unfollow();
+          };
+          // (a phone with a page open: it closes, and the bar takes the sheet's place, when the finger lifts off the bar,
+          // not from under it; a computer's bar stays where it is anyway: src/css/day.css)
+          if (!isWide() && stack().top() !== 'home') view.whenLetGo(back); else back();
         }
         else {
           if (picked) { map.unfollow(); map.select(null); }
@@ -116,6 +154,7 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
           if (picked) openTrain(picked);
         }
         map.sunUpdate(true);
+        map.pastLabels(past);
       },
       onPick: pick,
       canCompact: () => { const st = stack(); return st.top() === 'home' && st.level === 0 && !st.searching; },
@@ -155,11 +194,14 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
     },
     // A tap on the map at an earlier moment (src/main.js onTrainTap): a train picks it (and follows it); nothing lets
     // the train go. false: not The day's (live, or nothing of it shown).
-    tap(id) {
+    tap(id, at = null) {
       if (!mine()) return false;
+      if (letGo) { clearTimeout(letGo); letGo = null; if (!id) return true; }   // (the second tap of a double tap: a zoom)
+      if (!id && stack()?.pinching) return true;   // (a tap the phone made of a pinch's lifting finger: nothing let go)
       if (id) { pick(id); return true; }
+      if (view.picked && byPicked(at)) { if (!map.following) follow(view.picked); return true; }
       if (view.stationShown) { view.hideStation(); return true; }   // (the station's bubble first: the train stays)
-      if (view.bubbleShown) { unpick(); return true; }
+      if (view.bubbleShown) { letGo = setTimeout(() => { letGo = null; unpick(); }, DOUBLE_MS); return true; }
       return false;
     },
     // A station tapped at an earlier moment: its bubble (src/day-view.js station), not its page. false: live.

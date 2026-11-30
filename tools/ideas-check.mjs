@@ -498,38 +498,16 @@ try {
     await p.close();
   }
 
-  // ---- 8. The shop window, the phone on its side ----
+  // ---- 8. The shop window: PAUSED since 2026-11-30 (Max: "Pause and remove from settings the 'skyltfönster läge'"; TODO
+  // 94): on its side and untouched it does not start, even asked for in the address, and Settings has no row for it.
+  // (Its checks before the pause: git log -S"pretendIdle" here.)
   if (part('shop')) {
     const p = await waitForMap(browser, { ...hash, shop: 'true', slider: '1', size: { ...PHONE, width: 843, height: 393 } });
     await toRest(p);
     await p.evaluate(() => window.__ideas.shop.pretendIdle());
-    ok(await until(p, () => window.__ideas.shop.running && document.documentElement.classList.contains('shop'), 6000), 'on its side and untouched: the shop window starts, the buttons fade');
     await sleep(4500);
-    // (the scale slider stayed on 2026-11-23)
-    const shown = await p.evaluate(() => ['#sheet', '.scale', '#status', '.maplibregl-ctrl-bottom-right'].filter(s => { const e = document.querySelector(s); return e && e.getClientRects().length > 0 && Number(getComputedStyle(e).opacity) > 0.05; }));
-    ok(shown.length === 0, `everything pressable faded, the scale slider too${shown.length ? ` (still showing: ${shown.join(', ')})` : ''}`);
-    const words = await p.evaluate(() => window.__ideas.shop.line);
-    ok(/Fastest|Most late|Disruption|meet|live/.test(words), `its line: "${words}"`);
-    await shot(p, '14-shop-window');
-    await p.mouse.click(400, 200);
-    await sleep(400);
-    ok(await p.evaluate(() => !window.__ideas.shop.running && !document.documentElement.classList.contains('shop') && window.__stack.top() === 'home'), 'a touch brings everything back (and opens nothing)');
-    // Off in Settings: it doesn't start.
-    await p.evaluate(() => window.__stack.open('page:settings'));
-    await sleep(500);
-    await p.evaluate(() => document.querySelector('[data-key="shopWindow"] [data-v="false"]').click());
-    await toRest(p);
-    await p.evaluate(() => window.__ideas.shop.pretendIdle());
-    await sleep(4500);
-    ok(await p.evaluate(() => !window.__ideas.shop.running), 'Settings → Shop window off: it does not start');
-    // Upright (a phone held normally): no.
-    await p.evaluate(() => document.querySelector('[data-key="shopWindow"] [data-v="true"]')?.click());
-    await p.setViewport(PHONE);
-    await p.evaluate(() => window.__ideas.shop.pretendIdle());
-    await sleep(4500);
-    // (this browser's battery says charging, as a computer without one does: then upright counts as on a charger)
-    const up = await p.evaluate(() => window.__ideas.shop.state());
-    ok(up.charging === true ? up.running : !up.running, `upright, ${up.charging === true ? 'the browser says charging: it starts (a phone on a charger)' : 'not charging: it does not start'}`);
+    ok(await p.evaluate(() => !window.__ideas.shop.running && !document.documentElement.classList.contains('shop')), 'the shop window paused: on its side and untouched, it does not start');
+    ok(!(await p.evaluate(() => Boolean(document.querySelector('#settings [data-key="shopWindow"]')))), 'no Shop window row in Settings');
     if (p.errors.length) ok(false, `page errors: ${p.errors.join(' | ')}`);
     await p.close();
   }

@@ -49,6 +49,18 @@ for (const pc of [false, true]) {
   await S.toRest(page); await sleep(1200);
   const two = await page.evaluate(() => [...document.querySelectorAll('#line .ln-pill')].map(p => `${p.dataset.ln}:${p.dataset.tone}`)), nTwo = await drawn();
   ok(ringed === 'some,late' && two.join() === 'filter-late-some:some,filter-late-late:late' && nTwo > nRed && nTwo < all, `yellow and red stack: ringed ${ringed}, pills ${JSON.stringify(two)}, drawn ${nRed} -> ${nTwo} (all ${all})`);
+  // ☰'s menu out: the pills go with the start chips, held where they stand, and come back with them (Max, 2026-11-30:
+  // "When filter is activated, the pill/s for that does not go away when menu is called. All should go away")
+  const lineLook = () => page.evaluate(() => { const l = document.getElementById('line'), s = getComputedStyle(l); return { o: Number(s.opacity), v: s.visibility, y: Math.round(l.getBoundingClientRect().top) }; });
+  // (back from Filter, which ☰ opened, the menu is out again on Home: shut first)
+  if (await page.evaluate(() => !document.getElementById('nav').hidden)) { await page.keyboard.press('Escape'); await sleep(900); }
+  const before = await lineLook();
+  await S.openMenu(page); await sleep(500);
+  const withMenu = await lineLook();
+  await page.click('#nav-button'); await sleep(900);
+  const after = await lineLook();
+  ok(before.o === 1 && withMenu.o === 0 && withMenu.v === 'hidden' && withMenu.y === before.y && after.o === 1 && after.v === 'visible' && after.y === before.y,
+    `the pills with ☰'s menu out: ${JSON.stringify(before)} -> ${JSON.stringify(withMenu)} -> ${JSON.stringify(after)} (gone in place, back wanted)`);
   await page.evaluate(() => document.querySelector('#line [data-ln="filter-late-some"] .line-x').click()); await sleep(1200);
   const redOnly = await page.evaluate(() => [...document.querySelectorAll('#line .ln-pill')].map(p => p.dataset.ln));
   ok(redOnly.join() === 'filter-late-late' && Math.abs((await drawn()) - nRed) <= 3, `× on the yellow: ${JSON.stringify(redOnly)}, drawn ${await drawn()} (red alone ${nRed})`);

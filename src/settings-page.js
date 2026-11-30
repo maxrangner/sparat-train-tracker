@@ -77,7 +77,7 @@ export function createSettingsPage(ctx) {
       stack.refreshBar();
     }
     if (key === 'allPlaces') panel.relabel();
-    if (key === 'motionSpeed' || key === 'morePill') markMotion();
+    if (key === 'motionSpeed') markMotion();
     if (key === 'disruptionsMap') map.showDisruptions();
     if (key === 'dayNight') { map.sunShow(); frame.invalidate(true); }   // (the sun's line, the glow and the lit windows)
     if (key === 'scaleSlider') map.sliderShow();

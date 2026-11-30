@@ -153,7 +153,12 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   let geo = sheetGeometry(true);   // the sheet's sizes (the top of this file); read again in measure()
   // (a computer: Rewind's bar inside the head while it is open, its height in --day-in: src/day.js)
   const dayIn = () => (isWide() ? parseFloat(document.documentElement.style.getPropertyValue('--day-in')) || 0 : 0);
-  const homeLow = () => geo.head + 2 * geo.barEdge + dayIn();    // Home at rest: the search bar, as much room above it as under it (and Rewind's bar)
+  // (a computer with Rewind open: Home and the chips' cards without the search box, Rewind's bar at the box's top as over
+  // a train's card, so going back in time from a card moves nothing (Max's PC, 2026-11-30: "scrubbing from live to past
+  // time brings back the search bar above, making the whole UI move. Should NOT happen. Rewind should hide search on both
+  // pc and phone"); src/css/day.css)
+  const noSearch = () => dayIn() > 0 && (sheet.dataset.page === 'home' || sheet.hasAttribute('data-root'));
+  const homeLow = () => (dayIn() > 0 ? 0 : geo.head) + 2 * geo.barEdge + dayIn();    // Home at rest: the search bar, as much room above it as under it (and Rewind's bar)
   const stack = [];          // [{ key, def, el, scroll, lvl }]
   const top = () => stack[stack.length - 1];
   let idx = 0, H = [homeLow(), 400, 800], fullMax = 800, preSearch = 0, ready = false;
@@ -224,7 +229,7 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   const grabEl = sheet.querySelector('.sh-grab'), grabH = () => (atHome() ? 0 : grabEl?.offsetHeight || geo.grab);
   // (with the search bar: 8 px more under it, so a scrolled page goes out of sight below it, not right at its edge;
   // src/css/sheet.css .sh-head's margin; Max, 2026-11-24 "Better just add the padding")
-  const headPx = () => (sheet.classList.contains('no-bar') ? dayIn() : geo.head + geo.barGap + dayIn() + (wide() && sheet.hasAttribute('data-root') ? geo.chipsRow : 0))
+  const headPx = () => (sheet.classList.contains('no-bar') ? dayIn() : (noSearch() ? 0 : geo.head) + geo.barGap + dayIn() + (wide() && sheet.hasAttribute('data-root') ? geo.chipsRow : 0))
     + grabH() + (wide() || atHome() ? geo.barEdge : 0);
   // A page whose content is still coming (its half() or low() null): where the sheet is now, at most half the screen
   // (from Home at full a loading card covered it all until its stops came), measured as half() is
@@ -537,12 +542,28 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     if (closing !== sheet.classList.contains('closing')) sheet.classList.toggle('closing', closing);
     return true;
   }
+  // Two fingers on the screen (a pinch): nothing closes a page meanwhile, nor PINCH_MS after the last finger lifts (Max's
+  // phone, 2026-11-30: a pinch "sometimes totally dismissed the card, that should also not happen"; it may make a train's
+  // card small, his 29 Nov rule). Not reproduced in the test browser, where a pinch only made the card small: a finger
+  // that landed on the card and moved with the pinch, or a tap the phone made of a lifting finger, closed it; both are
+  // held here (dragEnd, mapTap).
+  const PINCH_MS = 400;
+  let pinchUntil = 0;
+  const pinching = () => performance.now() < pinchUntil;
+  document.addEventListener('touchstart', (e) => { if (e.touches.length >= 2) pinchUntil = Infinity; }, { capture: true, passive: true });
+  for (const type of ['touchend', 'touchcancel']) document.addEventListener(type, (e) => { if (pinchUntil === Infinity && !e.touches.length) pinchUntil = performance.now() + PINCH_MS; }, { capture: true, passive: true });
   function dragEnd() {
     const d = drag;
     drag = null; touching = false;
     if (!d || !d.moved) return;
     eatUntil = performance.now() + 150;
     const h = d.h ?? d.h0;
+    // (in a pinch: the nearest height, never closed)
+    if (pinching()) {
+      sheet.classList.remove('closing');
+      let near = 0; H.forEach((x, i) => { if (Math.abs(x - h) < Math.abs(H[near] - h)) near = i; });
+      setIndex(near); return;
+    }
     // A page pulled or flicked away: Home as it was (its height and its place in the list; Max, 2026-11-23: going into a
     // page from Home and back 'should not dismiss the location'); a map tap still leaves Home at rest (R1).
     if (sheet.classList.contains('closing')) { backTo(0); return; }
@@ -995,6 +1016,7 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   // A tap on the map's empty ground (R1 at the top): what is small closes, then the sheet goes down to the page's
   // lowest height, or, already there, every page closes. Returns what it did: 'down', 'home' or null (Home at rest).
   function mapTap() {
+    if (pinching()) return null;   // (a pinch: nothing closes; dragEnd)
     if (srch) { closeSearch(); setIndex(0); return 'down'; }
     const pg = top();
     pg.def.dismiss?.();
@@ -1227,7 +1249,7 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     onSearch(fn) { onSearch = fn; },
     pageEl: key => stack.find(p => p.key === key)?.el ?? null,
     pageDef: key => stack.find(p => p.key === key)?.def ?? null,
-    mapTap, reveal, unreveal, freeze, requestFull, releaseFull,
+    mapTap, get pinching() { return pinching(); }, reveal, unreveal, freeze, requestFull, releaseFull,
     guard,   // (something outside the stack opened: the browser's back is ours until it is stepped back from)
   };
   return api;

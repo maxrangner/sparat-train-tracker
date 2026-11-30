@@ -168,6 +168,10 @@ const SCENES = [
   { name: 'menu open', setup: toRest, act: p => p.click('#nav-button') },
   { name: 'menu close by its button', setup: async (p) => { await toRest(p); await openMenu(p); }, act: p => p.click('#nav-button') },
   { name: 'menu close by the map', setup: async (p) => { await toRest(p); await openMenu(p); }, act: clickMap },
+  // (a lateness filter lit: its pill goes with the chips as the menu comes, and comes back with them; a phone's map buttons
+  // too; Max, 2026-11-30: "the pill/s for that does not go away when menu is called")
+  { name: 'menu open with a filter', setup: async (p) => { await lateFilter(p); await toRest(p); }, act: p => p.click('#nav-button'), ms: 900 },
+  { name: 'menu close with a filter', setup: async (p) => { await lateFilter(p); await toRest(p); await openMenu(p); }, act: p => p.click('#nav-button'), ms: 900 },
   // (a map tap leaves Settings for Home at rest: the menu stays shut; it slid out again; the code review of 2026-11-28)
   { name: 'settings → map click', setup: async (p) => { await openFromMenu(p, 'settings'); await sleep(800); }, act: clickMap, ms: 1500 },
   { name: 'menu → filter', setup: async (p) => { await toRest(p); await openMenu(p); }, act: p => p.click('#open-filter'), ms: 1300 },
@@ -248,6 +252,23 @@ const SCENES = [
     act: async (p) => { const r = await p.evaluate(() => { const b = document.querySelector('#day .day-mini-track').getBoundingClientRect(), s = window.__day.state(); return { l: b.left, w: b.width, y: b.top + 2, at: (s.T - s.start) / (s.edge - s.start) }; }); await fingerDrag(p, { x: r.l + r.at * r.w, y: r.y }, { x: r.l + r.w * 0.2, y: r.y }, { steps: 20, stepMs: 30 }); }, ms: 1500 },
   { name: 'rewind scrub', files: true, setup: async (p) => { await dayOpen(p); },
     act: async (p) => { const r = await p.evaluate(() => { const b = document.querySelector('#day .day-track').getBoundingClientRect(); return { l: b.left, w: b.width, y: b.top + b.height / 2 }; }); await fingerDrag(p, { x: r.l + r.w - 3, y: r.y }, { x: r.l + r.w * 0.6, y: r.y }, { steps: 20, stepMs: 30 }); }, ms: 1800 },
+  // (a chip's page open at live, then a finger back in time on the bar: nothing moves from under the finger; on a phone
+  // the page closes and the bar takes the sheet's place as the finger lifts; on a computer the bar stays at the box's top,
+  // no search box; Max, 2026-11-30: "scrubbing from live to past time brings back the search bar above, making the whole
+  // UI move")
+  { name: 'rewind scrub from a page', files: true, setup: async (p) => { await dayOpen(p); await p.evaluate(() => { window.__day.live(); window.__stack.open('stats', { go: true }); }); await sleep(1200); await p.evaluate(() => window.__stack.setLevel(1)); await sleep(1000); },
+    act: async (p) => { const r = await p.evaluate(() => { const b = document.querySelector('#day .day-track').getBoundingClientRect(); return { l: b.left, w: b.width, y: b.top + b.height / 2 }; }); await fingerDrag(p, { x: r.l + r.w - 3, y: r.y }, { x: r.l + r.w * 0.6, y: r.y }, { steps: 20, stepMs: 30 }); }, ms: 2200, frames: 70 },
+  { name: 'rewind play from a page', files: true, setup: async (p) => { await dayOpen(p); await p.evaluate(() => { window.__day.live(); window.__stack.open('stats', { go: true }); }); await sleep(1200); await p.evaluate(() => window.__stack.setLevel(1)); await sleep(1000); },
+    act: p => playClick(p), ms: 1400, frames: 50 },
+  // (a phone with Rewind open at Home: a chip's page shows instead of the bar, the bar back as it closes; Max's phone,
+  // 2026-11-30: "pressing statistics or the outer pills shows the rewind bar on top. They should display instead of the
+  // rewind bar, then appear again when they are dismissed")
+  { name: 'rewind chip saved open', files: true, setup: async (p) => { await dayOpen(p); await p.evaluate(() => window.__day.live()); await sleep(800); },
+    act: p => fingerTap(p, '#chips [data-chip="saved"]'), ms: 1200, frames: 60 },
+  { name: 'rewind chip stats open', files: true, setup: async (p) => { await dayOpen(p); await p.evaluate(() => window.__day.live()); await sleep(800); },
+    act: p => fingerTap(p, '#chips [data-chip="stats"]'), ms: 1200, frames: 60 },
+  { name: 'rewind chip saved close', files: true, setup: async (p) => { await dayOpen(p); await p.evaluate(() => window.__day.live()); await sleep(600); await fingerTap(p, '#chips [data-chip="saved"]'); await sleep(1500); },
+    act: p => p.keyboard.press('Escape'), ms: 1200, frames: 60 },
   { name: 'rewind pause', files: true, setup: async (p) => { await dayBack(p); await playClick(p); await sleep(800); }, act: p => playClick(p), ms: 900 },
   { name: 'rewind follow', files: true, setup: async (p) => { await dayBack(p); p.__dayTrain = await dayTrain(p); }, act: async (p) => { if (p.__dayTrain) await p.mouse.click(p.__dayTrain.x, p.__dayTrain.y); }, ms: 1800 },
   { name: 'rewind follow playing', files: true, setup: async (p) => { await dayPicked(p); await speedTo(p, 2); }, act: p => playClick(p), ms: 1800 },
@@ -286,6 +307,16 @@ const SCENES = [
   { name: 'rewind live tap station', files: true, setup: async (p) => { await dayOpen(p); await p.evaluate(() => { window.__day.live(); window.__map.jumpTo({ center: [18.058, 59.33], zoom: 13 }); }); await sleep(1200);
     p.__st = await p.evaluate(() => { const f = window.__map.queryRenderedFeatures({ layers: ['station-dots'] })[0]; return f && window.__map.project(f.geometry.coordinates); }); },
     act: async (p) => { if (p.__st) await p.touchscreen.tap(p.__st.x, p.__st.y); }, ms: 1200 },
+  // (at live with the bar open, one group tapped, then another far from it: the second bubble by its group from its first
+  // frame; Max's phone, 2026-11-30: it opened where the last one had been)
+  { name: 'rewind live tap group', files: true, setup: async (p) => { await dayOpen(p); await p.evaluate(() => { window.__day.live(); window.__map.jumpTo({ center: [18.06, 59.33], zoom: 10 }); }); await sleep(1500);
+    const gs = await p.evaluate(() => window.__map.queryRenderedFeatures({ layers: ['train-labels'] }).filter(f => f.properties.point_count > 1)
+      .map(f => window.__map.project(f.geometry.coordinates)).filter(q => q.x > 40 && q.x < innerWidth - 40 && q.y > 80 && q.y < innerHeight * 0.7).map(q => ({ x: q.x, y: q.y })));
+    let pair = null;
+    for (const a of gs) for (const b of gs) if (!pair || Math.hypot(a.x - b.x, a.y - b.y) > Math.hypot(pair[0].x - pair[1].x, pair[0].y - pair[1].y)) pair = [a, b];
+    p.__groups = pair;
+    if (pair) { await p.mouse.click(pair[0].x, pair[0].y); await sleep(800); } },
+    act: async (p) => { if (p.__groups) await p.mouse.click(p.__groups[1].x, p.__groups[1].y); }, ms: 1000 },
   // (trails on, playing, then paused: they draw back into their trains in 4 s; Max, 2026-11-29: "Rewind trails should fade
   // with time. Now they seem to stay when stopped")
   { name: 'rewind trails pause', files: true, setup: async (p) => { await dayBack(p); await p.evaluate(() => { window.__map.jumpTo({ zoom: 10 }); }); await speedTo(p, 3);
