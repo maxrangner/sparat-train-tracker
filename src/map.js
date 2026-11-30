@@ -1611,7 +1611,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   }
   // Flights the page starts itself (to a station, a whole route): left alone, like a drag and its fling.
   let flying = false;
-  // Holding on: every change of the camera (a wheel or pinch zoom, a turn, the + and − buttons, the zoom slider,
+  // Holding on: every change of the camera (a wheel zoom, a turn, the + and − buttons, the zoom slider,
   // the arrow keys) is corrected before it is drawn so the followed train stays exactly on its focus. (Zooms and
   // turns go round the screen's middle, not the focus; this puts the train back in the same frame.)
   // MapLibre's own hook for this (set only while following): it is handed each camera about to be drawn.
@@ -1628,12 +1628,14 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     return holding() ? { center: centreHolding(following.place, following.focus, next) } : {};
   };
   const landed = () => { flying = false; chase = null; };
-  // While following, a zoom (wheel or pinch) zooms around the train rather than around the fingers.
+  // While following, the wheel zooms around the train rather than around the pointer. A two-finger pinch always zooms
+  // around the fingers and moves with them, and re-frames the followed train like a drag (below; Max, 2026-11-30:
+  // "Before the pinch and zoom behavior was that it zoomed relative to where you put your fingers. Also you could pan
+  // while in this mode", and yes to keeping the follow; until then the pinch zoomed around the train too).
   function zoomAroundCenter(on) {
     // The wheel's enable() does nothing when it is already on (so the option was never taken): off first.
     map.scrollZoom.disable();
     map.scrollZoom.enable(on ? { around: 'center' } : undefined);
-    map.touchZoomRotate.enable(on ? { around: 'center' } : undefined);
   }
   // The right mouse button's turning: round the pointer, or while following round the screen's middle (the camera
   // update hook keeps the train on its focus, so it turns round the train).
@@ -1665,6 +1667,9 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   const SETTLE_MAX_MS = 700;
   let dragged = false;
   map.on('dragstart', () => { dragged = true; });
+  // A pinch or two-finger turn counts as a drag: the camera leaves the train to the fingers, and where it is when they
+  // lift becomes its spot. (Two fingers down: a double tap's zoom, one finger, still zooms around the train.)
+  for (const type of ['zoomstart', 'rotatestart']) map.on(type, (e) => { if (e.originalEvent && pointers.size > 1) dragged = true; });
   // A mouse press on the map always moves the map: a text selection left on the page is cleared first (a press on
   // selected content dragged the selection as a ghost picture instead; Max's PC, 2026-11-23), and the browser's own
   // drag of a picture or link never starts there.
@@ -2067,9 +2072,9 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       if (!p) return stopFollowing();
       following.place = p;
       if (flying && !map.isMoving()) landed();   // a flight that ended without a moveend
-      // A drag (one finger or the mouse moving the map), its fling and the page's own flights are left alone. A zoom
-      // or turn in progress (a wheel, a pinch, the compass, the + and − buttons) isn't stopped: the camera keeps on
-      // the train during it.
+      // A drag (one finger or the mouse moving the map) or a pinch, its fling and the page's own flights are left
+      // alone. A zoom or turn in progress (a wheel, the compass, the + and − buttons) isn't stopped: the camera keeps
+      // on the train during it.
       if (dragged || flying || (map.dragPan.isActive() && pointers.size < 2)) { following.locked = false; following.glide = null; return; }
       const busy = pointers.size > 0 || map.isMoving();
       const moveTo = (centre) => {

@@ -298,10 +298,15 @@ try {
   await page.evaluate(() => window.__stack.whenSettled());
   // (and until the buttons' height has caught up: on a busy PC the chips' room came a moment after the sheet stood, the
   // round's check of 2026-11-30: 120 px for a 72 px sheet; alone it never did)
-  await until(page, () => getComputedStyle(document.documentElement).getPropertyValue('--sheet-h').trim() === `${Math.round(innerHeight - document.getElementById('sheet').getBoundingClientRect().top)}px`, 3000);
-  const h = await page.evaluate(() => { const s = getComputedStyle(document.documentElement);
-    return [s.getPropertyValue('--sheet-h').trim(), `${Math.round(innerHeight - document.getElementById('sheet').getBoundingClientRect().top)}px`, window.__stack.top()]; });
-  state(h[0] === h[1], `the map's buttons at ${h[0]}, the sheet (${h[2]}) ${h[1]} tall`);
+  // (back on Home the buttons stand over the start's chips, not on the sheet's edge: the sheet and the chips' room,
+  // src/stack.js above; the check of 2026-11-30 before main came back to Home here, 120 px for a 72 px sheet and 48 px of
+  // chips, and failed on a right value)
+  const want = () => { const s = getComputedStyle(document.documentElement), home = window.__stack.top() === 'home';
+    return `${Math.round(innerHeight - document.getElementById('sheet').getBoundingClientRect().top + (home ? parseFloat(s.getPropertyValue('--chips-h')) || 0 : 0))}px`; };
+  await until(page, `(${want})() === getComputedStyle(document.documentElement).getPropertyValue('--sheet-h').trim()`, 3000);
+  const h = await page.evaluate(w => { const s = getComputedStyle(document.documentElement);
+    return [s.getPropertyValue('--sheet-h').trim(), eval(`(${w})()`), window.__stack.top(), s.getPropertyValue('--chips-h').trim()]; }, String(want));
+  state(h[0] === h[1], `the map's buttons at ${h[0]}, the sheet (${h[2]}) and its chips (${h[3]}) ${h[1]} tall`);
   state(!page.errors.length, `page errors: ${page.errors.slice(0, 3).join(' | ')}`);
 } finally {
   await browser.close();

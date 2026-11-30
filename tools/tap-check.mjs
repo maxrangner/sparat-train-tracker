@@ -422,13 +422,21 @@ try {
       if (dev === 'phone') {
         const cdp = await p.createCDPSession(), t = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y, id]) => ({ x, y, id })) });
         // (one finger lands, then the other, they spread, one lifts and the other stays a while: a hand's pinch)
+        // (and it zooms around the fingers, which move the map with them, a followed train too; Max, 2026-11-30: "it
+        // zoomed relative to where you put your fingers. Also you could pan while in this mode"; it zoomed around the
+        // train before: the map's point under the fingers ended 816 px away)
+        const under = await p.evaluate(q => window.__map.unproject([q.x, q.y]), pg);
         await t('touchStart', [[pg.x - 15, pg.y, 1]]); await sleep(80);
         await t('touchStart', [[pg.x - 15, pg.y, 1], [pg.x + 15, pg.y, 2]]);
-        for (let i = 1; i <= 8; i++) { await t('touchMove', [[pg.x - 15 - 8 * i, pg.y, 1], [pg.x + 15 + 8 * i, pg.y, 2]]); await sleep(16); }
-        await t('touchEnd', [[pg.x + 79, pg.y, 2]]); await sleep(300); await t('touchEnd', []);
+        for (let i = 1; i <= 8; i++) { await t('touchMove', [[pg.x - 15 - 8 * i + 3 * i, pg.y + 2 * i, 1], [pg.x + 15 + 8 * i + 3 * i, pg.y + 2 * i, 2]]); await sleep(16); }
+        // (read once the map has drawn the last move: on a busy PC, read at once, it was a frame behind, 4 px; the check
+        // of 2026-11-30 before main)
+        const at = await p.evaluate(ll => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => r(window.__map.project(ll)), 60)))), under), off = Math.round(Math.hypot(at.x - pg.x - 24, at.y - pg.y - 16));
+        await t('touchEnd', [[pg.x + 103, pg.y + 16, 2]]); await sleep(300); await t('touchEnd', []);
         await sleep(900);
         const d2 = await state();
         ok(d2.top.startsWith('train:'), `${dev} R1g: a two-finger pinch: ${say(d2)} (want the card open, small allowed)`);
+        ok(off <= 3, `${dev} R1g: the pinch zooms around the fingers and moves with them: the map's point under them is ${off} px from them (want at most 3)`);
       }
       p.errors.splice(e0, Infinity, ...p.errors.slice(e0).filter(m => !/Ignored attempt to cancel a touchmove/.test(m)));
       await toRest(p);

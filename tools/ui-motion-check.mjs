@@ -103,14 +103,31 @@ try {
     const a = pts.findIndex(([, o], i) => i > 0 && o !== pts[0][1]), z = pts.findIndex(([, o], i) => i > a && (o === 0 || o === 1) && o !== pts[0][1]);
     return a < 1 || z < 0 ? null : pts.slice(a - 1, z + 1);
   };
-  const at = (seg, share) => { const t0 = seg[0][0], t1 = seg.at(-1)[0], t = t0 + share * (t1 - t0); const k = seg.findIndex(([x]) => x >= t); if (k <= 0) return seg[0][1]; const [xa, ya] = seg[k - 1], [xb, yb] = seg[k]; return ya + (yb - ya) * (t - xa) / Math.max(1, xb - xa); };
-  const outRec = fadeOf(); await page.click('#nav-button'); const fout = between(await outRec);
-  await sleep(300);
-  const inRec = fadeOf(); await page.click('#nav-button'); const fin = between(await inRec);
+  // (d0, d1: how much later it really started and earlier it really ended than the frames seen: up to one frame each)
+  const at = (seg, share, d0 = 0, d1 = 0) => { const t0 = seg[0][0] + d0, t1 = seg.at(-1)[0] - d1, t = t0 + share * (t1 - t0); const k = seg.findIndex(([x]) => x >= t); if (k <= 0) return seg[0][1]; const [xa, ya] = seg[k - 1], [xb, yb] = seg[k]; return ya + (yb - ya) * (t - xa) / Math.max(1, xb - xa); };
+  // (a fade drawn in too few frames, a busy PC, can't be compared point by point: measured again, at most 3 times; the
+  // check of 2026-11-30 before main, four checks at once: 0.20 apart, alone it passes)
+  let fout = null, fin = null;
+  for (let k = 0; k < 3; k++) {
+    if (k) await sleep(1000);
+    const outRec = fadeOf(); await page.click('#nav-button'); fout = between(await outRec);
+    await sleep(300);
+    const inRec = fadeOf(); await page.click('#nav-button'); fin = between(await inRec);
+    if (fout && fin && fout.length >= 8 && fin.length >= 8) break;
+  }
+  if (fout && fin && (fout.length < 8 || fin.length < 8)) notes.push(`the start chips' fades drawn in ${fout.length} and ${fin.length} frames (a busy PC): compared anyway`);
   if (fout && fin) {
-    const diffs = [0.2, 0.35, 0.5, 0.65, 0.8].map(s => Math.abs(at(fin, s) - at(fout, 1 - s)));   // (backwards: in at s is out at 1 - s; "ease" both ways is 0.27 apart at 0.2)
+    // (backwards: in at s is out at 1 - s. A fade's start and end are seen only to the frame, 16-30 ms of its 180 here,
+    // which alone put the right curves up to 0.20 apart (the check of 2026-11-30 before main, twice); so each end may lie
+    // anywhere in its frame, the closest fit counts. Simulated (docs/fade-sim.mjs, 400 runs each): the right curves then
+    // at most 0.05 apart at 16-33 ms frames, "ease" both ways (the wrong one) at least 0.09; want 0.08)
+    const ends = seg => [[0, (seg[1][0] - seg[0][0]) / 2, seg[1][0] - seg[0][0]], [0, (seg.at(-1)[0] - seg.at(-2)[0]) / 2, seg.at(-1)[0] - seg.at(-2)[0]]];
+    const [i0, i1] = ends(fin), [o0, o1] = ends(fout);
+    let apart = Infinity;
+    for (const a0 of i0) for (const a1 of i1) for (const b0 of o0) for (const b1 of o1)
+      apart = Math.min(apart, Math.max(...[0.2, 0.35, 0.5, 0.65, 0.8].map(s => Math.abs(at(fin, s, a0, a1) - at(fout, 1 - s, b0, b1)))));
     const ms = seg => Math.round(seg.at(-1)[0] - seg[0][0]);
-    check(Math.max(...diffs) <= 0.15 && Math.abs(ms(fin) - ms(fout)) <= 60, `the start chips fade back in as they faded out (${ms(fout)} ms out, ${ms(fin)} ms in; the curves apart by at most ${Math.max(...diffs).toFixed(2)}, want 0.15)`);
+    check(apart <= 0.08 && Math.abs(ms(fin) - ms(fout)) <= 60, `the start chips fade back in as they faded out (${ms(fout)} ms out, ${ms(fin)} ms in; the curves apart by at most ${apart.toFixed(2)}, want 0.08)`);
     // (and the fade in starts as the menu starts sliding away, not after it: Max, 2026-11-29, "have the pills start
     // fading in at the same time as menu is sliding away"; it waited for the slide's 260 ms until then)
     check(fin[0][0] <= 150, `the start chips start fading in ${Math.round(fin[0][0])} ms after ☰ is tapped to shut the menu (want 150 at most: with the menu's slide)`);
