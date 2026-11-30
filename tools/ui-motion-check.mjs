@@ -104,9 +104,17 @@ try {
     return a < 1 || z < 0 ? null : pts.slice(a - 1, z + 1);
   };
   const at = (seg, share) => { const t0 = seg[0][0], t1 = seg.at(-1)[0], t = t0 + share * (t1 - t0); const k = seg.findIndex(([x]) => x >= t); if (k <= 0) return seg[0][1]; const [xa, ya] = seg[k - 1], [xb, yb] = seg[k]; return ya + (yb - ya) * (t - xa) / Math.max(1, xb - xa); };
-  const outRec = fadeOf(); await page.click('#nav-button'); const fout = between(await outRec);
-  await sleep(300);
-  const inRec = fadeOf(); await page.click('#nav-button'); const fin = between(await inRec);
+  // (a fade drawn in too few frames, a busy PC, can't be compared point by point: measured again, at most 3 times; the
+  // check of 2026-11-30 before main, four checks at once: 0.20 apart, alone it passes)
+  let fout = null, fin = null;
+  for (let k = 0; k < 3; k++) {
+    if (k) await sleep(1000);
+    const outRec = fadeOf(); await page.click('#nav-button'); fout = between(await outRec);
+    await sleep(300);
+    const inRec = fadeOf(); await page.click('#nav-button'); fin = between(await inRec);
+    if (fout && fin && fout.length >= 8 && fin.length >= 8) break;
+  }
+  if (fout && fin && (fout.length < 8 || fin.length < 8)) notes.push(`the start chips' fades drawn in ${fout.length} and ${fin.length} frames (a busy PC): compared anyway`);
   if (fout && fin) {
     const diffs = [0.2, 0.35, 0.5, 0.65, 0.8].map(s => Math.abs(at(fin, s) - at(fout, 1 - s)));   // (backwards: in at s is out at 1 - s; "ease" both ways is 0.27 apart at 0.2)
     const ms = seg => Math.round(seg.at(-1)[0] - seg[0][0]);

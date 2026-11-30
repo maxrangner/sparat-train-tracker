@@ -429,7 +429,9 @@ try {
         await t('touchStart', [[pg.x - 15, pg.y, 1]]); await sleep(80);
         await t('touchStart', [[pg.x - 15, pg.y, 1], [pg.x + 15, pg.y, 2]]);
         for (let i = 1; i <= 8; i++) { await t('touchMove', [[pg.x - 15 - 8 * i + 3 * i, pg.y + 2 * i, 1], [pg.x + 15 + 8 * i + 3 * i, pg.y + 2 * i, 2]]); await sleep(16); }
-        const at = await p.evaluate(ll => window.__map.project(ll), under), off = Math.round(Math.hypot(at.x - pg.x - 24, at.y - pg.y - 16));
+        // (read once the map has drawn the last move: on a busy PC, read at once, it was a frame behind, 4 px; the check
+        // of 2026-11-30 before main)
+        const at = await p.evaluate(ll => new Promise(r => requestAnimationFrame(() => requestAnimationFrame(() => setTimeout(() => r(window.__map.project(ll)), 60)))), under), off = Math.round(Math.hypot(at.x - pg.x - 24, at.y - pg.y - 16));
         await t('touchEnd', [[pg.x + 103, pg.y + 16, 2]]); await sleep(300); await t('touchEnd', []);
         await sleep(900);
         const d2 = await state();
