@@ -12,7 +12,9 @@ import { label, lateClass } from './lateness.js';
 import { minutesText } from './tag.js';
 import { sunAt, altitude, HORIZON } from './sun.js';
 
-const DAY_MOVED_MS = 33;      // The day's moment moved: its trains drawn at most 30 times a second, and in every frame while
+const DAY_MOVED_MS = 0;       // The day's moment moved: its trains drawn in every frame (Max, 2026-11-30: "Most trains also
+                              // jitter when moving, at and above x60": at most 30 times a second they moved every second
+                              // frame, every fourth on a 120 Hz screen); before: at most 30 times a second, and in every frame while
                               // the camera follows a picked train (Max, 2026-11-28: "When following one train, other trains
                               // moving are often jittery": they stood still every other frame while the camera moved on)
 // (counted in frames, not ms since the last: at 60 Hz the frames come 16.7 ms apart, give or take, so "33 ms since" was met
