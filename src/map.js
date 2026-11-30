@@ -736,14 +736,16 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
         'text-overlap': 'never',
         // Under the train; where that is taken (a station's name, another label), above it or to a side, rather than
         // left out (Max, 2026-11-15: labels lost near Älvsjö).
-        'text-variable-anchor': ['top', 'bottom', 'left', 'right'],
+        // (since 2026-11-30 one side only, under the train, and of two that collide the lower train number always wins: each
+        // label looked again for a free side at every refresh and the map left out whichever collided, so labels jumped
+        // round their trains and came and went; Rewind's measured, then Max: live too, his answer B)
+        'text-variable-anchor': ['top'],
+        'symbol-sort-key': ['to-number', ['get', 'num'], 0],
         'text-radial-offset': 1.0,
       },
       paint: { 'text-color': ['case', ['has', 'point_count'], C.group, C.label], 'text-halo-color': C.halo, 'text-halo-width': 1.5,
         'text-opacity': ['case', ['==', ['get', 'stale'], true], 0.45, 1] },
     });
-    // (Rewind's steady labels kept through a new style: the look switched while it is open; pastLabels)
-    if (pastLabelsOn) { map.setLayoutProperty('train-labels', 'text-variable-anchor', ['top']); map.setLayoutProperty('train-labels', 'symbol-sort-key', ['to-number', ['get', 'num'], 0]); }
 
     // Close in, where the models show, the labels are page elements placed every frame (placeNearLabels, below).
 
@@ -1922,13 +1924,9 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     // and forth and jitter"): the trains move 60-600 times as fast and are sent 30 times a second, and each time every
     // label looked again for a free side of its train and the map left out whichever collided: ~100 labels a second came
     // or went at ×600 (tools/rewind-probe.mjs --labels). In Rewind each label keeps its side, under its train, and of two
-    // that collide the same one always wins (the lower train number); live as before.
-    pastLabels(on) {
-      if (!isReady || !map.getLayer('train-labels') || pastLabelsOn === on) return;
-      pastLabelsOn = on;
-      map.setLayoutProperty('train-labels', 'text-variable-anchor', on ? ['top'] : ['top', 'bottom', 'left', 'right']);
-      map.setLayoutProperty('train-labels', 'symbol-sort-key', on ? ['to-number', ['get', 'num'], 0] : undefined);
-    },
+    // that collide the same one always wins (the lower train number): the layer's own look since (train-labels). In Rewind
+    // its group source is also sent at most every PAST_LABELS_MS (setTrains); live sends far less often anyway.
+    pastLabels(on) { pastLabelsOn = on; },
     setTrains(geojson) {
       data.trains = geojson;
       nearProps = new globalThis.Map(geojson.features.map(f => [f.properties.id, f.properties]));   // the close-in labels' words
