@@ -168,6 +168,10 @@ const SCENES = [
   { name: 'menu open', setup: toRest, act: p => p.click('#nav-button') },
   { name: 'menu close by its button', setup: async (p) => { await toRest(p); await openMenu(p); }, act: p => p.click('#nav-button') },
   { name: 'menu close by the map', setup: async (p) => { await toRest(p); await openMenu(p); }, act: clickMap },
+  // (a lateness filter lit: its pill goes with the chips as the menu comes, and comes back with them; a phone's map buttons
+  // too; Max, 2026-11-30: "the pill/s for that does not go away when menu is called")
+  { name: 'menu open with a filter', setup: async (p) => { await lateFilter(p); await toRest(p); }, act: p => p.click('#nav-button'), ms: 900 },
+  { name: 'menu close with a filter', setup: async (p) => { await lateFilter(p); await toRest(p); await openMenu(p); }, act: p => p.click('#nav-button'), ms: 900 },
   // (a map tap leaves Settings for Home at rest: the menu stays shut; it slid out again; the code review of 2026-11-28)
   { name: 'settings → map click', setup: async (p) => { await openFromMenu(p, 'settings'); await sleep(800); }, act: clickMap, ms: 1500 },
   { name: 'menu → filter', setup: async (p) => { await toRest(p); await openMenu(p); }, act: p => p.click('#open-filter'), ms: 1300 },
