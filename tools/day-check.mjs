@@ -797,7 +797,15 @@ try {
   // where it was in every frame while the finger is down; the page closes as it lifts ----
   {
     await page.evaluate(() => { if (!window.__day.isOpen) document.getElementById('open-day')?.click(); window.__day.live(); }); await toRest(page); await sleep(800);
+    // (a chip's page instead of the bar (Max's phone, 2026-11-30: 'They should display instead of the rewind bar, then appear
+    // again when they are dismissed'): the bar hidden over Statistik, back as it closes)
     await page.evaluate(() => { window.__stack.open('stats', { go: true }); }); await sleep(1200);
+    const chipBar = await page.evaluate(() => getComputedStyle(document.getElementById('day')).visibility);
+    await page.keyboard.press('Escape'); await sleep(900);
+    const backBar = await page.evaluate(() => ({ v: getComputedStyle(document.getElementById('day')).visibility, o: getComputedStyle(document.getElementById('day')).opacity, top: window.__stack.top() }));
+    expect(chipBar === 'hidden' && backBar.v === 'visible' && backBar.o === '1' && backBar.top === 'home', `Statistik with Rewind open: the bar ${chipBar} (hidden wanted), closed: ${JSON.stringify(backBar)} (shown at Home wanted)`);
+    // (a page that still carries the bar: Settings at half)
+    await page.evaluate(() => { window.__stack.open('page:settings', { go: true }); }); await sleep(1200);
     await page.evaluate(() => window.__stack.setLevel(1)); await sleep(1000);
     const r = await page.evaluate(() => { const b = document.querySelector('#day .day-track').getBoundingClientRect(); return { l: b.left, w: b.width, y: b.top + b.height / 2 }; });
     await page.evaluate(() => { window.__tops = []; window.__topsOn = true; const f = () => { if (window.__day.pressed) window.__tops.push(Math.round(document.getElementById('day').getBoundingClientRect().top)); if (window.__topsOn) requestAnimationFrame(f); }; requestAnimationFrame(f); });   // (while the finger is down)
@@ -805,7 +813,7 @@ try {
     const held = await page.evaluate(() => { window.__topsOn = false; return { tops: [...new Set(window.__tops)], past: window.__day.past }; });
     await sleep(900);
     const after = await page.evaluate(() => window.__stack.top());
-    expect(held.past && held.tops.length === 1 && after === 'home', `a finger back in time over a page at half: the bar's top while held ${held.tops.join(' → ')} (one wanted), back in time ${held.past}, then ${after} (home wanted)`);
+    expect(held.past && held.tops.length === 1 && after === 'home', `a finger back in time over Settings at half: the bar's top while held ${held.tops.join(' → ')} (one wanted), back in time ${held.past}, then ${after} (home wanted)`);
     await page.evaluate(() => window.__day.live()); await sleep(800);
   }
 
