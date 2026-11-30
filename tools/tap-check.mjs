@@ -353,7 +353,9 @@ try {
       await sleep(600);
       // (folded first: open or folded is remembered on the device)
       if (await p.evaluate(() => document.querySelector('#panel .tv-box')?.classList.contains('open'))) { await p.evaluate(() => document.querySelector('#panel .tv-fold').click()); await sleep(500); }
-      // the messages' row at the bottom of what is shown
+      // the messages' row at the bottom of what is shown (once the card has drawn it: on a busy PC its notes came late and
+      // the row wasn't there yet, the round's check of 2026-11-30)
+      await until(p, () => Boolean(document.querySelector('#panel .tv-toggle')), 8000);
       const row = await p.evaluate(() => {
         const pg = document.querySelector('#panel').closest('.pg'), b = document.querySelector('#panel .tv-toggle');
         const view = pg.getBoundingClientRect(), shownBottom = Math.min(view.bottom, innerHeight);
