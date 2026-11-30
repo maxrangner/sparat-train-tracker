@@ -104,7 +104,8 @@ export function createTrainLayer({ getTrains, along = null, selection = null }) 
   // On the night side of the sun's line (src/sun.js; Settings → Day and night) a train's windows are lit: its own model
   // built once more with the windows in their own unlit, warm paint (train-kit.js lit). t.night comes from src/main.js.
   const NIGHT = '\0night';
-  const keyOf = t => (t.stale ? STALE : '') + (t.night && !t.stale ? NIGHT : '') + (t.brand ?? '');
+  // (ghost: Rewind's picked train that the filter hides, drawn in the same grey, see-through look; src/frame.js)
+  const keyOf = t => (t.stale || t.ghost ? STALE : '') + (t.night && !t.stale && !t.ghost ? NIGHT : '') + (t.brand ?? '');
   const templateFor = (key) => {
     if (!templates.has(key)) {
       const stale = key.startsWith(STALE), rest = stale ? key.slice(STALE.length) : key;

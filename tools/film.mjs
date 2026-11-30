@@ -226,6 +226,17 @@ const SCENES = [
   { name: 'rewind open with a filter', files: true, setup: async (p) => { await lateFilter(p); await dayShut(p); await toRest(p); await openMenu(p); },
     act: p => p.click('#open-day'), ms: 1500 },
   { name: 'rewind close with a filter', files: true, setup: async (p) => { await lateFilter(p); await dayShut(p); await dayBack(p); }, act: p => fingerTap(p, '#day .day-x'), ms: 1500 },
+  // (a picked train the filter hides, close in: its model grey and see-through, playing; it was not drawn at all, Max's
+  // phone, 2026-11-30: "Display the train model but as transparent and color less")
+  { name: 'rewind picked train under a filter', files: true, setup: async (p) => {
+    await lateFilter(p); await dayShut(p); await dayBack(p); await speedTo(p, 2);
+    const id = await p.evaluate(() => { const v = window.__day, shown = new Set((window.__last3d ?? []).map(t => t.id)), c = window.__map.getCenter();
+      const x = v.at(v.moment, () => true).filter(t => !shown.has(t.id) && (t.speed ?? 0) > 30)
+        .sort((a, b) => Math.hypot(a.lon - c.lng, a.lat - c.lat) - Math.hypot(b.lon - c.lng, b.lat - c.lat))[0];
+      if (!x) return null;
+      window.__map.jumpTo({ center: [x.lon, x.lat], zoom: 14.5 }); window.__dayPick(x.id); return x.id; });
+    if (!id) throw new Error('rewind picked train under a filter: no train the filter hides');
+    await sleep(2000); }, act: p => playClick(p), ms: 1500 },
   { name: 'rewind speed', files: true, setup: async (p) => { await dayBack(p); await speedTo(p, 1); await playClick(p); await sleep(800); await fingerTap(p, '#day .day-grab'); await sleep(600); }, act: p => speedTo(p, 4), ms: 1200 },
   // (the compact row while it plays: ⌃ brings the whole bar back, a finger drags its thin line through time; Max,
   // 2026-11-27: "Yes"; 2026-11-29: "no way to expand it again", the line didn't scrub)
