@@ -126,12 +126,18 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
         // rewind and at live, pressing a train and scrubbing back always loses the train")
         if (past) {
           const top = stack().top(), carded = !view.picked && top?.startsWith('train:') ? top.slice(6) : null;
-          stack().home(0);
-          if (view.picked) follow(view.picked);
-          // (once the moment's file is in: picked before, it had no place there and was dropped; still earlier, nothing
-          // picked meanwhile, no page opened)
-          else if (carded) view.whenReady(() => { if (view.past && !view.picked && stack().top() === 'home') pick(carded); });
-          else map.unfollow();
+          const back = () => {
+            if (!view.past) return;   // (live again before the finger lifted)
+            stack().home(0);
+            if (view.picked) follow(view.picked);
+            // (once the moment's file is in: picked before, it had no place there and was dropped; still earlier, nothing
+            // picked meanwhile, no page opened)
+            else if (carded) view.whenReady(() => { if (view.past && !view.picked && stack().top() === 'home') pick(carded); });
+            else map.unfollow();
+          };
+          // (a phone with a page open: it closes, and the bar takes the sheet's place, when the finger lifts off the bar,
+          // not from under it; a computer's bar stays where it is anyway: src/css/day.css)
+          if (!isWide() && stack().top() !== 'home') view.whenLetGo(back); else back();
         }
         else {
           if (picked) { map.unfollow(); map.select(null); }

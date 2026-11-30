@@ -153,7 +153,12 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   let geo = sheetGeometry(true);   // the sheet's sizes (the top of this file); read again in measure()
   // (a computer: Rewind's bar inside the head while it is open, its height in --day-in: src/day.js)
   const dayIn = () => (isWide() ? parseFloat(document.documentElement.style.getPropertyValue('--day-in')) || 0 : 0);
-  const homeLow = () => geo.head + 2 * geo.barEdge + dayIn();    // Home at rest: the search bar, as much room above it as under it (and Rewind's bar)
+  // (a computer with Rewind open: Home and the chips' cards without the search box, Rewind's bar at the box's top as over
+  // a train's card, so going back in time from a card moves nothing (Max's PC, 2026-11-30: "scrubbing from live to past
+  // time brings back the search bar above, making the whole UI move. Should NOT happen. Rewind should hide search on both
+  // pc and phone"); src/css/day.css)
+  const noSearch = () => dayIn() > 0 && (sheet.dataset.page === 'home' || sheet.hasAttribute('data-root'));
+  const homeLow = () => (dayIn() > 0 ? 0 : geo.head) + 2 * geo.barEdge + dayIn();    // Home at rest: the search bar, as much room above it as under it (and Rewind's bar)
   const stack = [];          // [{ key, def, el, scroll, lvl }]
   const top = () => stack[stack.length - 1];
   let idx = 0, H = [homeLow(), 400, 800], fullMax = 800, preSearch = 0, ready = false;
@@ -224,7 +229,7 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   const grabEl = sheet.querySelector('.sh-grab'), grabH = () => (atHome() ? 0 : grabEl?.offsetHeight || geo.grab);
   // (with the search bar: 8 px more under it, so a scrolled page goes out of sight below it, not right at its edge;
   // src/css/sheet.css .sh-head's margin; Max, 2026-11-24 "Better just add the padding")
-  const headPx = () => (sheet.classList.contains('no-bar') ? dayIn() : geo.head + geo.barGap + dayIn() + (wide() && sheet.hasAttribute('data-root') ? geo.chipsRow : 0))
+  const headPx = () => (sheet.classList.contains('no-bar') ? dayIn() : (noSearch() ? 0 : geo.head) + geo.barGap + dayIn() + (wide() && sheet.hasAttribute('data-root') ? geo.chipsRow : 0))
     + grabH() + (wide() || atHome() ? geo.barEdge : 0);
   // A page whose content is still coming (its half() or low() null): where the sheet is now, at most half the screen
   // (from Home at full a loading card covered it all until its stops came), measured as half() is
