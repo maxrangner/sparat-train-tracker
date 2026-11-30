@@ -321,7 +321,7 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
     const x = here ? s.dep ?? s.arr : s.arr ?? s.dep;
     if (x.actual) return { at: x.actual, kind: 'actual' };
     if (x.estimated) return { at: x.estimated, kind: 'est' };
-    if (settings.noEstimate === 'guess' && late > 0) return { at: x.planned + late * 60000, kind: 'guess' };
+    if (late > 0) return { at: x.planned + late * 60000, kind: 'guess' };
     return { at: x.planned, kind: 'planned' };
   }
 
