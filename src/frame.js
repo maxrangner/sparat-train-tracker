@@ -110,7 +110,7 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
     map.tick(ts);
     map.setSelectedPlace(one || null, one ? pastProps(one) : null);
     if (one) map.drawIfMoved(one);
-    view.placeBubble((...a) => map.labelAt(...a));
+    view.placeBubble();
     // (its last piece up to the train every frame, joined to the rest as one line: no seam where they meet)
     const trail = view.trail(), head = trail ? view.trailHead() : null;
     if (trail !== trailShown || head || headShown) {
@@ -165,7 +165,9 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
     const r = sel && reportOf(sel.id);
     map.setSelectedPlace(sel || null, r ? propsFor(r, sel) : null);
     route.tick(ts, pk ? null : sel);
-    if (pk) view.placeBubble((...a) => map.labelAt(...a));
+    // (and a group's or a station's bubble with the bar open at live: by its trains as they move, not only as the camera
+    // moves; found 2026-11-30 with Max's note of the group bubble)
+    if (pk || (view?.isOpen && (view.bubbleShown || view.stationShown))) view.placeBubble();
     // (drawn in this frame only when the open train moved a tenth of a pixel or more)
     if (sel) map.drawIfMoved(sel);
     requestAnimationFrame(frame);

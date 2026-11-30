@@ -160,6 +160,38 @@ try {
   }, GAP);
   expect(stripes >= 1, `the gap is not drawn striped on the ribbon (${stripes} colours)`);
 
+  // ---- A group's bubble by the group tapped, from its first frame (Max's phone, 2026-11-30: "In rewind when pressing a
+  // label 'n trains' the popup appears where ever the LAST popup appeared"): at live with the bar open, two groups far
+  // apart tapped in turn; the second's bubble by it in every frame after the tap (it stayed where the first had been, or
+  // at the top, until the map moved) ----
+  {
+    const view0 = await page.evaluate(() => ({ c: window.__map.getCenter(), z: window.__map.getZoom() }));
+    await page.evaluate(() => window.__map.jumpTo({ center: [18.06, 59.33], zoom: 10 }));
+    await sleep(1500);
+    const gs = await page.evaluate(() => window.__map.queryRenderedFeatures({ layers: ['train-labels'] }).filter(f => f.properties.point_count > 1)
+      .map(f => window.__map.project(f.geometry.coordinates)).filter(q => q.x > 40 && q.x < innerWidth - 40 && q.y > 80 && q.y < innerHeight * 0.7).map(q => ({ x: q.x, y: q.y })));
+    let pair = null;
+    for (const p of gs) for (const q of gs) if (!pair || Math.hypot(p.x - q.x, p.y - q.y) > Math.hypot(pair[0].x - pair[1].x, pair[0].y - pair[1].y)) pair = [p, q];
+    if (!pair || Math.hypot(pair[0].x - pair[1].x, pair[0].y - pair[1].y) < 100) notes.push(`the group bubble: no two groups 100 px apart at live over Stockholm (${gs.length} groups); not checked`);
+    else {
+      const [a, b] = pair;
+      await page.mouse.click(a.x, a.y);
+      await sleep(700);
+      await page.evaluate(() => { window.__seen = []; const t0 = performance.now(); const f = () => { const e = document.getElementById('day-bubble'), r = e.getBoundingClientRect();
+        window.__seen.push(e.hidden ? null : [r.left + r.width / 2, r.top, r.bottom]); if (performance.now() - t0 < 900) requestAnimationFrame(f); }; requestAnimationFrame(f); });
+      await page.mouse.click(b.x, b.y);
+      await sleep(1100);
+      const seen = await page.evaluate(() => window.__seen);
+      const by = s => s && Math.abs(s[0] - b.x) < 70 && (Math.abs(s[1] - b.y) < 80 || Math.abs(s[2] - b.y) < 80);
+      const from = seen.findIndex(by), away = from < 0 ? seen.length : seen.slice(from).filter(s => !by(s)).length;
+      expect(from >= 0 && from <= 3 && !away, `the second group's bubble: by it from frame ${from} (the tap's first frames wanted), ${away} frames away from it after`);
+      await page.keyboard.press('Escape');
+      await sleep(300);
+    }
+    await page.evaluate(v => window.__map.jumpTo({ center: v.c, zoom: v.z }), view0);
+    await sleep(600);
+  }
+
   // ---- Back in time: a drag on the ribbon ----
   const slot = slots[2], f = fileOf(slot);
   // a train with a point in the middle of that slot, moving
