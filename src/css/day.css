@@ -17,7 +17,10 @@
   /* (coming back: the fade out played backwards, as without Rewind; src/css/sheet.css #chips; a computer's too since
      2026-11-29) */
   .day-open:not(.sheet-high):not(.chips-off) #chips { transition: opacity .18s var(--ez-back), visibility 0s; }
-  .day-open #line { display: none; }
+  /* (Rewind open: only the filter's pills (a company, a lateness), above the bar; the filter hides Rewind's trains too,
+     and with its pill gone nothing said why (Max, 2026-11-29: "When in rewind the activated filter pill disappear"). The
+     others (a saved trip's next train, "You seem to be on …") are about now: not shown) */
+  .day-open #line .ln-pill:not([data-ln^="filter"]) { display: none; }
   .day-row { display: flex; align-items: center; gap: 6px; }
   .day-grow { flex: 1; }
   /* Play/pause, the speed slider (five stops: src/day-view.js SPEEDS) and its value */
@@ -76,6 +79,7 @@
      src/day-view.js placeBubble), where the train is along that side (--ax) */
   .day-bubble::after { content: ''; position: absolute; left: var(--ax, 50%); bottom: -5px; width: 10px; height: 10px; margin-left: -5px; background: var(--card); transform: rotate(45deg);
     box-shadow: 2px 2px 0 0 var(--accent); border-radius: 0 0 2px 0; }
+  .day-bubble.gliding::after { opacity: 0; }   /* (on its way round its train: src/label-glide.js) */
   .day-bubble.s-down::after { bottom: auto; top: -5px; box-shadow: -2px -2px 0 0 var(--accent); border-radius: 2px 0 0 0; }
   .day-bubble.s-right::after, .day-bubble.s-left::after { bottom: auto; top: 50%; margin: -5px 0 0; }
   .day-bubble.s-right::after { left: -5px; box-shadow: -2px 2px 0 0 var(--accent); border-radius: 0 0 0 2px; }
@@ -134,7 +138,7 @@
   .day-mini-track i { position: absolute; left: 0; top: 0; bottom: 0; width: var(--at, 0%); border-radius: 2px; background: var(--accent); }
   .day-mini-track b { position: absolute; top: 50%; left: var(--at, 0%); width: 16px; height: 16px; margin: -8px 0 0 -8px; border-radius: 50%; background: var(--card);
     border: 3px solid var(--accent); box-sizing: border-box; }
-  .day-snap :is(#day, #chips, #sheet, .maplibregl-ctrl-bottom-right, .scale, #credit) { transition: none !important; }
+  .day-snap :is(#day, #chips, #sheet, .maplibregl-ctrl-bottom-right, .scale, #credit, #line) { transition: none !important; }
   .day-compact :is(#sheet, #sheet-grip) { visibility: hidden; }
   /* The grab line on its top edge, a phone's (src/day-view.js): the sheet's dash (src/css/sheet.css .sh-grab), its reach
      the bar's whole width and 22 px high, over the bar's top padding */
@@ -159,6 +163,11 @@
     .day-bare:not(.day-compact) .maplibregl-map .maplibregl-ctrl-bottom-right { bottom: calc(var(--day-h, 0px) + var(--chips-h, 0px) + env(safe-area-inset-bottom, 0px)); }
     .day-bare:not(.day-compact) .scale { bottom: calc(var(--day-h, 0px) + var(--chips-h, 0px) + 74px + env(safe-area-inset-bottom, 0px)); }
     .day-bare:not(.day-compact) #credit { bottom: calc(var(--day-h, 0px) + var(--chips-h, 0px) + 10px + env(safe-area-inset-bottom, 0px)); }
+    /* (the filter's pill above the bar over the sheet; bare, on the chips over the bar, or on the bar alone while it
+       plays compact, the chips gone. A computer: under the sheet as ever, the bar is in it) */
+    .day-open:not(.sheet-high) #line { bottom: calc(var(--sheet-shown, 80px) + var(--day-h, 0px) + 10px + var(--chips-h, 0px)); }
+    .day-bare:not(.sheet-high) #line { bottom: calc(var(--day-h, 0px) + var(--chips-h, 0px) + 10px + env(safe-area-inset-bottom, 0px)); }
+    .day-compact:not(.sheet-high) #line { bottom: calc(var(--day-h, 0px) + 10px + env(safe-area-inset-bottom, 0px)); }
   }
 
   @media (prefers-reduced-motion: reduce) {

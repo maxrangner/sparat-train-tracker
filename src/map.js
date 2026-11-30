@@ -12,6 +12,7 @@ import { progressAlong } from './path.js';
 import { drawFlag, hasFlag, isAbroad } from './abroad.js';
 import { restyleBase, placeNames } from './map-look.js';
 import { reduceMotion } from './motion.js';
+import { glide, gliding } from './label-glide.js';
 import { isWide, sheetGeometry } from './layout.js';
 import { lateSet, tagSet, ACCENTS, DEFAULT_ACCENT, DISRUPTION, MAP, PAGE, STATION_SMALL } from './colours.js';
 import stationSizes from './big-stations.json';
@@ -1204,6 +1205,11 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     if (!hold.held || Math.abs(x - hold.held.x) > slack || Math.abs(y - hold.held.y) > slack) {
       hold.held = { x: Math.round(x * dpr) / dpr, y: Math.round(y * dpr) / dpr };
     }
+    // (to another side: its offset from the train glides there, src/label-glide.js; shown: where to draw it now. g:
+    // null when it is put afresh, hidden meanwhile or another train's)
+    hold.g ??= {};
+    const [gx, gy] = glide(hold.g, hold.side, [hold.held.x - p.x, hold.held.y - p.y], now);
+    hold.shown = gliding(hold.g) ? { x: p.x + gx, y: p.y + gy } : hold.held;
     return hold;
   }
   // How far from a train's point a label starts: from a 3D train's point, else clear of its ring (the selected train's
@@ -1226,11 +1232,14 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       if (selHold.side !== 'down') selLabel.classList.add(selHold.side);
     }
     // The outline drawn round the label, its ring 2 px out from it as before (the path 1 px out, its stroke 2 px).
-    const bgFor = `${w}|${h}|${selHold.side}`;
-    if (bgFor !== selBgFor) { selBgFor = bgFor; selBgPath.setAttribute('d', bubblePath(w + 2, h + 2, selHold.side)); }
-    const tf = `translate(${selHold.held.x}px, ${selHold.held.y}px)`;
+    // (no pointer while it glides round its train: it pointed the new way from the old place)
+    const moving = gliding(selHold.g), bgFor = `${w}|${h}|${moving ? 'none' : selHold.side}`;
+    if (bgFor !== selBgFor) { selBgFor = bgFor; selBgPath.setAttribute('d', bubblePath(w + 2, h + 2, moving ? 'none' : selHold.side)); }
+    const tf = `translate(${selHold.shown.x}px, ${selHold.shown.y}px)`;
     if (selLabel.style.transform !== tf) selLabel.style.transform = tf;
+    if (moving && !selGlideAsked) { selGlideAsked = true; requestAnimationFrame(() => { selGlideAsked = false; holdLabel(); }); }
   }
+  let selGlideAsked = false;
 
   // ---- Close in, the trains' labels ----
   // From the zoom where the models show, each train's label (company above number and lateness) and the "3 trains"
@@ -1280,10 +1289,11 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     const t = side === 'up' ? y - NAME_DY - (pill ? 3 : 0) - h : side === 'down' ? y + NAME_DOWN : y - h / 2;
     return { l, r: l + w, t, bt: t + h };
   };
-  const NAME_TF = { right: (x, y) => `translate(${(x + NAME_DX).toFixed(1)}px, ${y.toFixed(1)}px) translateY(-50%)`,
-    left: (x, y) => `translate(${(x - NAME_DX).toFixed(1)}px, ${y.toFixed(1)}px) translate(-100%, -50%)`,
-    up: (x, y) => `translate(${x.toFixed(1)}px, ${(y - NAME_DY).toFixed(1)}px) translate(-50%, -100%)`,
-    down: (x, y) => `translate(${x.toFixed(1)}px, ${(y + NAME_DOWN).toFixed(1)}px) translateX(-50%)` };
+  // A name's offset from its station at each side: pixels across and down, then how much of its own width and height it
+  // is moved back (right: its middle level with the station; left: its right end there; above: its bottom; below: its top)
+  const NAME_AT = { right: [NAME_DX, 0, 0, 50], left: [-NAME_DX, 0, 100, 50], up: [0, -NAME_DY, 50, 100], down: [0, NAME_DOWN, 50, 0] };
+  // (a name going to another side glides there, src/label-glide.js; placed again every frame meanwhile)
+  let namesGliding = false;
   // What the names were last placed for: the camera, the map's size, the stations and the open train's route. The
   // names were placed again after every drawing of the map, also when only a train had moved (every station in
   // Sweden projected each time; Codex's beta review point 9, 2026-11-19).
@@ -1291,14 +1301,17 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   function placeStationNames(W, H) {
     if (map.getZoom() < Math.max(11, modelZoom())) {
       if (nameEls.size) { namesBox.replaceChildren(); nameEls.clear(); }
+      namesGliding = false;
       namesFor = null;
       return;
     }
     const c = map.getCenter();
     const key = [c.lng, c.lat, map.getZoom(), map.getBearing(), map.getPitch(), W, H, routeSigs, data.stations, data['route-names'],
       settings.nameSide, settings.pillSide];
-    if (namesFor && key.every((v, i) => v === namesFor[i])) return;
+    if (namesFor && !namesGliding && key.every((v, i) => v === namesFor[i])) return;
     namesFor = key;
+    const now = performance.now();
+    let still = true;
     const placed = [], keep = new Set(), onRoute = new Set(routeSigs), smallNow = map.getZoom() < SMALL_UNTIL;
     const order = onRoute.size ? [...data['route-names'].features, ...data.stations.features.filter(f => !onRoute.has(f.properties.sig))] : data.stations.features;
     for (const f of order) {
@@ -1329,8 +1342,12 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       el.classList.toggle('pill', pill);
       el.classList.toggle('small', isSmall);
       el.classList.toggle('side', side !== 'up');   // (a pill sits 3 px higher only above its station: src/css/map.css)
-      el.style.transform = NAME_TF[side](q.x, q.y);
+      el._g ??= {};
+      const [ox, oy, px, py] = glide(el._g, side, NAME_AT[side], now);
+      if (gliding(el._g)) still = false;
+      el.style.transform = `translate(${(q.x + ox).toFixed(1)}px, ${(q.y + oy).toFixed(1)}px) translate(${(-px).toFixed(1)}%, ${(-py).toFixed(1)}%)`;
     }
+    namesGliding = !still;
     for (const [sig, el] of nameEls) if (!keep.has(sig)) { el.remove(); nameEls.delete(sig); }
     nameBoxes = placed;
   }
@@ -1422,9 +1439,11 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   }
   function placeNearLabels() {
     if (!isReady) return;
-    const { clientWidth: W, clientHeight: H } = box, pts = [];
+    const { clientWidth: W, clientHeight: H } = box, pts = [], now = performance.now();
+    let glidingNow = false;
     placeStationNames(W, H);
     if (map.getZoom() < modelZoom()) {
+      if (namesGliding) map.triggerRepaint();
       if (nearEls.size) { nearBox.replaceChildren(); nearEls.clear(); }
       return;
     }
@@ -1484,11 +1503,20 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       }
       const b = bubbleBox(side, x, y, w, h);
       bubbleBoxes.push({ l: b.l + BUBBLE_MARGIN, r: b.r - BUBBLE_MARGIN, t: b.t, b: b.b });
-      n.el.style.transform = side === 'down' || side === 'up' ? `translate(${x.toFixed(1)}px, ${b.t.toFixed(1)}px) translateX(-50%)`
-        : `translate(${(b.l + BUBBLE_MARGIN).toFixed(1)}px, ${b.t.toFixed(1)}px)`;
+      // (its offset from the train: left and top in pixels, and how much of its own width it is moved back (50 %
+      // centred under or over it); to another side these glide there, src/label-glide.js, its pointer hidden meanwhile)
+      n.g ??= {};
+      const across = side === 'down' || side === 'up';
+      const [ox, oy, pc] = glide(n.g, side, across ? [0, b.t - y, 50] : [b.l + BUBBLE_MARGIN - x, b.t - y, 0], now);
+      const moving = gliding(n.g);
+      if (moving) glidingNow = true;
+      if (moving !== n.el.classList.contains('gliding')) n.el.classList.toggle('gliding', moving);
+      n.el.style.transform = `translate(${(x + ox).toFixed(1)}px, ${(y + oy).toFixed(1)}px)${pc ? ` translateX(${(-pc).toFixed(1)}%)` : ''}`;
       }
     }
     parted = partedNow;
+    // (a label on its way round its train, or a name round its station: drawn again next frame, the map otherwise still)
+    if (glidingNow || namesGliding) map.triggerRepaint();
     // A bubble that goes fades out (round 4; it fades in by CSS), then is removed.
     for (const [key, n] of nearEls) if (!keep.has(key)) { n.el.classList.add('out'); setTimeout(() => n.el.remove(), 160); nearEls.delete(key); }
   }
@@ -2183,6 +2211,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     },
     // Ring the train with this id (null: none). Its dot and label are then drawn by the selection marker.
     async select(id) {
+      if (id !== selected) selHold.g = null;   // (another train's label: put, not glided from the last one's side)
       selected = id;
       drawnHeld = null;   // close in, the ring under the model comes or goes at the next drawing (setTrains)
       await ready;
@@ -2201,7 +2230,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       // Moved only when the train moved (the map moves it with the camera itself).
       const ll = selMarker.getLngLat();
       if (!selShown || ll.lng !== place.lon || ll.lat !== place.lat) selMarker.setLngLat([place.lon, place.lat]);
-      if (!selShown) { selMarker.addTo(map); selShown = true; map.getCanvasContainer().appendChild(selLabel); selLabel.hidden = false; selHold.held = null; map.on('move', holdLabel); }
+      if (!selShown) { selMarker.addTo(map); selShown = true; map.getCanvasContainer().appendChild(selLabel); selLabel.hidden = false; selHold.held = null; selHold.g = null; map.on('move', holdLabel); }
       // The same bubble as the others (company small above, the number, the minutes in their colour), ringed in the accent.
       const company = props.company && map.getZoom() >= modelZoom() ? props.company : '';
       const text = `${company}|${props.label}`;
@@ -2314,6 +2343,12 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     hoverMore(fn) { hoverMoreOf = fn; hoverId = null; },
     // fn() after every move of the camera, before the map draws it (a label kept with its train); -> stop
     onMove(fn) { map.on('move', fn); return () => map.off('move', fn); },   // (#map fills the window from its top left)
+    // fn() when a finger or the mouse starts moving the map: a drag, a pinch or a wheel's zoom, a turn, a tilt (the
+    // camera's own moves, a follow or a fly, carry no event of the hand and don't count)
+    onHandMove(fn) {
+      const go = (e) => { if (e.originalEvent) fn(); };
+      for (const type of ['dragstart', 'zoomstart', 'rotatestart', 'pitchstart']) map.on(type, go);
+    },
     get slider() { return slider; },
     sliderShow,
     // After a settings change (look, toys, zoom): our layers again, and for light/dark the other base map

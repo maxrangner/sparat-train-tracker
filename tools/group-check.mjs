@@ -126,7 +126,7 @@ try {
     const r = await rush.evaluate(() => {
       const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
       const names = [...document.querySelectorAll('.station-name')].map(n => n.getBoundingClientRect());
-      const bubbles = [...document.querySelectorAll('.near-label:not(.out)')].filter(b => !b.classList.contains('hover'));
+      const bubbles = [...document.querySelectorAll('.near-label:not(.out):not(.gliding)')].filter(b => !b.classList.contains('hover'));
       const boxes = bubbles.map(b => b.getBoundingClientRect()).filter(b => b.width > 0);
       let on = 0, n = 0;
       for (let a = 0; a < boxes.length; a++) for (let c = a + 1; c < boxes.length; c++) { n++; if (hit(boxes[a], boxes[c])) on++; }
@@ -147,7 +147,7 @@ try {
    for (let i = 0; i < 3; i++, await sleep(400)) {
     const r = await rush.evaluate(() => {
       const hit = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
-      const boxes = [...document.querySelectorAll('.near-label:not(.out)')].filter(b => !b.classList.contains('hover')).map(b => b.getBoundingClientRect()).filter(b => b.width > 0);
+      const boxes = [...document.querySelectorAll('.near-label:not(.out):not(.gliding)')].filter(b => !b.classList.contains('hover')).map(b => b.getBoundingClientRect()).filter(b => b.width > 0);
       let on = 0, n = 0;
       for (let a = 0; a < boxes.length; a++) for (let c = a + 1; c < boxes.length; c++) { n++; if (hit(boxes[a], boxes[c])) on++; }
       return { on, n };
@@ -161,6 +161,46 @@ try {
   await rush.evaluate(() => window.__map.jumpTo({ zoom: 15, center: [18.0585, 59.3308] })); await sleep(1500);
   const city = await rush.evaluate(() => { const ls = [...document.querySelectorAll('.near-label:not(.out)')]; return { groups: ls.filter(l => l.classList.contains('group')).length, own: ls.filter(l => !l.classList.contains('group')).length }; });
   expect(city.groups === 0 && city.own >= 2, `close in at Stockholm City (rush 07:01, zoom 15): ${city.own} bubbles of their own, ${city.groups} "N trains" (want 2+ and 0: room for both)`);
+  // (a label going to another side of its train glides there, never in one jump; Max, 2026-11-29: "Labels pop to their
+  // optimal location. Have them move smoothly into place". Zoomed out and in over Stockholm C, the glide 4 times
+  // slower (window.__glideSlow) so a busy PC's long frames don't count: at each side change the largest one-frame step
+  // of the label's offset from its train; a jump is 40-60 px)
+  // (on the evening rush of 17 Nov: there labels at Stockholm C change side as the zoom changes; the morning's don't)
+  const eve = await browser.newPage();
+  await eve.setViewport(PHONE);
+  eve.on('pageerror', e => rushErrors.push(e.message));
+  await eve.goto(address({ replay: CARD_HOUR, lang: 'sv', view: '14.2/59.331/18.058' }), { waitUntil: 'domcontentloaded' });
+  for (let t0 = Date.now(); Date.now() - t0 < 40000; await sleep(400)) {
+    if (await eve.evaluate(() => (window.__trains?.count ?? 0) > 0 && Boolean(window.__map?.getLayer('trains-3d'))).catch(() => false)) break;
+  }
+  await sleep(3000);
+  await eve.evaluate(() => { window.__glideSlow = 4; });
+  const glides = await eve.evaluate(() => new Promise((done) => {
+    const m = window.__map, t0 = performance.now(), was = new Map(), changes = [];
+    const sideOf = el => ['up', 'right', 'left'].find(x => el.classList.contains(x)) ?? 'down';
+    const f = () => {
+      const now = performance.now();
+      m.jumpTo({ zoom: 14.2 - 1.2 * Math.sin((now - t0) / 2200) });
+      const c = m.getCanvasContainer().getBoundingClientRect(), trains = window.__last3d ?? [];
+      for (const el of document.querySelectorAll('.near-label:not(.group):not(.out)')) {
+        const num = el.querySelector('b')?.textContent, tr = trains.find(t => String(window.__trains.get(t.id)?.number ?? '') === num);
+        if (!tr) continue;
+        const q = m.project([tr.lon, tr.lat]), r = el.getBoundingClientRect();
+        const off = { x: r.left + r.width / 2 - c.left - q.x, y: r.top + r.height / 2 - c.top - q.y }, side = sideOf(el), w = was.get(num);
+        if (w) {
+          const step = Math.hypot(off.x - w.off.x, off.y - w.off.y);
+          if (side !== w.side) changes.push({ num, at: now, max: step });
+          for (const ch of changes) if (ch.num === num && now - ch.at < 1200) ch.max = Math.max(ch.max, step);
+        }
+        was.set(num, { off, side });
+      }
+      if (now - t0 < 14000) requestAnimationFrame(f); else done(changes.map(ch => Math.round(ch.max)));
+    };
+    requestAnimationFrame(f);
+  }));
+  await eve.close();
+  if (!glides.length) notes.push('labels: no side change while zooming over Stockholm C (the glide not checked)');
+  else expect(Math.max(...glides) <= 25, `labels going to another side of their train (zooming over Stockholm C, the glide 4x slower): the largest one-frame steps ${glides.join(', ')} px (want 25 or less: a glide, not a jump)`);
   expect(!rushErrors.length, `page errors (rush):${rushErrors.slice(0, 3).join(' | ') || 'none'}`);
 } finally { await browser.close(); }
 

@@ -19,7 +19,7 @@
 // Not checkable here: a real finger's wobble, a phone's own tap handling (the test browser's taps are exact).
 // Run: PAGE=http://localhost:5182/ node tools/tap-check.mjs
 import { launch, CARD_HOUR, sleep, PHONE } from './lib/browser.mjs';
-import { waitForMap, until, toRest, setLevel, openSearch, openDisruptions, openChip, openFromMenu } from './lib/screen.mjs';
+import { waitForMap, until, toRest, setLevel, openSearch, openDisruptions, openChip, openFromMenu, fingerDrag } from './lib/screen.mjs';
 
 const PC = { width: 1500, height: 1000, deviceScaleFactor: 1 };
 const STEP_PX = 40;
@@ -276,7 +276,13 @@ try {
       await openChooser();
       const other = await loneTrain(await p.evaluate(() => window.__stack.top().slice(6)));
       if (other) {
-        await tap(other);
+        // (where it is now: the camera follows the open train, so the map moves under it; on a busy PC the time between
+        // finding it and the tap let the tap land on another train, 2450 for 280, the round check of 2026-11-29 night)
+        const now = await p.evaluate((id) => {
+          const f = window.__map.queryRenderedFeatures({ layers: ['train-dots'] }).find(g => g.properties.id === id);
+          return f && window.__map.project(f.geometry.coordinates);
+        }, other.id);
+        await tap(now ? { x: now.x, y: now.y } : other);
         const r3 = await state();
         ok(r3.top === `train:${other.id}` || Boolean(r3.top?.startsWith('pick:')), `${dev} R2: the chooser open, one tap on another train: ${say(r3)} (want its page at once)`);
       } else notes.push(`${dev} R2: no other lone train to tap (not checked)`);
@@ -371,6 +377,32 @@ try {
       await p.setViewport(size);
       await sleep(800);
     }
+    // ---- R1 (f): a train's card at half, a finger drags the map: a phone's card to its smallest, still open; a
+    // computer's as it was (Max's phone, 2026-11-29: "When train card is open and you interact with the map (not
+    // dismissing the card) it should compact to its smallest") ----
+    await toRest(p);
+    const tf = await openChooserTrain();
+    if (!tf) notes.push(`${dev} R1f: no train to open (not checked)`);
+    else {
+      await setLevel(p, 1);
+      const g0 = await state(), pt = await emptySpot();
+      if (!pt) notes.push(`${dev} R1f: no empty map to drag (not checked)`);
+      else {
+        const cam = await p.evaluate(() => ({ center: window.__map.getCenter(), zoom: window.__map.getZoom() })), e0 = p.errors.length;
+        await fingerDrag(p, pt, { x: pt.x - 90, y: pt.y + 30 });
+        await sleep(800);
+        // (the test browser's made-up finger: every drag on the map says this, on Home too (scratchpad drag-probe,
+        // 2026-11-29); only this drag's are dropped)
+        p.errors.splice(e0, Infinity, ...p.errors.slice(e0).filter(m => !/Ignored attempt to cancel a touchmove/.test(m)));
+        const g1 = await state(), want = dev === 'phone' ? 0 : 1;
+        ok(g0.level === 1 && g1.top === g0.top && g1.level === want, `${dev} R1f: a train's card at half, the map dragged: ${say(g0)} -> ${say(g1)} (want the card open at level ${want})`);
+        // (the view back where it was: the cases after it tap trains found there)
+        await toRest(p);
+        await p.evaluate(c => window.__map.jumpTo(c), cam);
+        await sleep(600);
+      }
+    }
+
     await toRest(p);
     if (p.errors.length) ok(false, `${dev} page errors: ${p.errors.slice(0, 3).join(' | ')}`);
     await p.close();

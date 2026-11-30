@@ -311,6 +311,13 @@ stack = createStack({
   onBack: () => back.step(),
   held: () => back.held(),
 });
+// A phone's train card goes to its smallest as a finger moves the map (a drag, a pinch, a turn; Max's phone, 2026-11-29:
+// "When train card is open and you interact with the map (not dismissing the card) it should compact to its smallest");
+// a tap still closes it (R1). Train cards only; a computer's card stays as it is.
+map.onHandMove(() => {
+  if (isWide() || day.past || stack.searching) return;
+  if (stack.top()?.startsWith('train:') && stack.level > 0) stack.setLevel(0);
+});
 stack.onSearch((on) => {
   nav.close();
   document.documentElement.classList.toggle('searching', on);

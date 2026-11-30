@@ -143,7 +143,9 @@
   .labels-held :is(.near-labels, .station-names, .sel-label) { opacity: 0; transition: opacity .12s; }
   @keyframes bubble-in { from { opacity: 0; } }
   .near-label::before { content: ''; position: absolute; left: 50%; top: -4px; width: 9px; height: 9px; margin-left: -4.5px;
-    background: inherit; transform: rotate(45deg); border-radius: 2px 0 0 0; }
+    background: inherit; transform: rotate(45deg); border-radius: 2px 0 0 0; transition: opacity .1s; }
+  /* (on its way to another side of its train: no pointer, it pointed the new way from the old place; src/label-glide.js) */
+  .near-label.gliding::before { opacity: 0; transition: none; }
   .near-label .co { display: block; font-size: 11px; font-weight: 600; color: var(--muted); }
   .near-label b { font-weight: 800; }
   .near-label i { font-style: normal; color: var(--muted); }

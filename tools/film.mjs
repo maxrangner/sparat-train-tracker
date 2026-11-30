@@ -106,6 +106,14 @@ const dayPicked = async (p, z = 12) => { await dayBack(p); const t = await dayTr
 const playClick = async p => fingerTap(p, await p.evaluate(() => (document.getElementById('day').classList.contains('compact') ? '#day .day-mini-play' : '#day .day-row .day-play')));
 const speedTo = (p, i) => p.evaluate((i) => { const el = document.querySelector('#day .day-speed'); el.value = String(i); el.dispatchEvent(new Event('input', { bubbles: true })); }, i);
 const dayClosed = async (p) => { if (await p.evaluate(() => window.__day?.isOpen)) { await fingerTap(p, '#day .day-x'); await sleep(800); } };
+// (Rewind shut whatever its bar looks (the small one has its own ×))
+const dayShut = async (p) => { if (await p.evaluate(() => window.__day?.isOpen)) { await p.evaluate(() => window.__day.close()); await sleep(800); } };
+// (a lateness lit in Filter, once: its pill above the bar)
+const lateFilter = async (p) => {
+  if (await p.evaluate(() => Boolean(document.querySelector('#line [data-ln^="filter-late"]')))) return;
+  await dayShut(p); await openFromMenu(p, 'filter'); await sleep(800);
+  await p.evaluate(() => document.querySelector('#sheet .lg-p.t-late, #sheet .lg-p.t-some')?.click()); await sleep(600); await toRest(p);
+};
 
 // The open train's trip goes on under its next internal number (VR 2021 at Nässjö, 23001 -> 23002, 2026-11-28): the card
 // follows it and its line stays (src/route-overlay.js handover). setup: the card open, the new number's first report in
@@ -138,6 +146,13 @@ const SCENES = [
   // (at its opening height too: closed in that one tap, never down to compact first; Max, 2026-11-29)
   { name: 'train half map tap', setup: async (p) => { await trainMidTrip(p); await sleep(1200 * SLOW); p.__q = await emptyMap(p); },
     act: async (p) => { if (p.__q) { if (p.viewport()?.hasTouch) await p.touchscreen.tap(p.__q.x, p.__q.y); else await p.mouse.click(p.__q.x, p.__q.y); } }, ms: 1600, frames: 60 },
+  // (a finger moving the map: a phone's train card goes to its smallest, a computer's stays; Max's phone, 2026-11-29)
+  { name: 'train half map drag', setup: async (p) => { await trainMidTrip(p); await sleep(1200 * SLOW); p.__q = await emptyMap(p); },
+    act: async (p) => { if (p.__q) await fingerDrag(p, p.__q, { x: p.__q.x - 80, y: p.__q.y + 40 }); }, ms: 1600, frames: 60 },
+  { name: 'train full map drag', setup: async (p) => { await trainMidTrip(p); await p.evaluate(() => window.__stack.setLevel(2)); await sleep(1200 * SLOW);
+    // (a phone at full: only the strip of map at the top is left, above the sheet's grip)
+    p.__q = (await emptyMap(p)) ?? await p.evaluate(() => ({ x: innerWidth / 2 + 60, y: Math.max(8, (document.getElementById('sheet').getBoundingClientRect().top - 24) / 2) })); },
+    act: async (p) => { if (p.__q) await fingerDrag(p, p.__q, { x: p.__q.x - 80, y: p.__q.y + 20 }); }, ms: 1600, frames: 60 },
   // (a phone's page at full: the only map is the strip at the top; one tap closes it, Max's question 2 of 2026-11-29)
   { name: 'page full map tap', setup: async (p) => { await openFromMenu(p, 'settings'); await p.evaluate(() => window.__stack.setLevel(2)); await sleep(900 * SLOW);
     p.__q = await p.evaluate(() => { const top = document.getElementById('sheet').getBoundingClientRect().top, wide = innerWidth >= 440;
@@ -146,6 +161,10 @@ const SCENES = [
       }
       return null; }); },
     act: async (p) => { if (p.__q) { if (p.viewport()?.hasTouch) await p.touchscreen.tap(p.__q.x, p.__q.y); else await p.mouse.click(p.__q.x, p.__q.y); } }, ms: 1500, frames: 50 },
+  // (labels going round their trains and stations as the distances change: they glide there, no pop; Max, 2026-11-29:
+  // "Labels pop to their optimal location. Have them move smoothly into place")
+  { name: 'labels zoom out', setup: async (p) => { await toRest(p); await p.evaluate(() => window.__map.jumpTo({ center: [18.058, 59.331], zoom: 14.6 })); await sleep(1500); },
+    act: p => p.evaluate(() => window.__map.easeTo({ zoom: 13.1, duration: 2200 })), ms: 2600, frames: 90 },
   { name: 'menu open', setup: toRest, act: p => p.click('#nav-button') },
   { name: 'menu close by its button', setup: async (p) => { await toRest(p); await openMenu(p); }, act: p => p.click('#nav-button') },
   { name: 'menu close by the map', setup: async (p) => { await toRest(p); await openMenu(p); }, act: clickMap },
@@ -201,6 +220,12 @@ const SCENES = [
   // (Rewind's × with the menu open: Rewind closes, the menu too; Max, 2026-11-28: "the x to close rewind doesnt work")
   { name: 'rewind × with the menu open', files: true, wide: true, setup: async (p) => { await dayOpen(p); await p.click('#nav-button'); await sleep(900); }, act: p => fingerTap(p, '#day .day-x'), ms: 1200 },
   { name: 'rewind play', files: true, setup: async (p) => { await dayBack(p); await speedTo(p, 2); }, act: p => playClick(p), ms: 1500 },
+  // (a lateness filter lit: its pill stays with Rewind open, above the bar, and rides down with a phone's bar going
+  // small; it was hidden, Max, 2026-11-29)
+  { name: 'rewind play with a filter', files: true, setup: async (p) => { await lateFilter(p); await dayBack(p); await speedTo(p, 2); }, act: p => playClick(p), ms: 1500 },
+  { name: 'rewind open with a filter', files: true, setup: async (p) => { await lateFilter(p); await dayShut(p); await toRest(p); await openMenu(p); },
+    act: p => p.click('#open-day'), ms: 1500 },
+  { name: 'rewind close with a filter', files: true, setup: async (p) => { await lateFilter(p); await dayShut(p); await dayBack(p); }, act: p => fingerTap(p, '#day .day-x'), ms: 1500 },
   { name: 'rewind speed', files: true, setup: async (p) => { await dayBack(p); await speedTo(p, 1); await playClick(p); await sleep(800); await fingerTap(p, '#day .day-grab'); await sleep(600); }, act: p => speedTo(p, 4), ms: 1200 },
   // (the compact row while it plays: ⌃ brings the whole bar back, a finger drags its thin line through time; Max,
   // 2026-11-27: "Yes"; 2026-11-29: "no way to expand it again", the line didn't scrub)
@@ -236,6 +261,17 @@ const SCENES = [
   { name: 'rewind live pick, back and live', files: true, setup: async (p) => { await dayOpen(p); await p.evaluate(() => window.__day.live()); const t = await dayTrain(p); if (t) { await p.touchscreen.tap(t.x, t.y); await sleep(1500); }
     await p.evaluate(() => { const s = window.__day.state(); window.__day.seek(s.edge - 20 * 60000); }); await until(p, () => !window.__day.state().waiting, 8000); await sleep(1200); },
     act: p => fingerTap(p, '#day .day-live'), ms: 1800 },
+  // (a computer: a train clicked at live opens its own card; 20 min back, the card goes and the train is picked there,
+  // its bubble and ring, followed; it was let go, Max's PC, 2026-11-29)
+  { name: 'rewind live card, back', files: true, wide: true, setup: async (p) => { await dayOpen(p); await p.evaluate(() => window.__day.live()); await sleep(800);
+    // (a train on the live map: at live Rewind's drawn trains carry no speed, dayTrain's test)
+    const t = await p.evaluate(async () => {
+      const x = (window.__last3d ?? []).find(o => window.__trains.get(o.id)); if (!x) return null;
+      window.__map.jumpTo({ center: [x.lon, x.lat], zoom: 12 }); await new Promise(r => setTimeout(r, 1200));
+      const n = (window.__last3d ?? []).find(o => o.id === x.id); return n && window.__map.project([n.lon, n.lat]);
+    });
+    if (t) { await p.mouse.click(t.x, t.y); await sleep(1500); } },
+    act: p => p.evaluate(() => { const s = window.__day.state(); window.__day.seek(s.edge - 20 * 60000); }), ms: 2500, frames: 60 },
   { name: 'rewind live tap station', files: true, setup: async (p) => { await dayOpen(p); await p.evaluate(() => { window.__day.live(); window.__map.jumpTo({ center: [18.058, 59.33], zoom: 13 }); }); await sleep(1200);
     p.__st = await p.evaluate(() => { const f = window.__map.queryRenderedFeatures({ layers: ['station-dots'] })[0]; return f && window.__map.project(f.geometry.coordinates); }); },
     act: async (p) => { if (p.__st) await p.touchscreen.tap(p.__st.x, p.__st.y); }, ms: 1200 },

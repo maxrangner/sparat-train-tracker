@@ -96,7 +96,18 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
       onMode(past, picked) {
         frame.invalidate(!past);   // (back to live: the live trains at once, from the next frame)
         // (a train picked at live and followed: still followed at the earlier moment, its place from there)
-        if (past) { stack().home(0); if (view.picked) follow(view.picked); else map.unfollow(); }
+        // (a computer: a train opened at live with its own card, not Rewind's bubble; the card goes, the train is
+        // picked at the earlier moment, its bubble and ring, followed; it was let go, Max's PC, 2026-11-29: "When in
+        // rewind and at live, pressing a train and scrubbing back always loses the train")
+        if (past) {
+          const top = stack().top(), carded = !view.picked && top?.startsWith('train:') ? top.slice(6) : null;
+          stack().home(0);
+          if (view.picked) follow(view.picked);
+          // (once the moment's file is in: picked before, it had no place there and was dropped; still earlier, nothing
+          // picked meanwhile, no page opened)
+          else if (carded) view.whenReady(() => { if (view.past && !view.picked && stack().top() === 'home') pick(carded); });
+          else map.unfollow();
+        }
         else {
           if (picked) { map.unfollow(); map.select(null); }
           const top = stack().top();
