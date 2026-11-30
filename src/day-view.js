@@ -291,8 +291,13 @@ export function createDayView({ history, overview = async () => null, stationNam
     if (historySlot(next) !== historySlot(T)) need(next);
     played = Math.min(TAIL_MAX_MS, played + (next - T));
     T = next;
+    // (the handle, the clock and the thin line with the trains, 10 times a second: once a second the clock jumped 10
+    // minutes at a time at ×600, out of step with the trains; found 2026-11-30)
+    if (ts - drawnAt >= DRAW_PLAYING_MS) { drawnAt = ts; draw(); }
     return dt > 0;
   }
+  const DRAW_PLAYING_MS = 100;
+  let drawnAt = 0;
 
   // The trails' length now (ms of the trains' time): the speed's, up to what has played since the last jump; paused, it
   // draws back to nothing in TAIL_FADE_MS of watching.
