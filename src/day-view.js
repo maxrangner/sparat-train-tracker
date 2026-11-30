@@ -506,8 +506,17 @@ export function createDayView({ history, overview = async () => null, stationNam
       if (p && id === picked) lastLive = { id, p };
       return p ?? (id === picked && lastLive?.id === id ? { ...lastLive.p, stale: true, held: 'after' } : null);
     }
-    return day.placeOf(id, T) ?? (id === picked ? day.heldOf(id, T) : null);
+    const p = day.placeOf(id, T);
+    if (id === picked) {
+      // (while the moment's file comes, where it was last drawn: it went to its last point loaded, maybe hours away, and
+      // the camera jumped there and back; found 2026-11-30)
+      if (p) lastPast = { id, p };
+      else if (!ready(T) && lastPast?.id === id) return lastPast.p;
+      else if (!ready(T) && lastLive?.id === id) return { ...lastLive.p, stale: true };   // (picked at live, just taken back)
+    }
+    return p ?? (id === picked ? day.heldOf(id, T) : null);
   }
+  let lastPast = null;   // { id, p }: the picked train's last place at an earlier moment
   const minuteNow = () => Math.floor((T ?? now()) / 60000);
   const hold = { side: 'down', sideAt: 0, held: null };   // where it sits by its train (src/map.js labelAt)
   function bubble(ids, pick = null) {
