@@ -378,8 +378,35 @@ try {
   const gapMost = gaps.length ? Math.max(...gaps) : null;
   expect(gaps.length >= 10 && gapMost < 20, `the picked train's line playing ×180: its end ${gapMost === null ? 'not seen' : `up to ${Math.round(gapMost)} m`} behind the train over ${gaps.length} frames`);
   expect(moving >= 20 && othersHeld === 0, `while a train is followed playing ×180, other moving trains stood still in ${othersHeld} of ${moving} frames (none wanted)`);
-  // one tap on the map lets it go (its label and line go, the map stops following)
+  // Kept picked (Max's phone, 2026-11-30: a picked train "zoomed in, it disappeared"): a double tap on the map (a zoom), a
+  // tap on its bubble (which lets taps through) and My location keep it; My location stops the follow, a tap on its
+  // bubble follows it again. Each was a tap on empty map before, or the follow's end: let go.
   const emptyAt = await page.evaluate(() => (innerWidth > 600 ? { x: innerWidth - 120, y: innerHeight - 120 } : { x: 30, y: 120 }));
+  {
+    const pickedState = () => page.evaluate(() => ({ picked: window.__day.picked ?? null, following: Boolean(window.__followFocus?.()), bubble: !document.getElementById('day-bubble').hidden }));
+    await page.touchscreen.tap(emptyAt.x, emptyAt.y);
+    await sleep(90);
+    await page.touchscreen.tap(emptyAt.x, emptyAt.y);
+    await sleep(900);
+    let k = await pickedState();
+    expect(k.picked === pick.h.id && k.bubble, `a double tap on the map (a zoom) let the picked train go: ${JSON.stringify(k)}`);
+    const bubbleMid = () => page.evaluate(() => { const r = document.getElementById('day-bubble').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+    let bm = await bubbleMid();
+    await page.touchscreen.tap(bm.x, bm.y);
+    await sleep(600);
+    k = await pickedState();
+    expect(k.picked === pick.h.id && k.bubble && k.following, `a tap on the picked train's bubble: ${JSON.stringify(k)} (kept and followed wanted)`);
+    await page.evaluate(() => document.querySelector('.maplibregl-ctrl-geolocate')?.click());
+    await sleep(700);
+    k = await pickedState();
+    expect(k.picked === pick.h.id && k.bubble && !k.following, `My location with a train picked: ${JSON.stringify(k)} (kept, not followed wanted)`);
+    bm = await bubbleMid();
+    await page.touchscreen.tap(bm.x, bm.y);
+    await sleep(700);
+    k = await pickedState();
+    expect(k.picked === pick.h.id && k.following, `a tap on its bubble after My location: ${JSON.stringify(k)} (followed again wanted)`);
+  }
+  // one tap on the map lets it go (its label and line go, the map stops following)
   await page.mouse.click(emptyAt.x, emptyAt.y);
   await sleep(500);
   const tap1 = await page.evaluate(() => ({ picked: window.__day.picked, hidden: document.getElementById('day-bubble').hidden, following: Boolean(window.__followFocus?.()),

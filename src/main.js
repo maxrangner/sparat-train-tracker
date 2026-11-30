@@ -143,8 +143,8 @@ const map = createMap('map', {
   sunTime: () => (day.past ? day.view.moment : now() - DRAW_DELAY_MS),
   // A train opens its page and the camera follows it (R2); nothing: R1 (src/stack.js mapTap). At an earlier moment
   // (The day): the same, with a small bubble over the train instead of its page (src/day.js tap).
-  onTrainTap(id) {
-    if (day.tap(id)) return;
+  onTrainTap(id, at) {
+    if (day.tap(id, at)) return;
     if (trainPages.open(id, { fromMap: true })) return;
     stack.mapTap();
   },

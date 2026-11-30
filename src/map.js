@@ -421,7 +421,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   const geolocate = new GeolocateControl({ positionOptions: { enableHighAccuracy: true }, fitBoundsOptions: { maxZoom: 14 } });
   map.addControl(geolocate, 'bottom-right');
   const geoBox = geolocate._container;   // the control's own box (its button is inside)
-  geoBox?.addEventListener('click', () => { if (following) stopFollowing(); }, true);
+  geoBox?.addEventListener('click', () => { if (following) stopFollowing(true, 'away'); }, true);
   const note = document.createElement('div');
   note.className = 'map-note card';
   note.hidden = true;
@@ -941,7 +941,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
         if (hit) { if (hit.layer.id === 'disruption-icons') popSign(hit); return onDisruptionTap(hit.properties.id); }
       }
       if (nearest) return tapTrain(nearest.properties.id, e.point);
-      onTrainTap?.(null);
+      onTrainTap?.(null, e.point);
     });
     // A tapped disruption sign or station answers: a copy of it over it grows to 130% and back (src/css/map.css .sign-pop;
     // Max's pick 8, 2026-11-20). A page element riding on the map (a Marker), so the map itself doesn't draw again;
@@ -1629,13 +1629,15 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     map.dragRotate.disable();
     map.dragRotate.enable(on ? { around: 'center' } : { around: 'pointer' });
   }
-  function stopFollowing(tell = true) {
+  // why, told to onEnd: 'lost' (no place for it any more) or 'away' (the user took the camera elsewhere: dragged it off
+  // the screen, My location); Rewind keeps its picked train on 'away' (src/day.js)
+  function stopFollowing(tell = true, why = 'lost') {
     const end = following?.onEnd;
     following = null;
     zoomAroundCenter(false);
     followRotation(false);
     map.setTransformCameraUpdate(null);
-    if (tell) end?.();
+    if (tell) end?.(why);
   }
   // A drag while following re-frames it: where the train is on the screen when the map comes to rest becomes its
   // focus (Max, 2026-11-13: "when clicking, dragging, then releasing - that should be the new center for the follow
@@ -1667,7 +1669,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     const p = following?.getPlace();
     if (!p) return;
     const { w, h } = size, at = map.project([p.lon, p.lat]);
-    if (at.x < -LET_GO_PX || at.x > w + LET_GO_PX || at.y < -LET_GO_PX || at.y > h + LET_GO_PX || behindCard(at, -LET_GO_PX)) return stopFollowing(true);
+    if (at.x < -LET_GO_PX || at.x > w + LET_GO_PX || at.y < -LET_GO_PX || at.y > h + LET_GO_PX || behindCard(at, -LET_GO_PX)) return stopFollowing(true, 'away');
     // Kept 30 px inside the edges, and 30 px clear of the card.
     const x0 = Math.max(30, Math.min(w - 30, at.x)), x = !sheetSide() ? x0 : Math.max(Math.min(w - 30, cardRight() + 30), x0);
     following.focus = { x, y: Math.max(TOP + 20, Math.min((behindCard({ x, y: h }, 30) ? panelTop() : h) - 30, at.y)) };

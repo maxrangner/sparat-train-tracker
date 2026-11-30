@@ -74,7 +74,32 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
   // let go)
   // (while the moment's file comes, its last place: a train picked at live taken back in time isn't let go)
   // (and where it isn't running, at its end stop: src/day-view.js placeAt; live, its last place on the live map)
-  const follow = (id) => { let last = null; map.follow(() => { const p = frame.placeNow(id) ?? view?.heldLive(id); if (p) last = p; return p ?? (view?.waiting ? last : null); }, () => unpick(), { jumpFar: true }); };
+  // (its last place kept across a new follow: a train picked at live, then the first scrub back into a moment whose
+  // file was still coming, had none and was let go; found 2026-11-30)
+  // (only a train that has no place any more is let go; the camera taken elsewhere, dragged off the screen or My location,
+  // only stops following, as live: a tap on the train or its bubble follows it again; Max's phone, 2026-11-30: a picked
+  // train "zoomed in, it disappeared")
+  let last = null;   // { id, p }
+  const follow = (id) => {
+    map.follow(() => { const p = frame.placeNow(id) ?? view?.heldLive(id); if (p) last = { id, p }; return p ?? (view?.waiting && last?.id === id ? last.p : null); },
+      (why) => { if (why === 'lost') unpick(); }, { jumpFar: true });
+  };
+  // A tap on the map by the picked train (its ring, its grey see-through model that has no dot, its bubble, which lets
+  // taps through): followed again, not let go.
+  function byPicked(at) {
+    const id = view?.picked;
+    if (!id || !at) return false;
+    const b = document.getElementById('day-bubble')?.getBoundingClientRect();
+    if (b && b.width && at.x >= b.left - 6 && at.x <= b.right + 6 && at.y >= b.top - 6 && at.y <= b.bottom + 6) return true;
+    const p = frame.placeNow(id) ?? view?.heldLive(id);
+    if (!p) return false;
+    const q = map.project(p.lon, p.lat);
+    return Math.hypot(q.x - at.x, q.y - at.y) <= 30;
+  }
+  // A tap on empty map lets the picked train go once no second tap follows: the first tap of a double tap (a zoom) let it
+  // go (Max's phone, 2026-11-30)
+  const DOUBLE_MS = 320;
+  let letGo = null;
   function pick(id) {
     buzz();
     view.hideStation();
@@ -155,11 +180,13 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
     },
     // A tap on the map at an earlier moment (src/main.js onTrainTap): a train picks it (and follows it); nothing lets
     // the train go. false: not The day's (live, or nothing of it shown).
-    tap(id) {
+    tap(id, at = null) {
       if (!mine()) return false;
+      if (letGo) { clearTimeout(letGo); letGo = null; if (!id) return true; }   // (the second tap of a double tap: a zoom)
       if (id) { pick(id); return true; }
+      if (view.picked && byPicked(at)) { if (!map.following) follow(view.picked); return true; }
       if (view.stationShown) { view.hideStation(); return true; }   // (the station's bubble first: the train stays)
-      if (view.bubbleShown) { unpick(); return true; }
+      if (view.bubbleShown) { letGo = setTimeout(() => { letGo = null; unpick(); }, DOUBLE_MS); return true; }
       return false;
     },
     // A station tapped at an earlier moment: its bubble (src/day-view.js station), not its page. false: live.
