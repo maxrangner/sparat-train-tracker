@@ -440,6 +440,20 @@ export function createDayView({ history, overview = async () => null, stationNam
     bar.addEventListener('click', e => e.stopPropagation());
   };
   scrubber(track);
+  // A finger (or the mouse) on the bar: what would move the bar waits until it lifts (whenLetGo), so nothing moves from
+  // under it (Max, 2026-11-30: scrubbing from live into the past made the whole UI move; on a phone a page open then
+  // closed and the bar slid away to the bottom under the finger)
+  let pressing = 0, letGo = null;
+  el.addEventListener('pointerdown', () => { pressing++; }, true);
+  const lift = () => {
+    if (!pressing) return;
+    pressing = 0;
+    const fn = letGo; letGo = null;
+    if (fn) fn();
+  };
+  addEventListener('pointerup', lift, true);
+  addEventListener('pointercancel', lift, true);
+  function whenLetGo(fn) { if (pressing) letGo = fn; else fn(); }
   scrubber(miniTrack, { slack: DRAG_PX });
   track.addEventListener('keydown', (e) => {
     const k = e.key, step = (e.shiftKey ? 60 : 5) * 60000;
@@ -703,7 +717,8 @@ export function createDayView({ history, overview = async () => null, stationNam
   }
 
   return {
-    el, open, close, live, seek, play, setSpeed, tick, relabel, draw, bubble, hideBubble, placeBubble, trail, trailHead,
+    el, open, close, live, seek, play, setSpeed, tick, relabel, draw, bubble, hideBubble, placeBubble, trail, trailHead, whenLetGo,
+    get pressed() { return pressing > 0; },
     station: showStation, hideStation,
     refreshBubble() { if (bubbleIds) { bubble(bubbleAll, picked); placeBubble(); } },
     // Rewind's trails: on (the button in the bar), their length now (ms of the trains' time), a train's

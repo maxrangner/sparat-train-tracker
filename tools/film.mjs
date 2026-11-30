@@ -252,6 +252,14 @@ const SCENES = [
     act: async (p) => { const r = await p.evaluate(() => { const b = document.querySelector('#day .day-mini-track').getBoundingClientRect(), s = window.__day.state(); return { l: b.left, w: b.width, y: b.top + 2, at: (s.T - s.start) / (s.edge - s.start) }; }); await fingerDrag(p, { x: r.l + r.at * r.w, y: r.y }, { x: r.l + r.w * 0.2, y: r.y }, { steps: 20, stepMs: 30 }); }, ms: 1500 },
   { name: 'rewind scrub', files: true, setup: async (p) => { await dayOpen(p); },
     act: async (p) => { const r = await p.evaluate(() => { const b = document.querySelector('#day .day-track').getBoundingClientRect(); return { l: b.left, w: b.width, y: b.top + b.height / 2 }; }); await fingerDrag(p, { x: r.l + r.w - 3, y: r.y }, { x: r.l + r.w * 0.6, y: r.y }, { steps: 20, stepMs: 30 }); }, ms: 1800 },
+  // (a chip's page open at live, then a finger back in time on the bar: nothing moves from under the finger; on a phone
+  // the page closes and the bar takes the sheet's place as the finger lifts; on a computer the bar stays at the box's top,
+  // no search box; Max, 2026-11-30: "scrubbing from live to past time brings back the search bar above, making the whole
+  // UI move")
+  { name: 'rewind scrub from a page', files: true, setup: async (p) => { await dayOpen(p); await p.evaluate(() => { window.__day.live(); window.__stack.open('stats', { go: true }); }); await sleep(1200); await p.evaluate(() => window.__stack.setLevel(1)); await sleep(1000); },
+    act: async (p) => { const r = await p.evaluate(() => { const b = document.querySelector('#day .day-track').getBoundingClientRect(); return { l: b.left, w: b.width, y: b.top + b.height / 2 }; }); await fingerDrag(p, { x: r.l + r.w - 3, y: r.y }, { x: r.l + r.w * 0.6, y: r.y }, { steps: 20, stepMs: 30 }); }, ms: 2200, frames: 70 },
+  { name: 'rewind play from a page', files: true, setup: async (p) => { await dayOpen(p); await p.evaluate(() => { window.__day.live(); window.__stack.open('stats', { go: true }); }); await sleep(1200); await p.evaluate(() => window.__stack.setLevel(1)); await sleep(1000); },
+    act: p => playClick(p), ms: 1400, frames: 50 },
   { name: 'rewind pause', files: true, setup: async (p) => { await dayBack(p); await playClick(p); await sleep(800); }, act: p => playClick(p), ms: 900 },
   { name: 'rewind follow', files: true, setup: async (p) => { await dayBack(p); p.__dayTrain = await dayTrain(p); }, act: async (p) => { if (p.__dayTrain) await p.mouse.click(p.__dayTrain.x, p.__dayTrain.y); }, ms: 1800 },
   { name: 'rewind follow playing', files: true, setup: async (p) => { await dayPicked(p); await speedTo(p, 2); }, act: p => playClick(p), ms: 1800 },

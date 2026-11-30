@@ -192,6 +192,22 @@ try {
     await sleep(600);
   }
 
+  // ---- Nothing moves from under the finger (Max, 2026-11-30: "scrubbing from live to past time brings back the search
+  // bar above, making the whole UI move"): a chip's page at half at live, a finger back in time on the bar: the bar
+  // where it was in every frame while the finger is down; the page closes as it lifts ----
+  {
+    await page.evaluate(() => { window.__stack.open('stats', { go: true }); }); await sleep(1200);
+    await page.evaluate(() => window.__stack.setLevel(1)); await sleep(1000);
+    const r = await page.evaluate(() => { const b = document.querySelector('#day .day-track').getBoundingClientRect(); return { l: b.left, w: b.width, y: b.top + b.height / 2 }; });
+    await page.evaluate(() => { window.__tops = []; window.__topsOn = true; const f = () => { if (window.__day.pressed) window.__tops.push(Math.round(document.getElementById('day').getBoundingClientRect().top)); if (window.__topsOn) requestAnimationFrame(f); }; requestAnimationFrame(f); });   // (while the finger is down)
+    await fingerDrag(page, { x: r.l + r.w - 3, y: r.y }, { x: r.l + r.w * 0.6, y: r.y }, { steps: 20, stepMs: 30 });
+    const held = await page.evaluate(() => { window.__topsOn = false; return { tops: [...new Set(window.__tops)], past: window.__day.past }; });
+    await sleep(900);
+    const after = await page.evaluate(() => window.__stack.top());
+    expect(held.past && held.tops.length === 1 && after === 'home', `a finger back in time over a page at half: the bar's top while held ${held.tops.join(' → ')} (one wanted), back in time ${held.past}, then ${after} (home wanted)`);
+    await page.evaluate(() => window.__day.live()); await sleep(800);
+  }
+
   // ---- Back in time: a drag on the ribbon ----
   const slot = slots[2], f = fileOf(slot);
   // a train with a point in the middle of that slot, moving
