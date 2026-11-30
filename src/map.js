@@ -742,6 +742,8 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       paint: { 'text-color': ['case', ['has', 'point_count'], C.group, C.label], 'text-halo-color': C.halo, 'text-halo-width': 1.5,
         'text-opacity': ['case', ['==', ['get', 'stale'], true], 0.45, 1] },
     });
+    // (Rewind's steady labels kept through a new style: the look switched while it is open; pastLabels)
+    if (pastLabelsOn) { map.setLayoutProperty('train-labels', 'text-variable-anchor', ['top']); map.setLayoutProperty('train-labels', 'symbol-sort-key', ['to-number', ['get', 'num'], 0]); }
 
     // Close in, where the models show, the labels are page elements placed every frame (placeNearLabels, below).
 
