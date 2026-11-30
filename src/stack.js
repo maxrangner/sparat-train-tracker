@@ -542,12 +542,28 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     if (closing !== sheet.classList.contains('closing')) sheet.classList.toggle('closing', closing);
     return true;
   }
+  // Two fingers on the screen (a pinch): nothing closes a page meanwhile, nor PINCH_MS after the last finger lifts (Max's
+  // phone, 2026-11-30: a pinch "sometimes totally dismissed the card, that should also not happen"; it may make a train's
+  // card small, his 29 Nov rule). Not reproduced in the test browser, where a pinch only made the card small: a finger
+  // that landed on the card and moved with the pinch, or a tap the phone made of a lifting finger, closed it; both are
+  // held here (dragEnd, mapTap).
+  const PINCH_MS = 400;
+  let pinchUntil = 0;
+  const pinching = () => performance.now() < pinchUntil;
+  document.addEventListener('touchstart', (e) => { if (e.touches.length >= 2) pinchUntil = Infinity; }, { capture: true, passive: true });
+  for (const type of ['touchend', 'touchcancel']) document.addEventListener(type, (e) => { if (pinchUntil === Infinity && !e.touches.length) pinchUntil = performance.now() + PINCH_MS; }, { capture: true, passive: true });
   function dragEnd() {
     const d = drag;
     drag = null; touching = false;
     if (!d || !d.moved) return;
     eatUntil = performance.now() + 150;
     const h = d.h ?? d.h0;
+    // (in a pinch: the nearest height, never closed)
+    if (pinching()) {
+      sheet.classList.remove('closing');
+      let near = 0; H.forEach((x, i) => { if (Math.abs(x - h) < Math.abs(H[near] - h)) near = i; });
+      setIndex(near); return;
+    }
     // A page pulled or flicked away: Home as it was (its height and its place in the list; Max, 2026-11-23: going into a
     // page from Home and back 'should not dismiss the location'); a map tap still leaves Home at rest (R1).
     if (sheet.classList.contains('closing')) { backTo(0); return; }
@@ -1000,6 +1016,7 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   // A tap on the map's empty ground (R1 at the top): what is small closes, then the sheet goes down to the page's
   // lowest height, or, already there, every page closes. Returns what it did: 'down', 'home' or null (Home at rest).
   function mapTap() {
+    if (pinching()) return null;   // (a pinch: nothing closes; dragEnd)
     if (srch) { closeSearch(); setIndex(0); return 'down'; }
     const pg = top();
     pg.def.dismiss?.();
@@ -1232,7 +1249,7 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     onSearch(fn) { onSearch = fn; },
     pageEl: key => stack.find(p => p.key === key)?.el ?? null,
     pageDef: key => stack.find(p => p.key === key)?.def ?? null,
-    mapTap, reveal, unreveal, freeze, requestFull, releaseFull,
+    mapTap, get pinching() { return pinching(); }, reveal, unreveal, freeze, requestFull, releaseFull,
     guard,   // (something outside the stack opened: the browser's back is ours until it is stepped back from)
   };
   return api;

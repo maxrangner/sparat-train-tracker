@@ -129,6 +129,9 @@ let myTrains = null, ride = null, peek = null, shop = null;   // the sheet's ide
 const holder = document.getElementById('page-holder');   // where the pages' parts wait while not shown
 const mapEl = document.getElementById('map');
 const panelEl = document.getElementById('panel');
+// (a tap on empty map waits this long for a second tap: a double tap zooms and closes nothing; onTrainTap)
+const DOUBLE_TAP_MS = 320;
+let mapTapTimer = null;
 const map = createMap('map', {
   // A plain tap on the map: ☰'s menu closes in the same tap, and the tap goes on to what is under it (src/stack.js R1, R2).
   onMapTap() {
@@ -143,10 +146,14 @@ const map = createMap('map', {
   sunTime: () => (day.past ? day.view.moment : now() - DRAW_DELAY_MS),
   // A train opens its page and the camera follows it (R2); nothing: R1 (src/stack.js mapTap). At an earlier moment
   // (The day): the same, with a small bubble over the train instead of its page (src/day.js tap).
+  // (a tap on empty map closes once no second tap follows within DOUBLE_TAP_MS: the first tap of a double tap, a zoom,
+  // closed the open card; Max, 2026-11-30, "Yes")
   onTrainTap(id, at) {
     if (day.tap(id, at)) return;
-    if (trainPages.open(id, { fromMap: true })) return;
-    stack.mapTap();
+    if (id && trainPages.open(id, { fromMap: true })) return;
+    if (mapTapTimer) { clearTimeout(mapTapTimer); mapTapTimer = null; if (!id) return; }   // (the second tap: a zoom)
+    if (id) { stack.mapTap(); return; }
+    mapTapTimer = setTimeout(() => { mapTapTimer = null; stack.mapTap(); }, DOUBLE_TAP_MS);
   },
   onStationTap(sig) { if (!day.station(sig)) stationPages.open(sig, { fromMap: true }); },   // (at an earlier moment: a bubble, src/day.js)
   onDisruptionTap(id) { disPages.open(id, { fromMap: true }); },
