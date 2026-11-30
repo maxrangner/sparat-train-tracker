@@ -406,6 +406,12 @@
   /* A computer: the card grows down, so "More ⌄" */
   @media (min-width: 440px) {
     .panel-more svg { transform: rotate(180deg); }
+    /* At full the stops (or "i"'s numbers) scroll in a box of their own, filling the rest of the card: what is above them
+       stays, "Fewer" under them always in sight (src/panel.js fitList; Max's PC, 2026-11-30). Its scrollbar in the page's
+       side room. */
+    .pg #panel.full :is(.panel-table, .panel-info-box) { max-height: var(--list-max, none); overflow-y: auto; overscroll-behavior: contain;
+      scrollbar-width: thin; margin-right: -12px; padding-right: 12px; }
+    .pg #panel.full .panel-table .tl-head { top: 0; }   /* ("All places" and "Track" at the box's own top) */
   }
 
   @media (prefers-reduced-motion: reduce) {

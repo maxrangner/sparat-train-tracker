@@ -141,12 +141,18 @@ export function createTrainPages(ctx) {
         if (headWas) { glideHead(panelEl, headWas); headWas = null; }
       },
       // (its content at full measured with its full look on for that moment: src/stack.js fullOf)
+      // (without the computer's own box for the stops, src/panel.js fitList: their whole length, so the sheet's full is
+      // as tall as they need, the box then fits what is left)
       atFull(measure) {
-        if (panel.openId !== id || panelEl.classList.contains('full')) return measure();
-        panelEl.classList.add('full');
-        const end = measure();
-        panelEl.classList.remove('full');
-        return end;
+        const box = panelEl.style.getPropertyValue('--list-max');
+        if (box) panelEl.style.removeProperty('--list-max');
+        try {
+          if (panel.openId !== id || panelEl.classList.contains('full')) return measure();
+          panelEl.classList.add('full');
+          const end = measure();
+          panelEl.classList.remove('full');
+          return end;
+        } finally { if (box) panelEl.style.setProperty('--list-max', box); }
       },
       // Half: down to "More" with room under it (measured only while compact; no "More" yet: what the card shows).
       half: () => cardTo(true),
