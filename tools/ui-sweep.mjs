@@ -42,7 +42,8 @@ function recorder() {
     for (const c of el.childNodes) if (c.nodeType === 3) text += c.textContent;
     text = text.trim().replace(/\s+/g, ' ').slice(0, 40) || el.getAttribute('aria-label') || '';
     return { pg, el: `${el.tagName.toLowerCase()}${cls ? `.${cls}` : ''}`, text, bottom: Boolean(el.closest('.sh-grab, .sh-more') || (innerWidth >= 440 && el.closest('#panel .panel-more'))), btn: Boolean(el.closest('.sh-btns, .panel-buttons')), search: Boolean(el.closest('.sh-search')),
-      pinned: Boolean(el.closest('#panel > .panel-head, .tl-head')),   // (they stay at the page's top as it scrolls: src/css/train-card.css, sticky)
+      pinned: Boolean(el.closest('#panel > .panel-head, .tl-head')),
+      inList: Boolean(el.closest('#panel .panel-table')),   // (a computer's full card: the stops scroll in their own box, src/own-list.js; 2026-11-30)   // (they stay at the page's top as it scrolls: src/css/train-card.css, sticky)
       roll: Boolean(el.closest('.cd-late, .roll, .st-odo')) };   // (numbers that roll on purpose, src/motion.js roll; Statistik's odometer wheels, in sight at half on its own card since 2026-11-25)
   };
   const idOf = (el) => { let id = R.ids.get(el); if (!id) { id = ++R.n; R.ids.set(el, id); R.meta[id] = describe(el); } return id; };
@@ -101,7 +102,7 @@ function recorder() {
     // (the sheet's top band: its top edge down past its top corners, where nothing of the menu may show; below it the box
     // covers the menu sliding behind it)
     const band = parseFloat(getComputedStyle(document.getElementById('sheet')).borderTopRightRadius) || 0;
-    return { nav, sheetBox: [sheet.left, sheet.top, sheet.right, innerWidth >= 440 ? sheet.top + band : sheet.bottom], home, t: ft ?? performance.now(), scroll: pgTop ? Math.round(pgTop.scrollTop) : null, lvl: window.__stack.level, cls: document.getElementById('panel').className, sheetTop: Math.round(sheet.top * 10) / 10, sheetH: Math.round(sheet.height * 10) / 10, top: window.__stack.top(), els: out };
+    return { nav, sheetBox: [sheet.left, sheet.top, sheet.right, innerWidth >= 440 ? sheet.top + band : sheet.bottom], home, t: ft ?? performance.now(), scroll: pgTop ? Math.round(pgTop.scrollTop) : null, list: (t => (t ? Math.round(t.scrollTop) : null))(document.querySelector('#panel .panel-table')), lvl: window.__stack.level, cls: document.getElementById('panel').className, sheetTop: Math.round(sheet.top * 10) / 10, sheetH: Math.round(sheet.height * 10) / 10, top: window.__stack.top(), els: out };
   };
   // (each frame stamped with its own time, the frame's, not when its reading ended: a reading of hundreds of parts takes
   // a varying while, and two frames read 1 ms apart made a smooth ease look like a lurch; 2026-11-26)
@@ -129,6 +130,9 @@ function analyse(rec, kind, { glide = false } = {}) {
   const off = (i, ref) => (frames[i].scroll != null && frames[ref]?.scroll != null ? frames[i].scroll - frames[ref].scroll : 0);
   const still = i => glide && (i > standAt || i < moveAt);
   const scrolled = i => (!glide ? 0 : i > standAt ? off(i, standAt) : i < moveAt ? off(i, moveAt) : 0);
+  // (and the stops' own box's scroll, for its rows: the same glide on a computer since 2026-11-30)
+  const offL = (i, ref) => (frames[i].list != null && frames[ref]?.list != null ? frames[i].list - frames[ref].list : 0);
+  const listScrolled = i => (!glide ? 0 : i > standAt ? offL(i, standAt) : i < moveAt ? offL(i, moveAt) : 0);
   const b = els(before), a = els(after), finds = [];
   const say = id => `${meta[id].pg} ${meta[id].el}${meta[id].text ? ` "${meta[id].text}"` : ''}`;
   // stray
@@ -154,7 +158,7 @@ function analyse(rec, kind, { glide = false } = {}) {
   }
   // the series of each element seen in the end
   const series = new Map();
-  frames.forEach((f, i) => { for (const e of f.els) { if (still(i) && meta[e[0]].pinned) continue; let s = series.get(e[0]); if (!s) series.set(e[0], s = []); s.push({ i, t: f.t, x: e[1], y: e[2], w: e[3], h: e[4], rel: e[2] - f.sheetTop + (meta[e[0]].pg === after.top ? scrolled(i) : 0), o: e[5] }); } });
+  frames.forEach((f, i) => { for (const e of f.els) { if (still(i) && meta[e[0]].pinned) continue; let s = series.get(e[0]); if (!s) series.set(e[0], s = []); s.push({ i, t: f.t, x: e[1], y: e[2], w: e[3], h: e[4], rel: e[2] - f.sheetTop + (meta[e[0]].pg === after.top ? scrolled(i) + (meta[e[0]].inList ? listScrolled(i) : 0) : 0), o: e[5] }); } });
   for (const [id, s] of series) {
     if (!a.has(id) || s.length < 4) continue;
     if (meta[id].pg === 'screen' && !/status|map-btn|sh-/.test(meta[id].el)) continue;
@@ -369,7 +373,7 @@ const esc = page => page.keyboard.press('Escape');
 // (the train card's glide to the train's place after "All stops" ended: the page's scroll stands for half a second)
 const glided = async (page) => { let last = null, still = 0;
   for (let t0 = Date.now(); Date.now() - t0 < 4000 && still < 5; await sleep(100)) {
-    const y = await page.evaluate(() => document.querySelector(`#sheet .pg[data-key="${CSS.escape(window.__stack.top())}"]`)?.scrollTop ?? 0);
+    const y = await page.evaluate(() => (document.querySelector(`#sheet .pg[data-key="${CSS.escape(window.__stack.top())}"]`)?.scrollTop ?? 0) + (document.querySelector('#panel .panel-table')?.scrollTop ?? 0));
     still = y === last ? still + 1 : 0; last = y;
   } };
 const settle = async (page) => { await sleep(300); await until(page, () => !document.getAnimations().some(a => a.playState === 'running' && a.effect?.target?.closest?.('#sheet, #nav')), 2500); await sleep(300); };

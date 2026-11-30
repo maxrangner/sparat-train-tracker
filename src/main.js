@@ -153,7 +153,9 @@ const map = createMap('map', {
     if (id && trainPages.open(id, { fromMap: true })) return;
     if (mapTapTimer) { clearTimeout(mapTapTimer); mapTapTimer = null; if (!id) return; }   // (the second tap: a zoom)
     if (id) { stack.mapTap(); return; }
-    mapTapTimer = setTimeout(() => { mapTapTimer = null; stack.mapTap(); }, DOUBLE_TAP_MS);
+    // (only on what was open when it was tapped: a page opened meanwhile was closed by it, pc-check 18, 2026-11-30)
+    const state = () => `${stack.top()}|${stack.keys().length}|${stack.searching}`, was = state();
+    mapTapTimer = setTimeout(() => { mapTapTimer = null; if (state() === was) stack.mapTap(); }, DOUBLE_TAP_MS);
   },
   onStationTap(sig) { if (!day.station(sig)) stationPages.open(sig, { fromMap: true }); },   // (at an earlier moment: a bubble, src/day.js)
   onDisruptionTap(id) { disPages.open(id, { fromMap: true }); },

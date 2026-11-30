@@ -670,6 +670,9 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
     const box = el.querySelector('.panel-table'), next = el.querySelector('.tl-now') ?? el.querySelector('.tl-row.next');
     if (!box || !next) return;
     if (stopsBox.active(box)) {
+      // (a list that nearly fits stays: the glide to the train moved every stop 4 px in one frame, the most it could
+      // scroll; ui-sweep 'train more', 2026-11-30)
+      if (box.scrollHeight - box.clientHeight < 24) return;
       const at = next.getBoundingClientRect().top - box.getBoundingClientRect().top;
       if (at > box.clientHeight - 60 || at < 0) box.scrollTo({ top: box.scrollTop + at - box.clientHeight * 0.4, behavior: glide && !reduceMotion() ? 'smooth' : 'auto' });
       return;
