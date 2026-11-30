@@ -21,7 +21,8 @@
 
   /* The line above the bar (src/line.js): on the sheet's top edge, clear of the map's buttons at the right; each pill
      (the filter's above any other). */
-  #line { position: fixed; z-index: 5; left: calc(12px + env(safe-area-inset-left, 0px)); bottom: calc(var(--sheet-shown, 80px) + 10px + var(--chips-h, 0px));
+  /* (over the sheet's layer, as the start chips: under it its shadow lay on the pills just above its edge; 2026-11-30) */
+  #line { position: fixed; z-index: 7; left: calc(12px + env(safe-area-inset-left, 0px)); bottom: calc(var(--sheet-shown, 80px) + 10px + var(--chips-h, 0px));
     max-width: calc(100% - 96px); display: flex; flex-direction: column; align-items: flex-start; gap: 6px; pointer-events: none;
     transition: bottom calc(var(--t-glide) * var(--mk, 1)) var(--ez), opacity .18s; font: 600 14px/1.2 var(--font); -webkit-user-select: none; user-select: none; }
   #line .ln-pill { max-width: 100%; box-sizing: border-box; display: flex; align-items: center; gap: 2px; padding: 0 4px 0 0; border-radius: 18px;
@@ -55,8 +56,10 @@
      (My location's own blue and red states stay). */
   .maplibregl-ctrl { -webkit-user-select: none; user-select: none; }
   .maplibregl-map .maplibregl-ctrl-bottom-right { bottom: calc(var(--sheet-h, 0px) + var(--ribbon-h, 0px) + env(safe-area-inset-bottom, 0px)); right: env(safe-area-inset-right, 0px);
-    transition: bottom .26s var(--ez-pop); }
-  .sheet-tall .maplibregl-ctrl-bottom-right { visibility: hidden; }
+    transition: bottom calc(var(--t-glide) * var(--mk, 1)) var(--ez), opacity .18s, visibility 0s; }
+  /* (riding the sheet's edge at its own pace and curve: at .26s and a springy curve they drifted off its edge and came
+     back, 2026-11-30; going as the sheet goes tall they fade, they went in one frame before the sheet was near) */
+  .sheet-tall .maplibregl-ctrl-bottom-right { opacity: 0; visibility: hidden; transition: bottom calc(var(--t-glide) * var(--mk, 1)) var(--ez), opacity .18s, visibility 0s .18s; }
   .maplibregl-ctrl-group { overflow: hidden; }
   .maplibregl-ctrl.maplibregl-ctrl-group button { width: 46px; height: 46px; }
   .maplibregl-ctrl-group:has(.maplibregl-ctrl-geolocate) { border-radius: 50%; }
@@ -100,7 +103,7 @@
      credits are in About). */
   #credit { position: absolute; z-index: 3; left: calc(10px + env(safe-area-inset-left, 0px)); bottom: calc(var(--sheet-h, 0px) + 10px + env(safe-area-inset-bottom, 0px));
     max-width: calc(100% - 96px); padding: 2px 8px; border-radius: 999px; font: 500 11px/1.4 var(--font); color: var(--muted);
-    background: color-mix(in srgb, var(--bg) 60%, transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: opacity .6s; }
+    background: color-mix(in srgb, var(--bg) 60%, transparent); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; transition: opacity .6s, bottom calc(var(--t-glide) * var(--mk, 1)) var(--ez); }
   #credit a { color: inherit; text-decoration: none; }
   #credit.gone { opacity: 0; pointer-events: none; }
 

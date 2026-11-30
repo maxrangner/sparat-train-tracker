@@ -5,7 +5,9 @@
   #sheet { position: fixed; z-index: 6; left: 0; right: 0; bottom: 0; box-sizing: border-box;
     display: flex; flex-direction: column; overflow: hidden; touch-action: none; will-change: transform;
     background: var(--bg); color: var(--ink); border-radius: var(--radius) var(--radius) 0 0; box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.14);
-    padding: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px); transition: transform calc(var(--t-glide) * var(--mk, 1)) var(--ez); }
+    padding: 0 env(safe-area-inset-right, 0px) 0 env(safe-area-inset-left, 0px); transition: transform calc(var(--t-glide) * var(--mk, 1)) var(--ez), border-radius .18s, box-shadow .18s; }
+  /* (its corners and shadow fade as Rewind's bar joins or leaves it, as the bar fades: they switched in one frame,
+     src/css/day.css; 2026-11-30) */
   #sheet.dragging { transition: none; }
 
   /* The handle: a dash on a phone; on a computer a small arrow (⌄ at rest: a tap lowers the sheet's edge; ⌃ raised) and
@@ -188,7 +190,10 @@
      them) */
   html:not(.chips-off) #chips { z-index: 7; }
   /* (☰'s menu sliding away as they fade back in: under it until it is gone, src/nav-menu.js; over it they cut its card) */
-  html.nav-closing #chips { z-index: 5; }
+  /* (a phone only: a computer's menu window lies over the chips anyway (src/css/menu.css .over), and under the sheet's
+     layer they took its shadow as they faded in, then lost it in one frame as the menu was gone; Max's PC, 2026-11-30:
+     "Dismissing the menu has a short pop when a shadow cast on the pills under the search bar disappears") */
+  @media (max-width: 439px) { html.nav-closing #chips { z-index: 5; } }
   /* (stepped aside: a page, the search or ☰'s menu open) */
   .chips-off #chips { opacity: 0; visibility: hidden; pointer-events: none; transition: transform calc(var(--t-glide) * var(--mk, 1)) var(--ez), top calc(var(--t-glide) * var(--mk, 1)) var(--ez), opacity .18s, visibility 0s .18s; }
 
