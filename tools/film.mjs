@@ -260,6 +260,15 @@ const SCENES = [
     act: async (p) => { const r = await p.evaluate(() => { const b = document.querySelector('#day .day-track').getBoundingClientRect(); return { l: b.left, w: b.width, y: b.top + b.height / 2 }; }); await fingerDrag(p, { x: r.l + r.w - 3, y: r.y }, { x: r.l + r.w * 0.6, y: r.y }, { steps: 20, stepMs: 30 }); }, ms: 2200, frames: 70 },
   { name: 'rewind play from a page', files: true, setup: async (p) => { await dayOpen(p); await p.evaluate(() => { window.__day.live(); window.__stack.open('stats', { go: true }); }); await sleep(1200); await p.evaluate(() => window.__stack.setLevel(1)); await sleep(1000); },
     act: p => playClick(p), ms: 1400, frames: 50 },
+  // (a phone with Rewind open at Home: a chip's page shows instead of the bar, the bar back as it closes; Max's phone,
+  // 2026-11-30: "pressing statistics or the outer pills shows the rewind bar on top. They should display instead of the
+  // rewind bar, then appear again when they are dismissed")
+  { name: 'rewind chip saved open', files: true, setup: async (p) => { await dayOpen(p); await p.evaluate(() => window.__day.live()); await sleep(800); },
+    act: p => fingerTap(p, '#chips [data-chip="saved"]'), ms: 1200, frames: 60 },
+  { name: 'rewind chip stats open', files: true, setup: async (p) => { await dayOpen(p); await p.evaluate(() => window.__day.live()); await sleep(800); },
+    act: p => fingerTap(p, '#chips [data-chip="stats"]'), ms: 1200, frames: 60 },
+  { name: 'rewind chip saved close', files: true, setup: async (p) => { await dayOpen(p); await p.evaluate(() => window.__day.live()); await sleep(600); await fingerTap(p, '#chips [data-chip="saved"]'); await sleep(1500); },
+    act: p => p.keyboard.press('Escape'), ms: 1200, frames: 60 },
   { name: 'rewind pause', files: true, setup: async (p) => { await dayBack(p); await playClick(p); await sleep(800); }, act: p => playClick(p), ms: 900 },
   { name: 'rewind follow', files: true, setup: async (p) => { await dayBack(p); p.__dayTrain = await dayTrain(p); }, act: async (p) => { if (p.__dayTrain) await p.mouse.click(p.__dayTrain.x, p.__dayTrain.y); }, ms: 1800 },
   { name: 'rewind follow playing', files: true, setup: async (p) => { await dayPicked(p); await speedTo(p, 2); }, act: p => playClick(p), ms: 1800 },

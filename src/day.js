@@ -15,6 +15,7 @@
 //   (the sheet's resting height came) }; stack and feeds are getters; openTrain(id) -> bool: its live card, followed.
 import { createDayView } from './day-view.js';
 import { isWide } from './layout.js';
+import { START_KEYS } from './start-chips.js';
 import { t } from './i18n.js';
 
 const SQUEEZE = { over: 74, slider: 190, room: 52 };   // the scale slider (74 px over the sheet, 190 tall) goes when it would reach the live mark
@@ -57,7 +58,13 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
     const st0 = stack();
     const bare = Boolean(view?.isOpen) && !isWide() && st0?.top() === 'home' && !st0.searching;
     root.classList.toggle('day-bare', bare);
-    const h = view?.isOpen && !inside ? view.el.offsetHeight : 0;
+    // (a phone with a chip's page open (Statistik, Sparade, Störningar): the page instead of the bar, which waits faded
+    // out at the bottom, its room given up, and fades back in place as the page closes; Max's phone, 2026-11-30:
+    // "pressing statistics or the outer pills shows the rewind bar on top. They should display instead of the rewind bar,
+    // then appear again when they are dismissed"; src/css/day.css)
+    const aside = Boolean(view?.isOpen) && !isWide() && START_KEYS.includes(st0?.top()) && !st0.searching;
+    root.classList.toggle('day-aside', aside);
+    const h = view?.isOpen && !inside && !aside ? view.el.offsetHeight : 0;
     root.style.setProperty('--ribbon-h', !isWide() && h ? `${h}px` : '0px');
     root.style.setProperty('--day-h', `${h}px`);   // (the pills step past it: src/css/day.css)
     // (not while the card's "to …" chooser is open: it shuts back to the same height, and the map stays still)
