@@ -1,7 +1,7 @@
 /* The scale slider on the map's right edge (Settings → Zoom slider; src/scale-slider.js): Sweden – Town – Trackside. */
 @layer app {
   .scale { position: absolute; z-index: 3; right: calc(12px + env(safe-area-inset-right, 0px)); bottom: calc(var(--sheet-h, 0px) + var(--ribbon-h, 0px) + 74px + env(safe-area-inset-bottom, 0px));
-    display: flex; align-items: stretch; gap: 6px; height: 190px; transition: bottom .26s var(--ez-pop), opacity .18s; touch-action: none; }
+    display: flex; align-items: stretch; gap: 6px; height: 190px; transition: bottom calc(var(--t-glide) * var(--mk, 1)) var(--ez), opacity .18s, visibility 0s; touch-action: none; }
   .searching .scale, .scale-squeezed .scale { opacity: 0; pointer-events: none; }
   .scale-names { display: flex; flex-direction: column; justify-content: space-between; align-items: flex-end; padding: 0; }
   .scale-name { border: 0; border-radius: 999px; padding: 3px 9px; font: 600 12px/1.2 var(--font); color: var(--ink); cursor: pointer;
@@ -14,7 +14,7 @@
   .scale-thumb { position: absolute; left: 4px; width: 26px; height: 26px; border-radius: 50%; background: var(--accent); box-shadow: var(--shadow-s);
     bottom: calc(4px + (100% - 34px) * var(--f, 0)); transition: transform .12s; }
   .scale.held .scale-thumb { transform: scale(1.15); }
-  .sheet-tall .scale { visibility: hidden; }
+  .sheet-tall .scale { opacity: 0; visibility: hidden; transition: bottom calc(var(--t-glide) * var(--mk, 1)) var(--ez), opacity .18s, visibility 0s .18s; }
 
   /* A phone: gone while the sheet is high */
   @media (max-width: 439px) {
