@@ -33,6 +33,15 @@
   #line .ln-pill[data-tone="unknown"] { background: var(--t-unknown-bg); color: var(--t-unknown); }
   #line .ln-pill[data-tone] .line-x { background: color-mix(in srgb, currentColor 14%, transparent); color: inherit; }
   .sheet-high #line { opacity: 0; pointer-events: none; }
+  /* (☰'s menu out: aside with the start chips, held where they stand, and back with them as the menu starts sliding away,
+     the fade out played backwards; src/start-chips.js nav-held. A phone's map buttons and scale too: the menu's card lies
+     over them) */
+  html.nav-held #line { opacity: 0; visibility: hidden; transition: opacity .18s, visibility 0s .18s; }
+  html.nav-closing #line { transition: opacity .18s var(--ez-back), visibility 0s; }
+  @media (max-width: 439px) {
+    html.nav-held :is(.maplibregl-ctrl-bottom-right, .scale) { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .18s, visibility 0s .18s; }
+    html.nav-closing :is(.maplibregl-ctrl-bottom-right, .scale) { transition: opacity .18s var(--ez-back), visibility 0s; }
+  }
   #line .line-main { min-width: 0; display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 6px 0 14px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; }
   #line .line-main > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   #line .line-x { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--hover); color: var(--muted); cursor: pointer; }
