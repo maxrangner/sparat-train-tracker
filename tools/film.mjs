@@ -286,6 +286,16 @@ const SCENES = [
   { name: 'rewind live tap station', files: true, setup: async (p) => { await dayOpen(p); await p.evaluate(() => { window.__day.live(); window.__map.jumpTo({ center: [18.058, 59.33], zoom: 13 }); }); await sleep(1200);
     p.__st = await p.evaluate(() => { const f = window.__map.queryRenderedFeatures({ layers: ['station-dots'] })[0]; return f && window.__map.project(f.geometry.coordinates); }); },
     act: async (p) => { if (p.__st) await p.touchscreen.tap(p.__st.x, p.__st.y); }, ms: 1200 },
+  // (at live with the bar open, one group tapped, then another far from it: the second bubble by its group from its first
+  // frame; Max's phone, 2026-11-30: it opened where the last one had been)
+  { name: 'rewind live tap group', files: true, setup: async (p) => { await dayOpen(p); await p.evaluate(() => { window.__day.live(); window.__map.jumpTo({ center: [18.06, 59.33], zoom: 10 }); }); await sleep(1500);
+    const gs = await p.evaluate(() => window.__map.queryRenderedFeatures({ layers: ['train-labels'] }).filter(f => f.properties.point_count > 1)
+      .map(f => window.__map.project(f.geometry.coordinates)).filter(q => q.x > 40 && q.x < innerWidth - 40 && q.y > 80 && q.y < innerHeight * 0.7).map(q => ({ x: q.x, y: q.y })));
+    let pair = null;
+    for (const a of gs) for (const b of gs) if (!pair || Math.hypot(a.x - b.x, a.y - b.y) > Math.hypot(pair[0].x - pair[1].x, pair[0].y - pair[1].y)) pair = [a, b];
+    p.__groups = pair;
+    if (pair) { await p.mouse.click(pair[0].x, pair[0].y); await sleep(800); } },
+    act: async (p) => { if (p.__groups) await p.mouse.click(p.__groups[1].x, p.__groups[1].y); }, ms: 1000 },
   // (trails on, playing, then paused: they draw back into their trains in 4 s; Max, 2026-11-29: "Rewind trails should fade
   // with time. Now they seem to stay when stopped")
   { name: 'rewind trails pause', files: true, setup: async (p) => { await dayBack(p); await p.evaluate(() => { window.__map.jumpTo({ zoom: 10 }); }); await speedTo(p, 3);

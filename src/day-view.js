@@ -70,7 +70,7 @@ const TAIL_MIN_MS = 2 * 60000;
 const TAIL_MAX_MS = 40 * 60000;
 const TAIL_MIN_M = 50;
 
-export function createDayView({ history, overview = async () => null, stationName = sig => sig, now, delay, net, liveOf = () => null, onMode = () => {}, onClose = () => {}, onPick = () => {}, onGone = () => {}, onCompact = () => {}, canCompact = () => true }) {
+export function createDayView({ history, overview = async () => null, stationName = sig => sig, now, delay, net, liveOf = () => null, labelAt = null, onMode = () => {}, onClose = () => {}, onPick = () => {}, onGone = () => {}, onCompact = () => {}, canCompact = () => true }) {
   const root = document.documentElement;
   let day = null;                     // src/day-trains.js, made at the first open (the rail network is there by then)
   let shown = false, T = null, rate = 0, speed = FIRST_SPEED, lastTs = null, waiting = false, timer = null;
@@ -532,7 +532,9 @@ export function createDayView({ history, overview = async () => null, stationNam
     bubbleFor = minuteNow();
     bubbleW = null;   // (measured again where it is placed)
     if (!same) { hold.held = null; hold.g = null; }
+    if (!placing) { placing = true; try { placeBubble(); } finally { placing = false; } }   // (in its place from its first frame)
   }
+  let placing = false;   // (placeBubble builds it again each new minute: not placed twice over)
   // The picked train's whole trip so far (Max, 2026-11-27: "Either all or nothing"): its earlier slots are fetched, newest
   // first, one at a time, until one it isn't in (or no file, or the oldest kept); meanwhile the clock says Loading and
   // no line shows. ~40 kB a slot packed (a 3-hour trip ~0.5 MB), each once a session.
@@ -599,19 +601,21 @@ export function createDayView({ history, overview = async () => null, stationNam
   // it first, else above or beside it, where no station's name is; held still on whole device pixels: src/map.js
   // labelAt), its words as of the moment. Kept on the screen across (up or down) by moving along, its arrow still at
   // the train.
-  let lastPlace = null;
-  function placeBubble(place = lastPlace) {
-    lastPlace = place;
+  // (labelAt: the map's placing, handed in, so a bubble is placed the moment it is shown: a group's bubble was shown
+  // where the last bubble had been until the map moved, Max's phone, 2026-11-30: "pressing a label 'n trains' the popup
+  // appears where ever the LAST popup appeared"; a station's before any frame had placed one, in the top left corner)
+  function placeBubble(place = labelAt) {
     if (station && place) {
       place(stationHold, station.lon, station.lat, station.w, station.h, false);
       put(stationEl, stationHold, station.w);
       glideOn();
     }
     if (!bubbleIds || !place) return;
-    const p = placeAt(bubbleIds[0]);
+    // (a group's bubble by its first train that has a place: it went with its first train's trip, the others still running)
+    const p = picked ? placeAt(picked) : bubbleIds.map(placeAt).find(Boolean);
     if (!p && T !== null && !ready(T)) return;   // (its file still coming: held where it is)
     if (!p) { const was = picked; hideBubble(); if (was) onGone(); return; }
-    if (bubbleFor !== minuteNow()) bubble(bubbleAll, picked);
+    if (bubbleFor !== minuteNow()) { placing = true; try { bubble(bubbleAll, picked); } finally { placing = false; } }
     if (bubbleW === null) { bubbleW = bubbleEl.offsetWidth; bubbleH = bubbleEl.offsetHeight; }
     place(hold, p.lon, p.lat, bubbleW, bubbleH);
     put(bubbleEl, hold, bubbleW);

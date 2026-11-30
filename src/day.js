@@ -92,7 +92,7 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
   }
 
   function make() {
-    view = createDayView({ history: (a, b) => feeds().history(a, b), overview: () => feeds().fileOf('daysum').catch(() => null), stationName, now, delay: drawDelay, net, liveOf: live,
+    view = createDayView({ history: (a, b) => feeds().history(a, b), overview: () => feeds().fileOf('daysum').catch(() => null), stationName, now, delay: drawDelay, net, liveOf: live, labelAt: (...a) => map.labelAt(...a),
       onMode(past, picked) {
         frame.invalidate(!past);   // (back to live: the live trains at once, from the next frame)
         // (a train picked at live and followed: still followed at the earlier moment, its place from there)
