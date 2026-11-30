@@ -175,37 +175,27 @@ try {
     if (!pair || Math.hypot(pair[0].x - pair[1].x, pair[0].y - pair[1].y) < 100) notes.push(`the group bubble: no two groups 100 px apart at live over Stockholm (${gs.length} groups); not checked`);
     else {
       const [a, b] = pair;
-      await page.mouse.click(a.x, a.y);
+      await page.mouse.click(a.x, a.y + 12);   // (its words, under its point)
       await sleep(700);
+      // (the first tap must have opened a group's list: a tap that met a train instead picks it and the camera goes there)
+      const first = await page.evaluate(() => !document.getElementById('day-bubble').hidden && Boolean(document.querySelector('#day-bubble .db-pick')));
+      if (!first) notes.push('the group bubble: the first tap opened no group list; not checked');
+      else {
       await page.evaluate(() => { window.__seen = []; const t0 = performance.now(); const f = () => { const e = document.getElementById('day-bubble'), r = e.getBoundingClientRect();
         window.__seen.push(e.hidden ? null : [r.left + r.width / 2, r.top, r.bottom]); if (performance.now() - t0 < 900) requestAnimationFrame(f); }; requestAnimationFrame(f); });
-      await page.mouse.click(b.x, b.y);
+      await page.mouse.click(b.x, b.y + 12);
       await sleep(1100);
       const seen = await page.evaluate(() => window.__seen);
       const by = s => s && Math.abs(s[0] - b.x) < 70 && (Math.abs(s[1] - b.y) < 80 || Math.abs(s[2] - b.y) < 80);
       const from = seen.findIndex(by), away = from < 0 ? seen.length : seen.slice(from).filter(s => !by(s)).length;
       expect(from >= 0 && from <= 3 && !away, `the second group's bubble: by it from frame ${from} (the tap's first frames wanted), ${away} frames away from it after`);
-      await page.keyboard.press('Escape');
-      await sleep(300);
+      }
+      // (Esc only while a bubble shows: without one it closes Rewind, and every step after failed)
+      if (await page.evaluate(() => !document.getElementById('day-bubble').hidden)) { await page.keyboard.press('Escape'); await sleep(300); }
+      await page.evaluate(() => { if (window.__day.picked) window.__day.hideBubble(); });
     }
     await page.evaluate(v => window.__map.jumpTo({ center: v.c, zoom: v.z }), view0);
     await sleep(600);
-  }
-
-  // ---- Nothing moves from under the finger (Max, 2026-11-30: "scrubbing from live to past time brings back the search
-  // bar above, making the whole UI move"): a chip's page at half at live, a finger back in time on the bar: the bar
-  // where it was in every frame while the finger is down; the page closes as it lifts ----
-  {
-    await page.evaluate(() => { window.__stack.open('stats', { go: true }); }); await sleep(1200);
-    await page.evaluate(() => window.__stack.setLevel(1)); await sleep(1000);
-    const r = await page.evaluate(() => { const b = document.querySelector('#day .day-track').getBoundingClientRect(); return { l: b.left, w: b.width, y: b.top + b.height / 2 }; });
-    await page.evaluate(() => { window.__tops = []; window.__topsOn = true; const f = () => { if (window.__day.pressed) window.__tops.push(Math.round(document.getElementById('day').getBoundingClientRect().top)); if (window.__topsOn) requestAnimationFrame(f); }; requestAnimationFrame(f); });   // (while the finger is down)
-    await fingerDrag(page, { x: r.l + r.w - 3, y: r.y }, { x: r.l + r.w * 0.6, y: r.y }, { steps: 20, stepMs: 30 });
-    const held = await page.evaluate(() => { window.__topsOn = false; return { tops: [...new Set(window.__tops)], past: window.__day.past }; });
-    await sleep(900);
-    const after = await page.evaluate(() => window.__stack.top());
-    expect(held.past && held.tops.length === 1 && after === 'home', `a finger back in time over a page at half: the bar's top while held ${held.tops.join(' → ')} (one wanted), back in time ${held.past}, then ${after} (home wanted)`);
-    await page.evaluate(() => window.__day.live()); await sleep(800);
   }
 
   // ---- Back in time: a drag on the ribbon ----
@@ -253,7 +243,7 @@ try {
   await page.evaluate(t => window.__day.seek(t), pick.p.time + 60000);
   await sleep(500);
   const later = await page.evaluate(id => (window.__last3d ?? []).find(x => x.id === id) ?? null, pick.h.id);
-  expect(later && Math.hypot(later.lon - drawn.lon, later.lat - drawn.lat) > 0.002, `train ${pick.h.number} did not move with the moment`);
+  expect(drawn && later && Math.hypot(later.lon - drawn.lon, later.lat - drawn.lat) > 0.002, `train ${pick.h.number} did not move with the moment`);
 
   // ---- The bubble ----
   await page.evaluate(t => window.__day.seek(t), pick.p.time);
@@ -802,6 +792,23 @@ try {
     break;
   }
   if (expect(held, 'no train could be followed for the slider')) expect(moved < 4, `the followed train is ${Math.round(moved)} px off where it is held after the slider zoomed`);
+  // ---- Nothing moves from under the finger (Max, 2026-11-30: "scrubbing from live to past time brings back the search
+  // bar above, making the whole UI move"): a chip's page at half at live, a finger back in time on the bar: the bar
+  // where it was in every frame while the finger is down; the page closes as it lifts ----
+  {
+    await page.evaluate(() => { if (!window.__day.isOpen) document.getElementById('open-day')?.click(); window.__day.live(); }); await toRest(page); await sleep(800);
+    await page.evaluate(() => { window.__stack.open('stats', { go: true }); }); await sleep(1200);
+    await page.evaluate(() => window.__stack.setLevel(1)); await sleep(1000);
+    const r = await page.evaluate(() => { const b = document.querySelector('#day .day-track').getBoundingClientRect(); return { l: b.left, w: b.width, y: b.top + b.height / 2 }; });
+    await page.evaluate(() => { window.__tops = []; window.__topsOn = true; const f = () => { if (window.__day.pressed) window.__tops.push(Math.round(document.getElementById('day').getBoundingClientRect().top)); if (window.__topsOn) requestAnimationFrame(f); }; requestAnimationFrame(f); });   // (while the finger is down)
+    await fingerDrag(page, { x: r.l + r.w - 3, y: r.y }, { x: r.l + r.w * 0.6, y: r.y }, { steps: 20, stepMs: 30 });
+    const held = await page.evaluate(() => { window.__topsOn = false; return { tops: [...new Set(window.__tops)], past: window.__day.past }; });
+    await sleep(900);
+    const after = await page.evaluate(() => window.__stack.top());
+    expect(held.past && held.tops.length === 1 && after === 'home', `a finger back in time over a page at half: the bar's top while held ${held.tops.join(' → ')} (one wanted), back in time ${held.past}, then ${after} (home wanted)`);
+    await page.evaluate(() => window.__day.live()); await sleep(800);
+  }
+
   expect(!page.errors.length, `errors on the page: ${page.errors.join(' | ')}`);
   await page.close();
 
