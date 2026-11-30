@@ -400,6 +400,7 @@ export function createStatsPage(root, { openTrain, openStation, describe, filter
       bars.update(s.brands, companiesOpen);
       more.hidden = s.brands.length <= COMPANIES_SHOWN;
       more.textContent = companiesOpen ? t('stShowFewer') : t('stShowAll', s.brands.length);
+      more.setAttribute('aria-expanded', String(companiesOpen));   // (open: a computer keeps it in sight, src/css/stats.css)
     };
     return el;
   }

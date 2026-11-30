@@ -41,7 +41,7 @@ function recorder() {
     let text = '';
     for (const c of el.childNodes) if (c.nodeType === 3) text += c.textContent;
     text = text.trim().replace(/\s+/g, ' ').slice(0, 40) || el.getAttribute('aria-label') || '';
-    return { pg, el: `${el.tagName.toLowerCase()}${cls ? `.${cls}` : ''}`, text, bottom: Boolean(el.closest('.sh-grab, .sh-more')), btn: Boolean(el.closest('.sh-btns, .panel-buttons')), search: Boolean(el.closest('.sh-search')),
+    return { pg, el: `${el.tagName.toLowerCase()}${cls ? `.${cls}` : ''}`, text, bottom: Boolean(el.closest('.sh-grab, .sh-more') || (innerWidth >= 440 && el.closest('#panel .panel-more'))), btn: Boolean(el.closest('.sh-btns, .panel-buttons')), search: Boolean(el.closest('.sh-search')),
       pinned: Boolean(el.closest('#panel > .panel-head, .tl-head')),   // (they stay at the page's top as it scrolls: src/css/train-card.css, sticky)
       roll: Boolean(el.closest('.cd-late, .roll, .st-odo')) };   // (numbers that roll on purpose, src/motion.js roll; Statistik's odometer wheels, in sight at half on its own card since 2026-11-25)
   };
@@ -158,7 +158,7 @@ function analyse(rec, kind, { glide = false } = {}) {
   for (const [id, s] of series) {
     if (!a.has(id) || s.length < 4) continue;
     if (meta[id].pg === 'screen' && !/status|map-btn|sh-/.test(meta[id].el)) continue;
-    if (meta[id].bottom || meta[id].roll) continue;   // (the sheet's bottom band, "Mer ⌄": it rides the bottom edge; a rolling number)
+    if (meta[id].bottom || meta[id].roll) continue;   // (the sheet's bottom band, "Mer ⌄", and a computer's "Fewer" under the stops' own box since 2026-11-30: they ride the bottom edge; a rolling number)
     // jump: at rest (3 frames within 0.5 px) then moving 1 px or more again; or turning back by 2 px or more
     // (each axis on its own: a page sliding in sideways while the sheet rises is two smooth motions)
     // (at rest on one axis while it moves on the other counts: a title sliding in sideways, still in height, then
@@ -209,7 +209,7 @@ function analyse(rec, kind, { glide = false } = {}) {
         const total = Math.abs(rel.at(-1) - rel[0]);
         const pop = total >= 3 && big >= total * 0.8 && frames.length >= 6;
         // (a card's top buttons glide to their new places on purpose: only a one-frame pop of theirs counts)
-        if (!pop && (meta[id].btn || kind === 'reveal' || kind === 'fold')) continue;
+        if (!pop && (meta[id].btn || meta[id].bottom || kind === 'reveal' || kind === 'fold')) continue;   // (and what rides the bottom edge)
         finds.push({ kind: pop ? 'pop' : 'redrawn', id, what: say(id), info: `moved ${lo.toFixed(0)}…${hi.toFixed(0)} px under the sheet's top (start ${rel[0].toFixed(0)}, end ${rel.at(-1).toFixed(0)}, biggest step ${big.toFixed(1)})` });
       }
       const ws = s.map(p => p.w), wd = Math.abs(ws.at(-1) - ws[0]);

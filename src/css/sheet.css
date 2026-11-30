@@ -199,6 +199,13 @@
 
   /* A computer */
   @media (min-width: 440px) {
+    /* A page's title line (with ‹) stays at the top as the page scrolls, as the train card's head does; and a long list's
+       "Fewer" (Statistik's companies, Filter's) stays in sight at the page's bottom while the list is open (2026-11-30,
+       found with Max's notes of the train card's head and "Mindre") */
+    #sheet[data-h="2"] .pg > :is(.g-head, .panel-head):first-child,
+    #sheet[data-h="2"] .pg > :first-child > .panel-head:first-child { position: sticky; top: 0; z-index: 3; background: var(--bg); box-shadow: 0 -12px 0 var(--bg), 0 6px 0 var(--bg); }
+    .pg :is(.st-more, .co-more)[aria-expanded="true"] { position: sticky; bottom: 4px; z-index: 2; }
+    .pg .st-more[aria-expanded="true"] { padding: 6px 12px; border-radius: 999px; background: var(--card); box-shadow: var(--shadow-s); }
     #sheet { left: calc(var(--sheet-inset) + env(safe-area-inset-left, 0px)); right: auto; top: calc(var(--sheet-inset) + env(safe-area-inset-top, 0px)); bottom: auto; width: var(--sheet-w); border-radius: var(--radius); box-shadow: var(--shadow); padding: 0;
       transition: height calc(var(--t-glide) * var(--mk, 1)) var(--ez); will-change: height; }
     #sheet-grip { display: none; }
