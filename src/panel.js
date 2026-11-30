@@ -20,6 +20,7 @@ import { abroadEnds, flagSvg } from './abroad.js';
 
 import { esc } from './html.js';
 import { isWide } from './layout.js';
+import { ownList } from './own-list.js';
 
 const time = t => (t ? hhmm(t) : '');
 
@@ -660,38 +661,15 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
   // A computer's full card: what is above the stops stays, the stops (or "i"'s numbers) scroll in a box of their own
   // that fills the rest of the card, "Fewer" under it always in sight (Max's PC, 2026-11-30: "Expanded train cards should
   // always show the part above the stations, and stations are scrollable by themselves"; "Mindre ^ ... should always be
-  // visible"). The box's height (--list-max) is what is left of the page under it, never under LIST_MIN (then the page
-  // scrolls as a whole, as before: Status folded open on a low screen); src/css/train-card.css. Measured afresh whenever
-  // the page or the card changes size; the sheet's full is measured without it (src/pages/train.js atFull).
-  const LIST_MIN = 176;   // (four stops)
-  let fitAsked = false;
-  function fitList() {
-    fitAsked = false;
-    const page = el.closest('.pg'), on = Boolean(page) && isWide() && el.classList.contains('full');
-    const box = on && el.querySelector(el.classList.contains('info') ? '.panel-info-box' : '.panel-table'), more = on && el.querySelector('.panel-more');
-    if (!box || !more || !page.clientHeight) { if (el.style.getPropertyValue('--list-max')) el.style.removeProperty('--list-max'); return; }
-    const ps = getComputedStyle(page), ms = getComputedStyle(more);
-    const bottom = page.getBoundingClientRect().top + page.clientHeight - parseFloat(ps.paddingBottom);
-    const over = more.getBoundingClientRect().bottom + parseFloat(ms.marginBottom) - bottom;
-    const h = Math.max(LIST_MIN, Math.floor(box.offsetHeight - over));
-    if (el.style.getPropertyValue('--list-max') !== `${h}px`) el.style.setProperty('--list-max', `${h}px`);
-  }
-  const askFit = () => { if (!fitAsked) { fitAsked = true; requestAnimationFrame(fitList); } };
-  if (typeof ResizeObserver === 'function') {
-    const ro = new ResizeObserver(askFit);
-    ro.observe(el);
-    // (the page it is in: the sheet growing and shrinking around it; it may come later)
-    new MutationObserver(() => { const page = el.closest('.pg'); if (page && !page.__listFit) { page.__listFit = true; ro.observe(page); } askFit(); })
-      .observe(el, { attributes: true, attributeFilter: ['class'] });
-  }
-  addEventListener('resize', askFit);
-  // The scroller of the stops: their own box on a computer's full card (above), else the page, else the timeline itself.
-  const ownList = box => Boolean(el.style.getPropertyValue('--list-max')) && box.scrollHeight > box.clientHeight + 1;
+  // visible"); src/own-list.js, src/css/train-card.css; the sheet's full measured without it (src/pages/train.js atFull).
+  const stopsBox = ownList(el, { box: () => el.querySelector(el.classList.contains('info') ? '.panel-info-box' : '.panel-table'),
+    after: () => el.querySelector('.panel-more'), on: () => isWide() && el.classList.contains('full') });
+  new MutationObserver(stopsBox.fit).observe(el, { attributes: true, attributeFilter: ['class'] });
   // Scroll the timeline (only it) so the train's place is in view; it shows only on the full card.
   function toNext(glide = false) {
     const box = el.querySelector('.panel-table'), next = el.querySelector('.tl-now') ?? el.querySelector('.tl-row.next');
     if (!box || !next) return;
-    if (ownList(box)) {
+    if (stopsBox.active(box)) {
       const at = next.getBoundingClientRect().top - box.getBoundingClientRect().top;
       if (at > box.clientHeight - 60 || at < 0) box.scrollTo({ top: box.scrollTop + at - box.clientHeight * 0.4, behavior: glide && !reduceMotion() ? 'smooth' : 'auto' });
       return;
@@ -844,5 +822,5 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
     showGlance();
   }
   const toggleFollow = () => { if (!openId || !canFollow) return; setFollowing(!following); onFollow?.(openId, following); };
-  return { open, close, hide, show, setFollowing, toggleFollow, closePick, get following() { return following && canFollow; }, get canFollow() { return Boolean(openId) && canFollow; }, get number() { return number; }, get route() { return shown?.train?.id === openId ? shown.route ?? null : null; }, setStatus, relabel, wake, reroute, placesReady, wayChanged, get openId() { return openId; }, get hidden() { return el.hidden; } };
+  return { measureWhole: fn => stopsBox.without(fn), open, close, hide, show, setFollowing, toggleFollow, closePick, get following() { return following && canFollow; }, get canFollow() { return Boolean(openId) && canFollow; }, get number() { return number; }, get route() { return shown?.train?.id === openId ? shown.route ?? null : null; }, setStatus, relabel, wake, reroute, placesReady, wayChanged, get openId() { return openId; }, get hidden() { return el.hidden; } };
 }

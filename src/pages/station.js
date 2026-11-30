@@ -46,8 +46,13 @@ export function createStationPages(ctx) {
       name: () => stations.get(sig)?.name ?? st0.name, kind: 'station', snap: false,
       // (a computer: it opens tall, its departures down the screen; half showed 4 (Max, 2026-11-28, UI review question 6))
       startLevel: () => (isWide() ? 2 : 1),
+      // (its full: the whole board, without a computer's own box for the rows; src/own-list.js)
+      atFull: measure => board.measureWhole(measure),
       show(el, { prev, dir, again = false }) {
-        el.append(boardEl, extra);
+        el.append(boardEl);
+        // (a computer: under the name, as the rows scroll in their own box; a phone: under the rows, as before, so its half
+        // shows departures, 2026-11-30)
+        if (isWide()) board.setExtra(extra); else { board.setExtra(null); el.append(extra); }
         if (!again && !peekTipSeen()) extra.insertAdjacentHTML('afterbegin', `<p class="tip">${icon('info', 16)}<span>${esc(t('peekTip'))}</span></p>`);
         const st = stations.get(sig) ?? st0;
         if (board.openSig !== sig) board.open(st);

@@ -22,8 +22,15 @@ import { lateClass } from './lateness.js';
 import { icon } from './icons.js';
 import { hhmm, now } from './clock.js';
 import { t } from './i18n.js';
+import { isWide } from './layout.js';
+import { ownList } from './own-list.js';
 
 export function createBoard(el, { load, loadDay = null, stationName, onPickTrain, onClose, messages = null, onFull = null }) {
+  let extraEl = null;
+  // A computer at full: the name, the messages, the tabs and the search stay, the rows scroll in a box of their own
+  // (src/own-list.js; found 2026-11-30 with Max's note of the train card: the search's field and × went out of sight at
+  // once as it scrolled to the next train)
+  const rowBox = ownList(el, { box: () => el.querySelector('.panel-table'), on: () => isWide() && el.closest('#sheet')?.dataset.h === '2' });
   let said = false;
   const classed = () => { if (said || !onFull) return; said = true; queueMicrotask(() => { said = false; onFull(el.classList.contains('full')); }); };
   let station = null;     // { sig, name }
@@ -96,6 +103,9 @@ export function createBoard(el, { load, loadDay = null, stationName, onPickTrain
       `<div class="seg board-tabs" role="group" aria-label="${t('depOrArr')}">` +
       `<button type="button" data-act="Avgang" aria-pressed="${dep}">${t('departures')}</button>` +
       `<button type="button" data-act="Ankomst" aria-pressed="${!dep}">${t('arrivals')}</button></div>` + body;
+    // (the page's own row under the name: Save a trip from here, the Peek tip; src/pages/station.js setExtra. It came under
+    // all the rows, the whole day's when searching; found 2026-11-30)
+    if (extraEl) el.querySelector('.panel-head')?.after(extraEl);
     if (loadDay) {   // the search button beside the tabs
       const tabs = el.querySelector('.board-tabs');
       tabs.insertAdjacentHTML('afterend', `<button type="button" class="board-find" aria-pressed="${finding}" aria-label="${t(finding ? 'boardFindClose' : 'boardFind')}">${icon(finding ? 'close' : 'search', 18)}</button>`);
@@ -233,6 +243,7 @@ export function createBoard(el, { load, loadDay = null, stationName, onPickTrain
     const table = box.querySelector('.panel-table');
     if (!table) return;
     if (toNow) {   // the first train not gone at the top
+      rowBox.now();
       const next = table.querySelector('.bd-row:not(.gone)');
       table.scrollTop = next ? next.offsetTop : table.scrollHeight;   // (the table is the rows' offsetParent)
       // In the one sheet (2026-11-22) the table doesn't scroll itself: its page does (src/stack.js, at full height).
@@ -281,5 +292,7 @@ export function createBoard(el, { load, loadDay = null, stationName, onPickTrain
   // Back in front (src/main.js visibilitychange): the open board at once, not at its next refresh.
   const wake = relabel;
 
-  return { open, close, relabel, wake, get openSig() { return station?.sig ?? null; } };
+  return { open, close, relabel, wake, get openSig() { return station?.sig ?? null; },
+    setExtra(node) { extraEl = node; if (node && el.querySelector('.panel-head')) el.querySelector('.panel-head').after(node); },
+    measureWhole: fn => rowBox.without(fn) };
 }
