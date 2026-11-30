@@ -215,7 +215,9 @@ function analyse(rec, kind, { glide = false } = {}) {
       const ws = s.map(p => p.w), wd = Math.abs(ws.at(-1) - ws[0]);
       if (wd >= 3) {
         let big = 0;
-        for (let k = 1; k < s.length; k++) big = Math.max(big, Math.abs(ws[k] - ws[k - 1]));
+        // (one frame only, as for the place above: the check of 2026-11-30 saw a 14 → 20 px svg "in one frame" on
+        // 'station → back to train' in a slow run, 34 frames where alone 46; alone it never did)
+        for (let k = 1; k < s.length; k++) if (s[k].i === s[k - 1].i + 1 && s[k].t - s[k - 1].t <= 40) big = Math.max(big, Math.abs(ws[k] - ws[k - 1]));
         if (big >= wd * 0.8) finds.push({ kind: 'pop', id, what: say(id), info: `width ${ws[0]} → ${ws.at(-1)} in one frame` });
       }
     }

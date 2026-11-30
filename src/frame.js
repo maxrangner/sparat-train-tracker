@@ -76,8 +76,12 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
       dayById = new Map();
       for (const x of view.at(T, near)) {
         dayById.set(x.id, x);
-        if (filter.active && !filter.shows(x.brand, x.late === null || x.late === undefined ? 'unknown' : lateClass(x.late))) continue;
+        const hidden = filter.active && !filter.shows(x.brand, x.late === null || x.late === undefined ? 'unknown' : lateClass(x.late));
+        if (hidden && x.id !== view.picked) continue;
         x.night = nightAt(x, sun);
+        // (the picked train the filter hides: its model grey and see-through, no dot or label of its own; its ring and
+        // bubble stay. Max, 2026-11-30: "Display the train model but as transparent and color less"; it was not drawn)
+        if (hidden) { drawn.push({ ...x, ghost: true }); continue; }
         drawn.push(x);
         if (near(x.lon, x.lat)) features.push(point(x, pastProps(x)));
       }
@@ -100,8 +104,8 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
     if (one) {
       one.night = old?.night ?? 0;
       dayById.set(pk, one);
-      const i = drawn.indexOf(old);
-      if (i >= 0) drawn[i] = one;
+      const i = drawn.findIndex(d => d.id === pk);
+      if (i >= 0) drawn[i] = drawn[i].ghost ? { ...one, ghost: true } : one;
     }
     map.tick(ts);
     map.setSelectedPlace(one || null, one ? pastProps(one) : null);
