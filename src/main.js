@@ -91,7 +91,7 @@ const FILES_DELAY_MS = 30 * 1000;
 
 window.__started = true;
 // How fast pages and the sheet go (Debug → Animation speed): src/css/tokens.css [data-mspeed].
-const markMotion = () => { const d = document.documentElement.dataset; d.mspeed = settings.motionSpeed; d.morePill = settings.morePill ? 'on' : 'off'; };
+const markMotion = () => { document.documentElement.dataset.mspeed = settings.motionSpeed; };
 markMotion();   // (index.html reports it on screen if this line is never reached)
 translatePage();
 
@@ -154,7 +154,7 @@ const map = createMap('map', {
 });
 // The viewer count (Max, 2026-11-23; src/count.js): only builds made to count (VITE_COUNT_URL), app or site; Settings →
 // Debug → "Don't count me" stops it here.
-startCount({ url: import.meta.env.VITE_COUNT_URL, kind: isNative() ? 'a' : 's', off: () => settings.noCount });
+startCount({ url: import.meta.env.VITE_COUNT_URL, kind: isNative() ? 'a' : 's' });
 const stations = createStationList({ routes, map });
 const follow = id => map.follow(() => frame.placeNow(id), () => panel.setFollowing(false));   // (gone or dragged off: following stops)
 const panel = createPanel(panelEl, {

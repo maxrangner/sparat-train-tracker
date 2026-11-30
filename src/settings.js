@@ -27,9 +27,9 @@ const DEFAULTS = {
   accent: DEFAULT_ACCENT,
   // (trainCard, 'compact' or 'expanded', was a setting until 2026-11-20, Max: "Remove tågkort setting"; the card
   // always opens compact. A phone's saved value is left unread.)
-  // A stop Trafikverket gives no expected time for, counted down to (Max, 2026-11-15, 1B, with a Debug switch to A):
-  // 'guess', its planned time plus the lateness now (shown with ≈), or 'planned'.
-  noEstimate: 'guess',
+  // (Removed from Debug 2026-11-30, Max: "Remove debug ... and mark what they are set to now as choices to be kept":
+  // a stop with no expected time counts down to its planned time + the lateness now (≈); the way not known dashed
+  // straight; no pill behind "More ⌄"; every page counted (src/count.js). A value a phone saved before is left unread.)
   // Disruptions on the map (Max, 2026-11-18): 'all' (problems and rail work, the default: "Alla"), 'problems' (faults
   // and incidents only: "Fel") or 'off'. The menu's list always has them all.
   disruptionsMap: 'all',
@@ -38,12 +38,6 @@ const DEFAULTS = {
   // Rewind's trails: every moving train a fading line behind it (Max, 2026-11-28: "Add a toggle feature: trails";
   // "Rewind only"; its button in the Rewind bar). Off until switched on there.
   dayTrails: false,
-  // A stretch of the open train's way that is not known (TODO 77; Debug, Max 2026-11-28: "E, with C as debug toggle"):
-  // 'straight' (E: dashed straight to each known stop) or 'rails' (C: dashed along the rails, the way the line guessed).
-  unknownWay: 'straight',
-  // The grey pill behind the sheet's "More ⌄" at its bottom edge (Debug, Max 2026-11-26: "remove the little pill around
-  // 'More v' etc. Put in as a debug toggle"): off. src/css/sheet.css .sh-more.
-  morePill: false,
   // How fast a page change and the sheet's glide go (Debug, Max 2026-11-24: "add setting for animation speed. Use current
   // speed as fast, and add a slower at 75%"): 'fast' (as before) or 'calm' (75 % of the speed: 4/3 of the time).
   // src/css/tokens.css :root[data-mspeed]; src/motion.js speed().
@@ -63,18 +57,15 @@ const DEFAULTS = {
   // Max, 2026-11-21, sketch C: a switch on the card; moved here 2026-11-22, his wish). Until then kept by itself as
   // localStorage 'allPlaces': read once below.
   allPlaces: false,
-  // The shop window (build plan part 6, idea 4; on by default, Max can turn it off): the phone on its side, untouched
-  // for 30 s, tours the map by itself (src/shop-window.js).
-  shopWindow: true,
-  // The sun's line (Max's idea 6, 2026-11-22: "with toggle in settings"; src/sun.js): night as a soft shade on the map
-  // and the trains' windows lit where it is night. On (the plan's choice; Max can turn it off).
-  dayNight: true,
+  // The shop window (build plan part 6, idea 4): the phone on its side, untouched for 30 s, tours the map by itself
+  // (src/shop-window.js). The sun's line (Max's idea 6; src/sun.js): night as a soft shade on the map, the trains'
+  // windows lit. Both PAUSED since 2026-11-30 (Max: "Pause and remove from settings"; TODO 94, 95): off, their rows gone,
+  // a value saved or in the address left unread (valid below); the code stays.
+  shopWindow: false,
+  dayNight: false,
   // The scale slider on the map's right edge (Max's idea 10; src/scale-slider.js). Off by default (Max, 2026-11-23: "Put
   // the zoom bar behind an options toggle. Default off"): off, the compass says 3D while flat, + and − with a mouse.
   scaleSlider: false,
-  // Not counted as a viewer on this phone or browser (Debug, Max 2026-11-23: his own pages and phone stay out of the
-  // numbers; src/count.js).
-  noCount: false,
 };
 // The address name of each setting. Every change takes effect at once, without reloading the page (Max, 2026-11-12):
 // whoever shows a setting listens with onSettingChange.
@@ -89,12 +80,9 @@ const KEYS = {
   realClose: { param: 'realclose' },
   trueSize: { param: 'truesize' },
   accent: { param: 'accent' },
-  noEstimate: { param: 'noest' },
   disruptionsMap: { param: 'dis' },
   routeEdge: { param: 'routeedge' },
   dayTrails: { param: 'trails' },
-  unknownWay: { param: 'unknownway' },
-  morePill: { param: 'morepill' },
   motionSpeed: { param: 'mspeed' },
   routeNames: { param: 'routenames' },
   nameSide: { param: 'nameside' },
@@ -104,7 +92,6 @@ const KEYS = {
   shopWindow: { param: 'shop' },
   dayNight: { param: 'daynight' },
   scaleSlider: { param: 'slider' },
-  noCount: { param: 'nocount' },
 };
 const STORE = 'settings';
 
@@ -127,22 +114,18 @@ const valid = {
   realClose: halves(1, 6),
   trueSize: v => (v === true || v === 'true' || v === '1' ? true : v === false || v === 'false' || v === '0' ? false : undefined),
   accent: v => (typeof v === 'string' && Object.hasOwn(ACCENTS, v) ? v : undefined),
-  noEstimate: v => (['guess', 'planned'].includes(v) ? v : undefined),
   disruptionsMap: v => (['all', 'problems', 'off'].includes(v) ? v : undefined),
   routeEdge: v => (v === true || v === 'true' || v === '1' ? true : v === false || v === 'false' || v === '0' ? false : undefined),
   dayTrails: v => (v === true || v === 'true' || v === '1' ? true : v === false || v === 'false' || v === '0' ? false : undefined),
-  unknownWay: v => (['straight', 'rails'].includes(v) ? v : undefined),
-  morePill: v => (v === true || v === 'true' || v === '1' ? true : v === false || v === 'false' || v === '0' ? false : undefined),
   motionSpeed: v => (['fast', 'calm'].includes(v) ? v : undefined),
   routeNames: v => (v === 'contrast' ? v : undefined),   // (fixed since 2026-11-23: Max, 'Remove debug settings'; a value saved before is ignored)
   nameSide: v => (v === 'auto' ? v : undefined),   // (fixed, as routeNames)
   pillSide: v => (v === 'auto' ? v : undefined),   // (fixed, as routeNames)
   colourBlind: v => (v === true || v === 'true' || v === '1' ? true : v === false || v === 'false' || v === '0' ? false : undefined),
   allPlaces: v => (v === true || v === 'true' || v === '1' ? true : v === false || v === 'false' || v === '0' ? false : undefined),
-  shopWindow: v => (v === true || v === 'true' || v === '1' ? true : v === false || v === 'false' || v === '0' ? false : undefined),
-  dayNight: v => (v === true || v === 'true' || v === '1' ? true : v === false || v === 'false' || v === '0' ? false : undefined),
+  shopWindow: () => undefined,   // (paused 2026-11-30: always the default, off)
+  dayNight: () => undefined,   // (paused, as shopWindow)
   scaleSlider: v => (v === true || v === 'true' || v === '1' ? true : v === false || v === 'false' || v === '0' ? false : undefined),
-  noCount: v => (v === true || v === 'true' || v === '1' ? true : v === false || v === 'false' || v === '0' ? false : undefined),
 };
 
 export const settings = Object.fromEntries(Object.entries(DEFAULTS).map(([k, d]) =>

@@ -668,15 +668,11 @@ try {
   await page.keyboard.press('Escape');
   await sleep(300);
 
-  // ---- The sun's line ----
-  const sun = await page.evaluate(() => { const ids = window.__map.getStyle().layers.map(l => l.id); return { sun: ids.indexOf('sun'), mask: ids.indexOf('sweden-mask'), vis: window.__map.getLayoutProperty('sun', 'visibility') }; });
-  expect(sun.sun >= 0 && sun.sun < sun.mask && sun.vis === 'visible', `the sun's layer: ${JSON.stringify(sun)}`);
-  await page.evaluate(() => window.__stack.open('page:settings'));
-  await sleep(400);
-  await page.evaluate(() => document.querySelector('.seg[data-key="dayNight"] [data-v="false"]').click());
-  await sleep(300);
-  expect(await page.evaluate(() => window.__map.getLayoutProperty('sun', 'visibility')) === 'none', 'Settings → Day and night off did not hide the sun\'s line');
-  await page.evaluate(() => document.querySelector('.seg[data-key="dayNight"] [data-v="true"]').click());
+  // ---- The sun's line: PAUSED since 2026-11-30 (Max: "Pause and remove from settings the 'dag och natt'"; TODO 95): its
+  // layer is there but hidden, and Settings has no row for it. (Its checks before the pause: git log -S"dayNight" here.)
+  const sun = await page.evaluate(() => { const ids = window.__map.getStyle().layers.map(l => l.id); return { sun: ids.indexOf('sun'), vis: window.__map.getLayoutProperty('sun', 'visibility'),
+    row: Boolean(document.querySelector('#settings [data-key="dayNight"]')) }; });
+  expect(sun.vis !== 'visible' && !sun.row, `the sun's line paused: ${JSON.stringify(sun)} (hidden, no row wanted)`);
   await toRest(page);
 
   // ---- The slider ----

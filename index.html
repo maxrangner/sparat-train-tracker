@@ -167,37 +167,25 @@
       <div id="accent-pick" class="accent-pick" inert><div><div class="seg swatches" data-key="accent" role="group" aria-label="Accent colour" data-t-aria="accent"></div></div></div>
       <div class="set-row"><span data-t="colourBlind">Colour-blind mode</span>
         <div class="seg" data-key="colourBlind" role="group" aria-label="Colour-blind mode" data-t-aria="colourBlind"><button type="button" data-v="false" data-t="off">Off</button><button type="button" data-v="true" data-t="on">On</button></div></div>
-      <div class="set-row"><span><span data-t="allPlaces">All places</span><small class="set-sub" data-t="allPlacesSub">between the stops, on a train's page</small></span>
-        <div class="seg" data-key="allPlaces" role="group" aria-label="All places" data-t-aria="allPlaces"><button type="button" data-v="false" data-t="off">Off</button><button type="button" data-v="true" data-t="on">On</button></div></div>
-      <div class="set-row"><span><span data-t="shopWindow">Shop window</span><small class="set-sub" data-t="shopWindowSub">on its side, untouched for 30 s: the map tours by itself</small></span>
-        <div class="seg" data-key="shopWindow" role="group" aria-label="Shop window" data-t-aria="shopWindow"><button type="button" data-v="false" data-t="off">Off</button><button type="button" data-v="true" data-t="on">On</button></div></div>
-      <div class="set-row"><span><span data-t="dayNight">Day and night</span><small class="set-sub" data-t="dayNightSub">night as a shade on the map, lit windows</small></span>
-        <div class="seg" data-key="dayNight" role="group" aria-label="Day and night" data-t-aria="dayNight"><button type="button" data-v="false" data-t="off">Off</button><button type="button" data-v="true" data-t="on">On</button></div></div>
-      <div class="set-row"><span><span data-t="scaleSlider">Zoom slider</span><small class="set-sub" data-t="scaleSliderSub">a bar on the map: Sweden – Town – Trackside</small></span>
+      <div class="set-row"><span data-t="allPlacesSet">Places without stops</span>
+        <div class="seg" data-key="allPlaces" role="group" aria-label="Places without stops" data-t-aria="allPlacesSet"><button type="button" data-v="false" data-t="off">Off</button><button type="button" data-v="true" data-t="on">On</button></div></div>
+      <div class="set-row"><span data-t="scaleSlider">Zoom slider</span>
         <div class="seg" data-key="scaleSlider" role="group" aria-label="Zoom slider" data-t-aria="scaleSlider"><button type="button" data-v="false" data-t="off">Off</button><button type="button" data-v="true" data-t="on">On</button></div></div>
       <div class="set-row"><span data-t="language">Language</span>
         <div class="seg" data-key="language" role="group" aria-label="Language" data-t-aria="language"><button type="button" data-v="sv">Svenska</button><button type="button" data-v="en">English</button></div></div>
       <div class="debug-only set-section menu-label" data-t="debug">Debug</div>
-      <div class="debug-only set-row toy-only"><span><label for="set-toysize" data-t="toySize">toySize</label><small class="set-sub" data-t="toySizeSub"></small></span>
+      <div class="debug-only set-row toy-only"><label for="set-toysize" data-t="toySize">toySize</label>
         <span class="range"><input id="set-toysize" type="range" min="40" max="120" step="10"><output id="set-toysize-out" for="set-toysize"></output></span></div>
-      <div class="debug-only set-row toy-only"><span><span data-t="toyZoom">toyZoom</span><small class="set-sub" data-t="toyZoomSub"></small></span>
-        <div class="seg" data-key="toyZoom" role="group" aria-label="Compact from zoom" data-t-aria="toyZoom"><button type="button" data-v="10">10</button><button type="button" data-v="11">11</button><button type="button" data-v="12">12</button><button type="button" data-v="13">13</button></div></div>
-      <div class="debug-only set-row real-only"><span><label for="set-realsize" data-t="modelSize">modelSize</label><small class="set-sub" data-t="modelSizeSub"></small></span>
+      <div class="debug-only set-row toy-only"><span data-t="toyZoom">toyZoom</span>
+        <div class="seg" data-key="toyZoom" role="group" aria-label="Train models from zoom" data-t-aria="toyZoom"><button type="button" data-v="10">10</button><button type="button" data-v="11">11</button><button type="button" data-v="12">12</button><button type="button" data-v="13">13</button></div></div>
+      <div class="debug-only set-row real-only"><label for="set-realsize" data-t="modelSize">modelSize</label>
         <span class="range"><input id="set-realsize" type="range" min="1" max="4" step="0.5"><output id="set-realsize-out" for="set-realsize"></output></span></div>
-      <div class="debug-only set-row model-only"><span><label for="set-closesize" data-t="closeSize">closeSize</label><small class="set-sub" data-t="closeSizeSub"></small></span>
+      <div class="debug-only set-row model-only"><label for="set-closesize" data-t="closeSize">closeSize</label>
         <span class="range"><input id="set-closesize" type="range" min="1" max="6" step="0.5"><output id="set-closesize-out" for="set-closesize"></output></span></div>
-      <div class="debug-only set-row"><span><span data-t="motionSpeed">motionSpeed</span><small class="set-sub" data-t="motionSpeedSub"></small></span>
+      <div class="debug-only set-row"><span data-t="motionSpeed">motionSpeed</span>
         <div class="seg" data-key="motionSpeed" role="group" aria-label="Animation speed" data-t-aria="motionSpeed"><button type="button" data-v="fast" data-t="speedFast">Fast</button><button type="button" data-v="calm" data-t="speedCalm">Calmer (75 %)</button></div></div>
-      <div class="debug-only set-row"><span><span data-t="morePill">morePill</span><small class="set-sub" data-t="morePillSub"></small></span>
-        <div class="seg" data-key="morePill" role="group" aria-label="Pill behind More" data-t-aria="morePill"><button type="button" data-v="false" data-t="off">Off</button><button type="button" data-v="true" data-t="on">On</button></div></div>
-      <div class="debug-only set-row"><span><span data-t="unknownWay">unknownWay</span><small class="set-sub" data-t="unknownWaySub"></small></span>
-        <div class="seg" data-key="unknownWay" role="group" aria-label="Way not known" data-t-aria="unknownWay"><button type="button" data-v="straight" data-t="unknownStraight">Straight</button><button type="button" data-v="rails" data-t="unknownRails">Along rails</button></div></div>
-      <div class="debug-only set-row"><span><span data-t="routeEdge">routeEdge</span><small class="set-sub" data-t="routeEdgeSub"></small></span>
-        <div class="seg" data-key="routeEdge" role="group" aria-label="Route white edge" data-t-aria="routeEdge"><button type="button" data-v="false" data-t="off">Off</button><button type="button" data-v="true" data-t="on">On</button></div></div>
-      <div class="debug-only set-row"><span><span data-t="noEstimate">noEstimate</span><small class="set-sub" data-t="noEstimateSub"></small></span>
-        <div class="seg" data-key="noEstimate" role="group" aria-label="With no expected time" data-t-aria="noEstimate"><button type="button" data-v="guess" data-t="guessLate">Planned + late</button><button type="button" data-v="planned" data-t="plannedOnly">Planned</button></div></div>
-      <div class="debug-only set-row"><span><span data-t="noCount">noCount</span><small class="set-sub" data-t="noCountSub"></small></span>
-        <div class="seg" data-key="noCount" role="group" aria-label="Don't count me" data-t-aria="noCount"><button type="button" data-v="false" data-t="off">Off</button><button type="button" data-v="true" data-t="on">On</button></div></div>
+      <div class="debug-only set-row"><span data-t="routeEdge">routeEdge</span>
+        <div class="seg" data-key="routeEdge" role="group" aria-label="White edge on the route" data-t-aria="routeEdge"><button type="button" data-v="false" data-t="off">Off</button><button type="button" data-v="true" data-t="on">On</button></div></div>
     </div>
   </div>
   <!-- The connection screen (Max's pick Y, 2026-11-18), from the live mark: src/connection.js draws it. -->

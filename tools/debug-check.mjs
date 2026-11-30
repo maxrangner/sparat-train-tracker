@@ -20,7 +20,7 @@ try {
 
   await go({});
   let s = await shown();
-  expect(s.length >= 5 && s.every(Boolean), `the dev page, nothing chosen: ${s.length} debug rows (heading included), ${rows(s)}`);
+  expect(s.length >= 3 && s.every(Boolean), `the dev page, nothing chosen: ${s.length} debug rows (heading included), ${rows(s)}`);
   await go({ debug: 'off' });
   s = await shown();
   expect(s.every(x => !x), `#debug=off: ${rows(s)}`);
@@ -47,15 +47,19 @@ try {
   s = await shown();
   expect(s.every(Boolean), `#debug: ${rows(s)}`);
   await page.evaluate(() => { try { localStorage.removeItem('debugShown'); } catch {} });
-  // Every Debug row says what it does (Max, 2026-11-29: "the rest needs much better names and descriptions"): a name and
-  // a sub-line under it, in Swedish here and in English; the five rows he had removed are gone.
+  // Every Debug row has a name and no sub-line under it, nor any other Settings row (Max, 2026-11-30: "Remove most of the
+  // explanatory text. What I asked for before was to call the label something better, not add text"), in Swedish here
+  // and in English; the rows he had removed are gone (2026-11-29: five; 2026-11-30: four more, and Shop window and Day
+  // and night paused).
   for (const lang of ['sv', 'en']) {
     await go({ lang, debug: '' });
     const r = await page.evaluate(() => [...document.querySelectorAll('#settings .set-row.debug-only')].map(e => ({
-      name: e.querySelector('[data-t]')?.textContent.trim() ?? '', sub: e.querySelector('.set-sub')?.textContent.trim() ?? '' })));
-    const bare = r.filter(x => !x.name || x.sub.length < 12);
-    expect(r.length === 10 && !bare.length, `${lang}: ${r.length} debug rows (want 10), without a name or sub-line: ${bare.map(x => x.name || '?').join(', ') || 'none'}`);
-    const gone = await page.evaluate(() => ['set-data'].filter(id => document.getElementById(id)).concat(['boardRows', 'homeLegend', 'pageMotion', 'trainSymbol'].filter(k => document.querySelector(`#settings [data-key="${k}"]`))));
+      name: e.querySelector('[data-t]')?.textContent.trim() ?? '' })));
+    const subs = await page.evaluate(() => document.querySelectorAll('#settings small, #settings .set-sub').length);
+    const bare = r.filter(x => !x.name);
+    expect(r.length === 6 && !bare.length && !subs, `${lang}: ${r.length} debug rows (want 6), without a name: ${bare.length}, sub-lines in Settings: ${subs}`);
+    const gone = await page.evaluate(() => ['set-data'].filter(id => document.getElementById(id)).concat(['boardRows', 'homeLegend', 'pageMotion', 'trainSymbol',
+      'morePill', 'unknownWay', 'noEstimate', 'noCount', 'shopWindow', 'dayNight'].filter(k => document.querySelector(`#settings [data-key="${k}"]`))));
     expect(!gone.length, `${lang}: removed rows still there: ${gone.join(', ') || 'none'}`);
   }
   expect(!errors.length, `page errors: ${errors.slice(0, 3).join(' | ') || 'none'}`);
