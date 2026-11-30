@@ -1537,6 +1537,14 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   // changed for this: in a tilted view a change of it changes the perspective, so the whole map jumped when a drag
   // was let go (Max, 2026-11-13 evening: "snaps into a slightly different position after letting go", "snaps and
   // turns"; measured at 55° tilt: the size round the train jumped 29 % in one frame; flat, nothing moved).
+  let pastLabelsOn = false;   // (Rewind's far-out labels: pastLabels)
+  const PAST_LABELS_MS = 200;
+  let groupsSentAt = 0, groupsTimer = 0, groupsWaiting = null;
+  function sendGroups(fc) {
+    groupsSentAt = performance.now(); groupsWaiting = null;
+    data['train-groups'] = fc;
+    map.getSource('train-groups')?.setData(fc);
+  }
   let following = null;       // { getPlace, onEnd, locked, focus: { x, y }, place }
   let rideStop = null;        // a ride under way (ride below): stops it
   if (import.meta.env.DEV) window.__followFocus = () => following?.focus ?? null;   // for tools/follow-check.mjs
@@ -1908,6 +1916,17 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       return (lon, lat) => lon >= w && lon <= e && lat >= s && lat <= n;
     },
     // Called 30 times a second with the trains in and near the view, where they are now.
+    // Rewind's far-out labels (Max, 2026-11-30: "When zoomed out in rewind, the labels pop and teleport A LOT. They go back
+    // and forth and jitter"): the trains move 60-600 times as fast and are sent 30 times a second, and each time every
+    // label looked again for a free side of its train and the map left out whichever collided: ~100 labels a second came
+    // or went at ×600 (tools/rewind-probe.mjs --labels). In Rewind each label keeps its side, under its train, and of two
+    // that collide the same one always wins (the lower train number); live as before.
+    pastLabels(on) {
+      if (!isReady || !map.getLayer('train-labels') || pastLabelsOn === on) return;
+      pastLabelsOn = on;
+      map.setLayoutProperty('train-labels', 'text-variable-anchor', on ? ['top'] : ['top', 'bottom', 'left', 'right']);
+      map.setLayoutProperty('train-labels', 'symbol-sort-key', on ? ['to-number', ['get', 'num'], 0] : undefined);
+    },
     setTrains(geojson) {
       data.trains = geojson;
       nearProps = new globalThis.Map(geojson.features.map(f => [f.properties.id, f.properties]));   // the close-in labels' words
@@ -1942,8 +1961,12 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       if (!labelsOnPage() && (sent === true || (groupsStale && !map.isMoving()) || groupsFor !== selected)) {
         groupsFor = selected;
         groupsStale = false;
-        data['train-groups'] = selected ? { type: 'FeatureCollection', features: geojson.features.filter(f => f.properties.id !== selected) } : geojson;
-        map.getSource('train-groups')?.setData(data['train-groups']);
+        const fc = selected ? { type: 'FeatureCollection', features: geojson.features.filter(f => f.properties.id !== selected) } : geojson;
+        // (Rewind: at most every PAST_LABELS_MS, the last one sent when it is due; a whole new group source 30 times a
+        // second left the map no time to place its labels: they came and went; the dots still every frame)
+        const wait = pastLabelsOn ? PAST_LABELS_MS - (t - groupsSentAt) : 0;
+        if (wait <= 0) { clearTimeout(groupsTimer); groupsTimer = 0; sendGroups(fc); }
+        else { groupsWaiting = fc; groupsTimer ||= setTimeout(() => { groupsTimer = 0; if (groupsWaiting) sendGroups(groupsWaiting); }, wait); }
       }
     },
     // Follow a train: hold it in the middle of the view above the train panel (which covers up to 45 % of the

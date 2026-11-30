@@ -12,7 +12,9 @@ import { label, lateClass } from './lateness.js';
 import { minutesText } from './tag.js';
 import { sunAt, altitude, HORIZON } from './sun.js';
 
-const DAY_MOVED_MS = 33;      // The day's moment moved: its trains drawn at most 30 times a second, and in every frame while
+const DAY_MOVED_MS = 0;       // The day's moment moved: its trains drawn in every frame (Max, 2026-11-30: "Most trains also
+                              // jitter when moving, at and above x60": at most 30 times a second they moved every second
+                              // frame, every fourth on a 120 Hz screen); before: at most 30 times a second, and in every frame while
                               // the camera follows a picked train (Max, 2026-11-28: "When following one train, other trains
                               // moving are often jittery": they stood still every other frame while the camera moved on)
 // (counted in frames, not ms since the last: at 60 Hz the frames come 16.7 ms apart, give or take, so "33 ms since" was met
@@ -53,10 +55,8 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
     num: String(x.number), mins: x.late === null || x.late === undefined || x.late === 0 ? '' : minutesText(x.late), rest: '', night: x.night ? 1 : 0 });
   const point = (x, properties) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [x.lon, x.lat] }, properties: { id: x.id, bearing: x.bearing, ...properties } });
 
-  let framePeriod = 1000 / 60, lastFrameTs = null, frameNo = 0, drawnFrame = -Infinity;   // (the frames' length, measured)
+  let framePeriod = 1000 / 60, lastFrameTs = null, frameNo = 0, drawnFrame = -Infinity, liveFrame = -Infinity;   // (the frames' length, measured)
   function dayFrame(ts, view) {
-    if (lastFrameTs !== null) { const d = ts - lastFrameTs; if (d > 3 && d < 100) framePeriod += (d - framePeriod) * 0.1; }
-    lastFrameTs = ts; frameNo++;
     view.tick(ts);
     const T = view.moment;
     if (T === null) return;   // (a play just came to its end: live from the next frame)
@@ -126,6 +126,8 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
   }
 
   function frame(ts) {
+    if (lastFrameTs !== null) { const d = ts - lastFrameTs; if (d > 3 && d < 100) framePeriod += (d - framePeriod) * 0.1; }
+    lastFrameTs = ts; frameNo++;
     const view = day();
     if (view?.past) { dayFrame(ts, view); requestAnimationFrame(frame); return; }
     if (trailShown || headShown) { trailShown = null; headShown = false; map.setTrail(null); }   // (back to live: the Rewind train's line goes)
@@ -135,7 +137,9 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
     // src/day-view.js setMode)
     const pk = view?.isOpen && !panel.openId ? view.picked : null;
     const openId = panel.openId ?? pk;
-    const due = ts - lastDraw >= map.trainsEvery(Boolean(openId && map.following));
+    // (in whole frames, as Rewind's: by ms since the last draw, 33 ms came after two frames or three by chance at 60 Hz,
+    // a train standing a frame now and then; found 2026-11-30 with Max's note of Rewind's jitter)
+    const due = frameNo - liveFrame >= Math.max(1, Math.round(map.trainsEvery(Boolean(openId && map.following)) / framePeriod));
     if (due || !all.length) {
       const sun = settings.dayNight ? sunFor(t) : null;
       all = places(t).map(x => ({ ...x, brand: lateness.brand(x.id), night: nightAt(x, sun) }));
@@ -152,7 +156,7 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
     }
     if (import.meta.env.DEV) window.__last3d = drawn;   // what the 3D layer draws (tools/follow-check.mjs)
     if (due) {
-      lastDraw = ts;
+      lastDraw = ts; liveFrame = frameNo;
       const near = map.nearView(), features = [];
       for (const x of drawn) {
         const r = near(x.lon, x.lat) && reportOf(x.id);
@@ -179,8 +183,8 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
     get drawn() { return drawn; },
     get byId() { return byId; },
     placeNow: id => (day()?.past ? day().placeOf(id) ?? dayById.get(id) ?? null : byId.get(id) ?? trains.placeOf(id, now() - drawDelay)),
-    invalidate(fresh = false) { lastDraw = 0; if (fresh) { all = []; dayDrawn = null; } },
-    light(fn) { lightTest = fn; lastDraw = 0; },
+    invalidate(fresh = false) { lastDraw = 0; liveFrame = -Infinity; if (fresh) { all = []; dayDrawn = null; } },
+    light(fn) { lightTest = fn; lastDraw = 0; liveFrame = -Infinity; },
     start() { requestAnimationFrame(frame); },
   };
 }

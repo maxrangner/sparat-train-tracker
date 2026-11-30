@@ -147,6 +147,7 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
           if (picked) openTrain(picked);
         }
         map.sunUpdate(true);
+        map.pastLabels(past);
       },
       onPick: pick,
       canCompact: () => { const st = stack(); return st.top() === 'home' && st.level === 0 && !st.searching; },
