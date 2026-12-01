@@ -265,6 +265,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   let dark = isDark();   // the base map now showing
   let selected = null;   // the tapped train's id
   let layer3d = null;    // the 3D trains layer now on the map (its models' outlines, for taps)
+  let mapDraws = 0;      // the map's drawings so far (drawCounts)
   // The 3D code (three.js, about 146 kB of the page's 526 kB packed; 2026-11-19) comes on its own: 3 s after the
   // first view, or at once when the view is near the models' zoom (load3d, below). Until it is here, close in shows
   // the trains as Symbol mode does (Max, 2026-11-19: "Yes, add the small pause").
@@ -283,9 +284,25 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       map.triggerRepaint();
     }).catch((e) => { loading3d = null; console.warn('3D trains:', e.message); });   // tried again at the next zoom
   }
+  // The trains on their own canvas over the map (src/trains-3d.js, Max's weaker phone, 2026-12-01): only where the map
+  // draws nothing over them, so the picture is the same: every layer above the trains' is hidden or outside its zooms
+  // (close in the trains' labels and the stations' names are the page's own elements). #light=off in the address: never
+  // (the same page with the trains drawn into the map as before, to compare; src/meter.js).
+  let lightOff = new URLSearchParams(location.hash.slice(1)).get('light') === 'off';
+  // (tools/light-check.mjs: the same moment drawn both ways; the dev page only)
+  if (import.meta.env.DEV) window.__light = (on) => { lightOff = !on; map.triggerRepaint(); };
+  function lightNow() {
+    if (lightOff) return false;
+    const order = map.getLayersOrder(), z = map.getZoom();
+    for (let i = order.indexOf('trains-3d') + 1; i > 0 && i < order.length; i++) {
+      const l = map.getLayer(order[i]);
+      if (l && !(l.isHidden ? l.isHidden(z) : l.visibility === 'none')) return false;
+    }
+    return true;
+  }
   function add3d() {
     if (!getTrains3d || !createTrainLayer) return;
-    layer3d = createTrainLayer({ getTrains: getTrains3d, along: alongTrack,
+    layer3d = createTrainLayer({ getTrains: getTrains3d, along: alongTrack, light: lightNow, onLost: () => map.triggerRepaint(),
       selection: () => (selected ? { id: selected, colour: dotColours(dark)[selStale ? 'unknown' : selLate] ?? dotColours(dark).unknown, faded: selStale } : null) });
     map.addLayer(layer3d, map.getLayer('train-labels') ? 'train-labels' : undefined);   // under the labels, as always
   }
@@ -1048,6 +1065,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     });
     window.addEventListener('mouseup', (e) => { if (e.button === 1) middle = null; });
     map.on('render', placeNearLabels);
+    map.on('render', () => { mapDraws++; });
     map.on('mouseenter', 'train-dots', () => { map.getCanvas().style.cursor = 'pointer'; });
     map.on('mouseleave', 'train-dots', () => { map.getCanvas().style.cursor = ''; hoverLabel(null); });
     // A mouse over a train's drop shows its label (Max, 2026-11-25: "Hovering over a drop or train should show it's
@@ -1717,6 +1735,22 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
 
   let isReady = false;
   let lastDrawnPlace = null;   // drawIfMoved
+  // Only the trains moved, the camera kept still: the trains drawn alone on their own canvas (src/trains-3d.js
+  // drawAlone), the map left as it is, and the page's bubbles and names moved with them (as after a map's frame);
+  // once a frame for one camera (the others' move and the open train's in the same frame are one drawing; a camera moved
+  // in between, by the following, draws the map). Not when a map frame is already on its way (the open route's progress
+  // colours, a dot send): that frame draws the trains too, so both show the same moment. False: the map must draw.
+  let aloneFor = null;
+  function drawAlone() {
+    if (map._frameRequest) return false;   // (MapLibre's own: maplibre-gl is pinned)
+    const key = layer3d?.cameraKey();
+    if (aloneFor !== null && key === aloneFor) return true;
+    if (!layer3d?.drawAlone()) return false;
+    aloneFor = key;
+    queueMicrotask(() => { aloneFor = null; });
+    placeNearLabels();
+    return true;
+  }
   let selStale = false;        // the selected train is grey (its ring under the model is faded too)
   let selLate = 'unknown';     // its lateness: the ring's colour, zoomed in as zoomed out (Max, 2026-11-15)
   let lastTrainsSent = 0;      // setTrains
@@ -1960,7 +1994,8 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
         // 30 times a second here even with every train in view standing (Codex's beta review point 9).
         if (map.isMoving() || modelsChanged(geojson)) {
           drawnHeld = new globalThis.Map(geojson.features.map(f => [f.properties.id, f]));
-          map.triggerRepaint();
+          // (the trains alone on their own canvas when the camera keeps still: drawAlone below; else the map draws)
+          if (map.isMoving() || !drawAlone()) map.triggerRepaint();
         }
         // The dots are unseen here; they only help a tap find a train: sent twice a second, and only when one changed
         // (every send makes the map draw again).
@@ -2073,6 +2108,9 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     get following() { return Boolean(following); },
     // Is the map itself moving (a drag, a zoom, a flight, the camera following a train)?
     get moving() { return map.isMoving(); },
+    // How many times the map and the trains were drawn so far, and whether the trains have their own canvas now (the
+    // frame meter, src/meter.js).
+    drawCounts() { return { map: mapDraws, trains: layer3d?.drawCount() ?? 0, light: Boolean(layer3d) && modelsAt(map.getZoom()) && lightNow() }; },
     // Resolves once the camera has come to the followed train (or follows none, or after SETTLE_MAX_MS): heavy work
     // for a tapped train (its route) waits for it, so the glide isn't held up (Max, 2026-11-15: "very jerky").
     whenSettled() {
@@ -2318,7 +2356,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       const moved = !was || Math.hypot((place.lon - was.lon) * Math.cos(place.lat * Math.PI / 180), place.lat - was.lat) * 111195 >= 0.1 * metresPerPx;
       if (!moved) return;
       lastDrawnPlace = { lon: place.lon, lat: place.lat };
-      map.redraw();
+      if (!drawAlone()) map.redraw();
     },
     // Show one set of rail lines (a key of RAIL_SOURCES), or none (null).
     async showRail(id) {

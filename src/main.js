@@ -157,6 +157,8 @@ const map = createMap('map', {
   onDisruptionTap(id) { disPages.open(id, { fromMap: true }); },
   onGroupTap(list) { if (day.taps) day.bubble(list.map(x => x.id)); else picker.show(list, { fromMap: true }); },   // (Rewind's: src/day.js taps)
 });
+// #meter in the address: the frame meter (src/meter.js), loaded only then.
+if (hash.has('meter')) import('./meter.js').then(m => m.startMeter(() => map.drawCounts()));
 // The viewer count (Max, 2026-11-23; src/count.js): only builds made to count (VITE_COUNT_URL), app or site; Settings →
 // Debug → "Don't count me" stops it here.
 startCount({ url: import.meta.env.VITE_COUNT_URL, kind: isNative() ? 'a' : 's' });

@@ -20,6 +20,36 @@ const EARTH = 40075016.686;   // metres round the equator
 // layer were never given back: 50 settings changes left 13,736 graphics buffers where there had been 786
 // (measured 2026-11-13).
 const renderers = new WeakMap();   // the map's WebGL context -> its three.js renderer
+// The trains' own see-through canvas, laid right over the map's (under the page's labels and names), with a renderer
+// of its own: one per map canvas, made the first time it is used (Max's weaker phone, 2026-12-01). Where the map draws
+// nothing over the trains (src/map.js says when: light()), the models are drawn there instead of into the map, so a
+// train that moves while the camera keeps still costs a drawing of the trains alone (drawAlone), not of the whole map:
+// close in, still, the map was drawn 38-40 times a second for that (test browser: the software drawing 850-1030 % of a
+// core; 110-120 % with the map left alone). Whenever the map draws, the trains are drawn there in that same frame (as
+// deck.gl's own canvas over a map does), so the two never show different moments.
+const owns = new WeakMap();        // the map's canvas -> { canvas, renderer, lost, dirty }
+function ownCanvas(mapCanvas, antialias) {
+  let own = owns.get(mapCanvas);
+  if (own) return own.lost ? null : own;
+  const canvas = document.createElement('canvas');
+  canvas.className = 'trains-own';
+  // (hidden while it holds nothing, so the page has no see-through layer to lay over the map then)
+  Object.assign(canvas.style, { position: 'absolute', left: '0', top: '0', pointerEvents: 'none', display: 'none' });
+  let renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas, alpha: true, premultipliedAlpha: true, antialias });
+  } catch {
+    owns.set(mapCanvas, { lost: true });   // no second drawing context on this device: the trains stay in the map
+    return null;
+  }
+  renderer.setClearColor(0x000000, 0);
+  own = { canvas, renderer, lost: false, dirty: false };
+  canvas.addEventListener('webglcontextlost', () => { own.lost = true; own.onLost?.(); });
+  canvas.addEventListener('webglcontextrestored', () => { own.lost = false; own.dirty = true; own.onLost?.(); });
+  mapCanvas.after(canvas);
+  owns.set(mapCanvas, own);
+  return own;
+}
 const built = new Map();           // 'toy|<key>' or 'real|<key>' -> a built train to clone
 const faded = new Map();           // a model's paint -> its see-through copy, for grey trains
 
@@ -79,8 +109,13 @@ const shadowPaint = () => {
   }
   return new THREE.MeshBasicMaterial({ map: shadowTexture, transparent: true, depthWrite: false });
 };
-export function createTrainLayer({ getTrains, along = null, selection = null }) {
+// light() -> true where the trains may be drawn on their own canvas (src/map.js: nothing of the map over them); onLost():
+// that canvas was lost or came back (the map draws again).
+export function createTrainLayer({ getTrains, along = null, selection = null, light = () => false, onLost = null }) {
   let map, renderer, scene, camera;
+  let antialias = false;   // as the map's own drawing (its context's), so the trains' edges look the same on their canvas
+  let last = null;         // the map's last frame: { matrix, key } (the camera it was drawn with), for drawAlone
+  let draws = 0;           // how many times the trains were drawn (the frame meter, src/meter.js)
   // The selected train's ring: a flat ring of radius 1 on the ground, scaled to the model. Its thickness is a share of
   // the radius, so a new shape is made only when that share changes by half a percent.
   let ring = null, ringShare = null;
@@ -195,6 +230,7 @@ export function createTrainLayer({ getTrains, along = null, selection = null }) 
       ring.visible = false;
       ring.renderOrder = -1;   // before the models; they cover it where they lie over it
       scene.add(ring);
+      antialias = Boolean(gl.getContextAttributes?.()?.antialias);
       renderer = renderers.get(gl);
       if (!renderer) {
         renderer = new THREE.WebGLRenderer({ canvas: m.getCanvas(), context: gl, antialias: true });
@@ -202,7 +238,8 @@ export function createTrainLayer({ getTrains, along = null, selection = null }) 
         renderers.set(gl, renderer);
       }
       // For checks (tools, dev mode only): how many separate parts and triangles the last frame drew.
-      if (import.meta.env.DEV) window.__3d = { calls: () => renderer.info.render.calls, triangles: () => renderer.info.render.triangles };
+      // (the trains' own canvas's renderer when they were last drawn there)
+      if (import.meta.env.DEV) window.__3d = { calls: () => drawnBy().info.render.calls, triangles: () => drawnBy().info.render.triangles, light: () => Boolean(owns.get(map.getCanvas())?.dirty), draws: () => draws };
     },
 
     // The layer is taken off the map (a settings change): its trains leave the scene. The renderer and the built
@@ -219,9 +256,70 @@ export function createTrainLayer({ getTrains, along = null, selection = null }) 
       }
       ringPaint.dispose();
       if (shadows) { scene.remove(shadows); shadows.geometry.dispose(); shadows.dispose(); shadows = null; }
+      clearOwn();
+      last = null;
     },
 
     render(gl, args) {
+      // (on their own canvas only while the camera keeps still: a moving camera draws the whole map anyway, and one canvas
+      // is less for the phone to lay together; so a pan, a zoom or a followed train draw them into the map as before)
+      const key = cameraKey(), still = last?.key === key, may = modelsAt(map.getZoom()) && light();
+      // (made, and its drawing programs prepared, as soon as it may be used: not in the frame the camera stops)
+      if (may && !owns.has(map.getCanvas()) && ownCanvas(map.getCanvas(), antialias)) owns.get(map.getCanvas()).renderer.compileAsync(scene, camera).catch(() => {});
+      const own = still && may ? ownCanvas(map.getCanvas(), antialias) : null;
+      last = { matrix: Array.from(args.defaultProjectionData.mainMatrix), key, own: Boolean(own) };
+      place(last.matrix);
+      if (own) { drawOwn(own); return; }
+      clearOwn();
+      if (!shown.size) return;
+      renderer.resetState();
+      renderer.render(scene, camera);
+      draws++;
+    },
+
+    // Only the trains moved (the camera as the map's last frame had it, and that frame drew them on their own canvas):
+    // drawn there alone, the map left as it is. False when that can't be (the map must draw: src/map.js then asks it to;
+    // after a move that first drawing puts them on their own canvas).
+    drawAlone() {
+      if (!map || !last?.own || !modelsAt(map.getZoom()) || !light() || cameraKey() !== last.key) return false;
+      const own = ownCanvas(map.getCanvas(), antialias);
+      if (!own) return false;
+      place(last.matrix);
+      drawOwn(own);
+      return true;
+    },
+    drawCount: () => draws,
+    cameraKey: () => (map ? cameraKey() : null),
+  };
+
+  // (the renderer the trains were last drawn with: their own canvas's or the map's)
+  function drawnBy() { const own = owns.get(map.getCanvas()); return own?.dirty && own.renderer ? own.renderer : renderer; }
+  // The camera as it is now: the trains may be drawn alone only with the camera the map's last frame was drawn with.
+  function cameraKey() {
+    const c = map.getCenter(), cv = map.getCanvas();
+    return `${c.lng},${c.lat},${map.getZoom()},${map.getBearing()},${map.getPitch()},${cv.width},${cv.height}`;
+  }
+  // The trains on their own canvas: as large as the map's, cleared, then drawn (nothing in view: cleared once).
+  function drawOwn(own) {
+    if (!own.onLost) own.onLost = () => onLost?.();
+    const mc = map.getCanvas(), c = own.canvas;
+    if (c.width !== mc.width || c.height !== mc.height) { own.renderer.setPixelRatio(1); own.renderer.setSize(mc.width, mc.height, false); }
+    if (c.style.width !== mc.style.width || c.style.height !== mc.style.height) Object.assign(c.style, { width: mc.style.width, height: mc.style.height });
+    if (!shown.size) {
+      if (own.dirty) { own.renderer.clear(); own.dirty = false; c.style.display = 'none'; }
+      return;
+    }
+    own.renderer.render(scene, camera);
+    if (!own.dirty) { own.dirty = true; c.style.display = ''; }
+    draws++;
+  }
+  // The trains' own canvas emptied (the trains are drawn into the map again, or not at all).
+  function clearOwn() {
+    const own = map && owns.get(map.getCanvas());
+    if (own?.renderer && own.dirty && !own.lost) { own.renderer.clear(); own.dirty = false; own.canvas.style.display = 'none'; }
+  }
+  // Every train in view set in its place for the camera given by matrix (the map's own, from its frame).
+  function place(matrix) {
       const zoom = map.getZoom();
       const wanted = new Set();
       if (modelsAt(zoom)) {
@@ -300,13 +398,9 @@ export function createTrainLayer({ getTrains, along = null, selection = null }) 
         const toMap = new THREE.Matrix4()
           .makeTranslation(origin.x, origin.y, origin.z)
           .scale(new THREE.Vector3(s, -s, s));
-        camera.projectionMatrix = new THREE.Matrix4().fromArray(args.defaultProjectionData.mainMatrix).multiply(toMap);
+        camera.projectionMatrix = new THREE.Matrix4().fromArray(matrix).multiply(toMap);
       }
       for (const [id, entry] of shown) if (!wanted.has(id)) { scene.remove(entry.object); shown.delete(id); }
       for (const id of outlines.keys()) if (!wanted.has(id)) outlines.delete(id);
-      if (!shown.size) return;
-      renderer.resetState();
-      renderer.render(scene, camera);
-    },
-  };
+  }
 }

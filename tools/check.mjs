@@ -356,6 +356,7 @@ const SCREENS = [
   ['groups', 'tools/group-check.mjs', 30],               // a tap in a "N trains" group lists the group
   ['dots moving', 'tools/dots-check.mjs', 75],           // a moving map sends its dots as a still one, none late, each within a pixel (2026-12-01)
   ['label side', 'tools/label-side-check.mjs', 40],      // the open train's label keeps its side in the map's move call (2026-12-01)
+  ['light', 'tools/light-check.mjs', 50],                 // close in the trains on their own canvas: the same picture, the map drawn far less (2026-12-01)
   ['disruptions', 'tools/disruption-check.mjs', 14],     // problems vs rail work, list and map (live data)
   ['scrollbars', 'tools/scroll-check.mjs', 55],          // room for the scrollbar in every scrolling area
   ['live pill', 'tools/pill-check.mjs', 13],             // every state one short line, both languages
