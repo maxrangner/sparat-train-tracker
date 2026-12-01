@@ -753,6 +753,21 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   // A def.fit page's box: its size watched (the sheet follows it at once, fit('card')), the person's presses on it noted
   const boxWatch = typeof ResizeObserver === 'function'
     ? new ResizeObserver((es) => { const f = top()?.def.fit; if (f && !srch && es.some(e => e.target === f.box)) fit('card'); }) : null;
+  // ...and its content coming in (ready()): fitted at once, whatever its size says. A train's card opened over another
+  // shows "loading" and gets its timetable within the frame, as tall as the card before: the size watcher saw no change
+  // and the sheet waited for the tick, up to a second, so the card slid in and grew after it (Max's phone, 2026-12-01:
+  // "sometimes new cars slides in then expands to default, but sometimes it does it in one motion")
+  const readyWatch = typeof MutationObserver === 'function' ? new MutationObserver(() => {
+    const pg = top(), f = pg?.def.fit;
+    if (!f || pg.fitted) { readyWatch.disconnect(); return; }
+    if (srch || !f.ready()) return;   // (still coming)
+    readyWatch.disconnect();
+    fit('card');
+  }) : null;
+  function watchReady(pg) {
+    readyWatch?.disconnect();
+    if (pg.def.fit && !pg.fitted) readyWatch?.observe(pg.def.fit.box, { childList: true, subtree: true });
+  }
   const watched = new WeakSet();
   function watchBox(box) {
     if (!box || watched.has(box)) return;
@@ -936,8 +951,12 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     // (the height it will have, before the sheet has it: a card drawn for the old page's height first redrew a frame later)
     pg.def.show?.(pg.el, { dir, prev: prev ? { key: prev.key, kind: prev.def.kind ?? prev.key.split(':')[0] } : null, level, ...opts });
     syncBar();   // (‹ and the buttons on its title line before its heights and its scroll are read: a list came back 4 px short)
+    // (a page coming back whose content is coming again, a train's card loading anew: fitted again once it is in, as a
+    // new one; fitted from before, the sheet waited for the tick, watchReady)
+    if (pg.def.fit && !pg.def.fit.ready()) pg.fitted = false;
     fit('page');   // (once its content is in)
     setIndex(level);
+    watchReady(pg);   // (its content still coming: fitted the moment it is in)
     // (back to a scrolled page: on a computer the sheet grows downward as it comes, so a scroll kept from a taller
     // page was pulled back with every frame and the page slid down the whole way; the one that fits its final height
     // from the start: what is shown stays, the bottom edge reveals the rest; ui-sweep, 2026-11-25)

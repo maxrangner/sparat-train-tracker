@@ -59,6 +59,38 @@ for (const motion of ['side']) {
     await page.close();
   }
 }
+// A train opened over another's compact card: the sheet starts up to the new card's half with its slide, every time
+// (Max's phone, 2026-12-01: "sometimes new cars slides in then expands to default, but sometimes it does it in one
+// motion": a card as tall as the one before waited for the tick, up to a second; src/stack.js watchReady). Six switches,
+// the last two back to cards already on the stack.
+{
+  const page = await S.waitForMap(browser, { replay: CARD_HOUR, theme: 'dark', lang: 'sv' });
+  await sleep(2500);
+  await S.toRest(page);
+  const ids = await page.evaluate(() => window.__trains.reports().map(r => r.id).slice(5, 10));
+  await page.evaluate(id => window.__stack.open(`train:${id}`, { go: true }), ids[0]);
+  await sleep(1500);
+  const late = [];
+  for (const id of [...ids.slice(1), ids[1], ids[2]]) {
+    await page.evaluate(() => window.__stack.setLevel(0));
+    await sleep(1500);
+    const at = await page.evaluate(async (id) => {
+      const sheet = document.getElementById('sheet'), y0 = sheet.getBoundingClientRect().top, t0 = performance.now();
+      window.__stack.open(`train:${id}`, { fromMap: true });
+      return new Promise((res) => {
+        const f = () => {
+          const t = performance.now() - t0;
+          if (sheet.getBoundingClientRect().top < y0 - 4) res(Math.round(t));
+          else if (t > 1500) res(null); else requestAnimationFrame(f);
+        };
+        requestAnimationFrame(f);
+      });
+    }, id);
+    if (at === null || at > 150) late.push(`${id.split('/')[0]}: ${at === null ? 'never' : `${at} ms`}`);
+  }
+  ok(!late.length, `a train over a compact card: the sheet rises with the slide every time (late: ${late.join(', ') || 'none'})`);
+  await page.close();
+}
 // Debug → Animation speed (Max, 2026-11-24: "Use current speed as fast, and add a slower at 75%"): a page change and the
 // sheet's glide take 4/3 as long with 'calm'
 for (const speed of ['fast', 'calm']) {
