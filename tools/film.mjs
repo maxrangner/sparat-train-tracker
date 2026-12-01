@@ -143,6 +143,11 @@ const SCENES = [
   // compacted train card dismissed there is a animation bug when card goes away")
   { name: 'train compact map tap', setup: async (p) => { await trainMidTrip(p); await p.evaluate(() => window.__stack.setLevel(0)); await sleep(1200 * SLOW); p.__q = await emptyMap(p); },
     act: async (p) => { if (p.__q) await p.touchscreen.tap(p.__q.x, p.__q.y); }, ms: 1600, frames: 60 },
+  // (another train picked from a compact card: it slides in and rises in one motion, never slides and then grows;
+  // Max's phone, 2026-12-01; page-motion-check)
+  { name: 'train compact → another train', setup: async (p) => { await trainMidTrip(p); await p.evaluate(() => window.__stack.setLevel(0)); await sleep(1200 * SLOW);
+    p.__other = await p.evaluate(() => window.__trains.reports().map(r => r.id).find(id => !window.__stack.keys().includes(`train:${id}`))); },
+    act: p => p.evaluate(id => window.__stack.open(`train:${id}`, { fromMap: true }), p.__other), ms: 1200 },
   // (at its opening height too: closed in that one tap, never down to compact first; Max, 2026-11-29)
   { name: 'train half map tap', setup: async (p) => { await trainMidTrip(p); await sleep(1200 * SLOW); p.__q = await emptyMap(p); },
     act: async (p) => { if (p.__q) { if (p.viewport()?.hasTouch) await p.touchscreen.tap(p.__q.x, p.__q.y); else await p.mouse.click(p.__q.x, p.__q.y); } }, ms: 1600, frames: 60 },
