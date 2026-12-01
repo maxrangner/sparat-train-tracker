@@ -831,9 +831,11 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     if (upBtn.getAttribute('aria-label') !== word) upBtn.setAttribute('aria-label', word);
     // ‹ and the buttons on the page's own title line, never a row of their own (Max, 2026-11-23: "The back arrow takes
     // up a full row all by itself. Wasted space"): ‹ first, the buttons at its end (def.barIn: the page's own place)
-    const head = up ? headOf(pg) : null;
-    if (head && head.firstElementChild !== upBtn) head.prepend(upBtn);
-    else if (!head && upBtn.parentElement !== barEl) barEl.prepend(upBtn);
+    // (the buttons on the title line without ‹ too: a station the map opened had its ☆ alone on a row above its name
+    // since ‹ went from such pages; Max's phone, 2026-12-01: "Stations have strange padding. Lots of empty space")
+    const head = headOf(pg);
+    if (up && head && head.firstElementChild !== upBtn) head.prepend(upBtn);
+    else if (!(up && head) && upBtn.parentElement !== barEl) barEl.prepend(upBtn);
     const own = (pg.def.barIn ? pg.def.barIn() : null) ?? head, place = own ?? barEl;
     if (btnsEl.parentElement !== place) place.append(btnsEl);
     const any = !starBtn.hidden || !folBtn.hidden || !actsEl.hidden;
