@@ -134,6 +134,7 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
       map.setTrail(lines);
     }
     if (ts - sunDrawnAt > DAY_SUN_MS) { sunDrawnAt = ts; map.sunUpdate(); }   // (it draws itself again only a minute on)
+    map.drawTrains();   // (the trains that moved, once, everything else of this frame in place)
   }
 
   function frame(ts) {
@@ -187,6 +188,7 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
     if (pk || (view?.isOpen && (view.bubbleShown || view.stationShown))) view.placeBubble();
     // (drawn in this frame only when the open train moved a tenth of a pixel or more)
     if (sel) map.drawIfMoved(sel);
+    map.drawTrains();   // (the trains that moved, once, everything else of this frame in place)
     requestAnimationFrame(frame);
   }
 

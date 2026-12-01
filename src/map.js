@@ -1735,19 +1735,16 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
 
   let isReady = false;
   let lastDrawnPlace = null;   // drawIfMoved
-  // Only the trains moved, the camera kept still: the trains drawn alone on their own canvas (src/trains-3d.js
-  // drawAlone), the map left as it is, and the page's bubbles and names moved with them (as after a map's frame);
-  // once a frame for one camera (the others' move and the open train's in the same frame are one drawing; a camera moved
-  // in between, by the following, draws the map). Not when a map frame is already on its way (the open route's progress
-  // colours, a dot send): that frame draws the trains too, so both show the same moment. False: the map must draw.
-  let aloneFor = null;
+  // The trains moved close in, the camera kept still: drawn once, at the end of the page's frame (drawTrains, after the
+  // open train, its ring's colour and Rewind's picked train are all in place), alone on their own canvas
+  // (src/trains-3d.js drawAlone), the map left as it is, and the page's bubbles and names moved with them (as after a
+  // map's frame). Not when a map frame is already on its way (the open route's progress colours, a dot send, Rewind's
+  // trails): that frame draws the trains too, so both show the same moment. False: the map must draw.
+  // trainsWanted: 'soon' (setTrains: the map's next frame, as before) or 'now' (drawIfMoved: in this frame).
+  let trainsWanted = null;
   function drawAlone() {
-    if (map._frameRequest) return false;   // (MapLibre's own: maplibre-gl is pinned)
-    const key = layer3d?.cameraKey();
-    if (aloneFor !== null && key === aloneFor) return true;
+    if (!('_frameRequest' in map) || map._frameRequest) return false;   // (MapLibre's own: maplibre-gl is pinned)
     if (!layer3d?.drawAlone()) return false;
-    aloneFor = key;
-    queueMicrotask(() => { aloneFor = null; });
     placeNearLabels();
     return true;
   }
@@ -1994,8 +1991,9 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
         // 30 times a second here even with every train in view standing (Codex's beta review point 9).
         if (map.isMoving() || modelsChanged(geojson)) {
           drawnHeld = new globalThis.Map(geojson.features.map(f => [f.properties.id, f]));
-          // (the trains alone on their own canvas when the camera keeps still: drawAlone below; else the map draws)
-          if (map.isMoving() || !drawAlone()) map.triggerRepaint();
+          // (a still camera: at the frame's end, drawTrains, alone on their own canvas where they can be)
+          if (map.isMoving()) map.triggerRepaint();
+          else trainsWanted ??= 'soon';
         }
         // The dots are unseen here; they only help a tap find a train: sent twice a second, and only when one changed
         // (every send makes the map draw again).
@@ -2356,7 +2354,15 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       const moved = !was || Math.hypot((place.lon - was.lon) * Math.cos(place.lat * Math.PI / 180), place.lat - was.lat) * 111195 >= 0.1 * metresPerPx;
       if (!moved) return;
       lastDrawnPlace = { lon: place.lon, lat: place.lat };
-      if (!drawAlone()) map.redraw();
+      trainsWanted = 'now';
+    },
+    // The end of the page's frame (src/frame.js): the trains drawn if they moved (setTrains, drawIfMoved), alone on
+    // their own canvas where they can be, else by the map: in this frame ('now') or its next ('soon'), as before.
+    drawTrains() {
+      const want = trainsWanted;
+      trainsWanted = null;
+      if (!want || !isReady || drawAlone()) return;
+      if (want === 'now') map.redraw(); else map.triggerRepaint();
     },
     // Show one set of rail lines (a key of RAIL_SOURCES), or none (null).
     async showRail(id) {

@@ -301,7 +301,7 @@ export function createTrainLayer({ getTrains, along = null, selection = null, li
   }
   // The trains on their own canvas: as large as the map's, cleared, then drawn (nothing in view: cleared once).
   function drawOwn(own) {
-    if (!own.onLost) own.onLost = () => onLost?.();
+    own.onLost = onLost;   // (this layer's: a settings change makes a new one)
     const mc = map.getCanvas(), c = own.canvas;
     if (c.width !== mc.width || c.height !== mc.height) { own.renderer.setPixelRatio(1); own.renderer.setSize(mc.width, mc.height, false); }
     if (c.style.width !== mc.style.width || c.style.height !== mc.style.height) Object.assign(c.style, { width: mc.style.width, height: mc.style.height });
