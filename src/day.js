@@ -162,7 +162,11 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
       onGone() { map.unfollow(); map.select(null); },
       onClose: pad });
     // (its bubble kept by its train as the camera moves, before the map draws: as the live label, src/map.js)
-    map.onMove(() => view.placeBubble());
+    // (in the map's 'move' call the stations' names are still where the frame before put them: the bubbles keep their side
+    // there and the frame's own call chooses it; after a quick drag a bubble hopped round its train and glided back, as
+    // the live label did until 2026-12-01; Max, 2026-12-02: "Fix all"; tools/day-check.mjs)
+    const keepSide = (hold, lon, lat, w, h, ring = true) => map.labelAt(hold, lon, lat, w, h, ring, false);
+    map.onMove(() => view.placeBubble(keepSide));
     // (the computer's label under the mouse, at an earlier moment: the company and the trip's ends too)
     map.hoverMore(id => (view.past ? view.aboutOf(id) : null));
     // (a page or the search opening while it is compact, a station tapped on the map: the whole bar and the search card

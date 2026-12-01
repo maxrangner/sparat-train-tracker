@@ -817,6 +817,46 @@ try {
     await page.evaluate(() => window.__day.live()); await sleep(800);
   }
 
+  // ---- The bubble keeps its side in the map's 'move' call (2026-12-02, the live label's hop of 2026-12-01 in Rewind;
+  // Max: "Fix all"): as tools/label-side-check.mjs, the camera let go of the train (dragged off the screen; Rewind keeps
+  // it picked) and put back, then the page held past the bubble's 200 ms look and moved in one jump so the bubble's place
+  // lands where a station's name stood a frame ago: its side as it was, right after the jump. Last, as it lets the train
+  // go. ----
+  {
+    await page.evaluate(t => window.__day.seek(t), pick.p.time);
+    await page.evaluate(p => window.__map.jumpTo({ center: [p.lon, p.lat], zoom: 12 }), pick.p);
+    await sleep(900);
+    const at = await page.evaluate(p => window.__map.project([p.lon, p.lat]), pick.p);
+    await page.mouse.click(at.x, at.y);
+    await sleep(1500);
+    const back = await page.evaluate(() => { const c = window.__map.getCenter(); return [c.lng, c.lat]; });
+    await page.mouse.move(40, 140); await page.mouse.down(); await page.mouse.move(380, 160, { steps: 12 }); await page.mouse.up();
+    await sleep(1200);
+    await page.evaluate(c => window.__map.jumpTo({ center: c }), back);
+    await sleep(1200);
+    const free = await page.evaluate(() => !window.__followFocus?.() && window.__day.picked !== null && !document.getElementById('day-bubble').hidden);
+    const runs = [];
+    for (let i = 0; free && i < 5; i++) {
+      const r = await page.evaluate(async (i) => {
+        const m = window.__map, b = document.getElementById('day-bubble').getBoundingClientRect();
+        const names = [...document.querySelectorAll('.station-name')].map(e => e.getBoundingClientRect())
+          .filter(n => n.width && Math.abs(n.x + n.width / 2 - (b.x + b.width / 2)) < 250 && Math.abs(n.y + n.height / 2 - (b.y + b.height / 2)) < 350);
+        if (!names.length) return null;
+        const n = names[i % names.length], dx = n.x + n.width / 2 - (b.x + b.width / 2), dy = n.y + n.height / 2 - (b.y + b.height / 2);
+        const before = window.__day.state().side, t0 = performance.now();
+        while (performance.now() - t0 < 260) { /* the page held: the bubble's last look over 200 ms old */ }
+        const c = m.getCanvas();
+        m.jumpTo({ center: m.unproject([c.clientWidth / 2 - dx, c.clientHeight / 2 - dy]) });
+        return { before, after: window.__day.state().side };
+      }, i);
+      if (r) runs.push(r);
+      await sleep(900);
+    }
+    const hops = runs.filter(r => r.before !== r.after);
+    if (runs.length < 3) notes.push(`the bubble's side in a move: ${free ? `${runs.length} jumps onto a name made` : 'the camera kept the train or the bubble went'}; not checked`);
+    else expect(!hops.length, `the bubble changed side in the map's move call ${hops.length} of ${runs.length} times (want 0: it keeps its side there; the frame chooses it)`);
+  }
+
   expect(!page.errors.length, `errors on the page: ${page.errors.join(' | ')}`);
   await page.close();
 
