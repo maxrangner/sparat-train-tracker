@@ -50,6 +50,20 @@ function ownCanvas(mapCanvas, antialias) {
   owns.set(mapCanvas, own);
   return own;
 }
+// The trains' own canvas let go (its graphics memory: a full-screen picture and a copy of every model, about 20 MB on
+// a 1080 × 2400 phone): after OWN_IDLE_MS where it can't be used (far out, the dots' zooms, Symbol); made again when it
+// can (the code review of 2026-12-01).
+const OWN_IDLE_MS = 30000;
+function releaseOwn(mapCanvas) {
+  const own = owns.get(mapCanvas);
+  owns.delete(mapCanvas);
+  if (!own?.renderer) return;
+  clearTimeout(own.idle);
+  own.onLost = null;
+  own.renderer.dispose();
+  own.renderer.forceContextLoss();
+  own.canvas.remove();
+}
 const built = new Map();           // 'toy|<key>' or 'real|<key>' -> a built train to clone
 const faded = new Map();           // a model's paint -> its see-through copy, for grey trains
 
@@ -263,9 +277,15 @@ export function createTrainLayer({ getTrains, along = null, selection = null, li
     render(gl, args) {
       // (on their own canvas only while the camera keeps still: a moving camera draws the whole map anyway, and one canvas
       // is less for the phone to lay together; so a pan, a zoom or a followed train draw them into the map as before)
-      const key = cameraKey(), still = last?.key === key, may = modelsAt(map.getZoom()) && light();
-      // (made, and its drawing programs prepared, as soon as it may be used: not in the frame the camera stops)
-      if (may && !owns.has(map.getCanvas()) && ownCanvas(map.getCanvas(), antialias)) owns.get(map.getCanvas()).renderer.compileAsync(scene, camera).catch(() => {});
+      const key = cameraKey(), still = last?.key === key, may = modelsAt(map.getZoom()) && light(), mc = map.getCanvas();
+      // (made, and its drawing programs prepared, as soon as it may be used: not in the frame the camera stops; let go
+      // after OWN_IDLE_MS where it may not)
+      if (may && !owns.has(mc) && ownCanvas(mc, antialias)) owns.get(mc).renderer.compileAsync(scene, camera).catch(() => {});
+      const held = owns.get(mc);
+      if (held?.renderer) {
+        if (may) { clearTimeout(held.idle); held.idle = 0; }
+        else if (!held.idle) held.idle = setTimeout(() => releaseOwn(mc), OWN_IDLE_MS);
+      }
       const own = still && may ? ownCanvas(map.getCanvas(), antialias) : null;
       last = { matrix: Array.from(args.defaultProjectionData.mainMatrix), key, own: Boolean(own) };
       place(last.matrix);
@@ -289,6 +309,11 @@ export function createTrainLayer({ getTrains, along = null, selection = null, li
       return true;
     },
     drawCount: () => draws,
+    // Are the trains on their own canvas now (the frame meter)?
+    onOwn: () => Boolean(map && owns.get(map.getCanvas())?.dirty),
+    // The map's style is about to be swapped (light/dark): its layers go without onRemove, so the trains' canvas is
+    // emptied here, or the trains would stay on the screen while the new base map comes (the code review of 2026-12-01).
+    release() { clearOwn(); last = null; },
     cameraKey: () => (map ? cameraKey() : null),
   };
 
@@ -310,7 +335,8 @@ export function createTrainLayer({ getTrains, along = null, selection = null, li
       return;
     }
     own.renderer.render(scene, camera);
-    if (!own.dirty) { own.dirty = true; c.style.display = ''; }
+    own.dirty = true;
+    if (c.style.display) c.style.display = '';   // (also after its graphics memory came back: the code review of 2026-12-01)
     draws++;
   }
   // The trains' own canvas emptied (the trains are drawn into the map again, or not at all).

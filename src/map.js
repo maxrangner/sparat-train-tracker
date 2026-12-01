@@ -888,6 +888,10 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     const now = `${modelsAt(map.getZoom())}|${namesOnPage()}|${labelsOnPage()}`;
     if (now === switched) return;
     switched = now;
+    // (the labels' groups were held back while the labels were the page's or the models showed: sent again once the map
+    // rests, also where no train moves meanwhile; the code review of 2026-12-01: zoomed out from close in, a quiet
+    // place kept the labels where they were before)
+    groupsStale = true;
     if (!map.getLayer('train-labels')) return;
     applySelectionFilters();
     map.setLayoutProperty('train-labels', 'visibility', labelsOnPage() ? 'none' : 'visible');
@@ -2108,7 +2112,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     get moving() { return map.isMoving(); },
     // How many times the map and the trains were drawn so far, and whether the trains have their own canvas now (the
     // frame meter, src/meter.js).
-    drawCounts() { return { map: mapDraws, trains: layer3d?.drawCount() ?? 0, light: Boolean(layer3d) && modelsAt(map.getZoom()) && lightNow() }; },
+    drawCounts() { return { map: mapDraws, trains: layer3d?.drawCount() ?? 0, light: Boolean(layer3d?.onOwn()) }; },
     // Resolves once the camera has come to the followed train (or follows none, or after SETTLE_MAX_MS): heavy work
     // for a tapped train (its route) waits for it, so the glide isn't held up (Max, 2026-11-15: "very jerky").
     whenSettled() {
@@ -2468,6 +2472,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
         isReady = true;
         putTrail();
       });
+      layer3d?.release();   // (the trains' own canvas emptied: the layer goes without onRemove)
       map.setStyle(styleUrl(dark), { diff: false });
       // (a base map that doesn't come (no signal as Look on Auto turns dark at sunset) left the map without trains until
       // a reload: asked again every 15 s until it comes; the code review of 2026-11-28)

@@ -518,7 +518,7 @@ export function createTrains(options = {}) {
     const prev = h[h.length - 2];
     if (prev && !last.passing && !last.jump && metres(prev, last) > 300 && kmhBetween(prev, last) > JUMP_KMH &&
         metres(prev, r) < metres(prev, last) - 50 && angle(headingOf(last, r), headingOf(prev, last)) > 120) {
-      h.pop();
+      if (h.pop().jump) tr.jumps--;   // (never one: !last.jump above; kept as every removal, the code review of 2026-12-01)
       counts.spikes++; tr.bounced = r.time;
       tr.raw = null; tr.seen.delete(key);   // so this report isn't taken for a repeat of itself
       return take(tr, r);

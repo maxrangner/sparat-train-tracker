@@ -4,6 +4,7 @@
 // On the rush-hour replay, phone size:
 //   1  a pan far out sends the dots a few times a second, not 30 (it fails when the old sending comes back), and the
 //      labels' groups not at all until the map rests
+//   1b out from close in where no train moves (the clock held): the labels' groups are sent once the map rests
 //   2  a fast pan: a train the move brings onto the screen is in the map's dots within a tenth of a second (looked for
 //      30 times a second: without that it waited for the still map's pace, up to a second)
 //   3  each drawn dot against its train's place in that frame, through a pan and a zoom in: within a pixel
@@ -43,6 +44,21 @@ try {
   await rest();
   const after = await page.evaluate(() => window.__sent.groups);
   expect(far.dots === 0 || after >= 1, `... then sent once the map rests (${after}; dots sent meanwhile: ${far.dots})`);
+
+  // ---- 1b. Out from close in where no train moves: the labels' groups sent again once the map rests ----
+  // (the page's clock held, so no dot changes on the way out; the code review of 2026-12-01: they stayed where they were
+  // before the zoom in)
+  // (a forest in Norrland: no train near the view on the way out either, so nothing else sends the dots)
+  await page.evaluate(() => window.__map.jumpTo({ center: [16.5, 64.5], zoom: 13.5 }));
+  await sleep(2500);
+  await page.evaluate(() => { window.__heldNow = Date.now(); window.__realNow = Date.now; Date.now = () => window.__heldNow; window.__sent.groups = 0; });
+  await sleep(600);
+  await page.evaluate(() => window.__map.easeTo({ zoom: 11, duration: 800 }));
+  await rest();
+  await sleep(600);
+  const out = await page.evaluate(() => { Date.now = window.__realNow; return window.__sent.groups; });
+  await sleep(2000);   // (the clock let go: the trains catch up on the seconds it was held, a heavy frame; not in the pans below)
+  expect(out >= 1, `out from zoom 13.5 to 11 (the map's own labels again; toys from 12) with no train near: the labels' groups sent ${out} times once it rested (want 1 or more)`);
 
   // ---- 2. A fast pan: trains coming onto the screen ----
   // Each frame: every drawn train whose place is on the screen, is it among the map's dots? The longest any stayed out.

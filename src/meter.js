@@ -37,7 +37,8 @@ export function startMeter(counts = () => null) {
     const g = gaps.map(x => x[1]).sort((a, b) => a - b);
     const pick = q => (g.length ? g[Math.min(g.length - 1, Math.floor(q * g.length))] : 0);
     const fps = g.length / 2, screen = g.length > 10 ? Math.round(1000 / pick(0.1)) : 0;
-    const per = (k) => (c && was ? ((c[k] - was[k]) / s).toFixed(0) : '-');
+    // (a new trains layer, after a settings change, counts from 0 again)
+    const per = (k) => (c && was ? Math.max(0, (c[k] - was[k]) / s).toFixed(0) : '-');
     const cv = document.querySelector('.maplibregl-canvas');
     box.textContent = [
       `${fps.toFixed(0)} fps  (screen ~${screen} Hz)`,

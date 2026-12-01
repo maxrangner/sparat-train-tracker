@@ -54,7 +54,7 @@ try {
     // Five jumps, each onto another name: the side as it was, and as it is right after the map's 'move' call.
     const runs = [];
     for (let i = 0; i < 5; i++) {
-      const r = await page.evaluate((i) => {
+      const r = await page.evaluate(async (i) => {
         const m = window.__map, l = document.querySelector('.sel-label');
         const lr = l.getBoundingClientRect();
         const names = [...document.querySelectorAll('.station-name')].map(e => e.getBoundingClientRect())
@@ -67,18 +67,24 @@ try {
         while (performance.now() - t0 < 260) { /* the page held: the label's last look is over 200 ms old */ }
         const c = m.getCanvas(), mid = [c.clientWidth / 2, c.clientHeight / 2];
         m.jumpTo({ center: m.unproject([mid[0] - dx, mid[1] - dy]) });   // everything on the map moves by (dx, dy)
-        return { before, after: l.className, dx: Math.round(dx), dy: Math.round(dy), namesMoved: tf0 !== [...document.querySelectorAll('.station-name')].map(e => e.style.transform).join() };
+        const after = l.className, namesMoved = tf0 !== [...document.querySelectorAll('.station-name')].map(e => e.style.transform).join();
+        // then the map drawn at once (its names placed for the new view, as in a drag's own frame) and the next three
+        // frames watched: the side chosen then is a real one, not a hop (the code review of 2026-12-01)
+        m.redraw();
+        const later = [];
+        for (let f = 0; f < 3; f++) { await new Promise(r => requestAnimationFrame(r)); later.push(l.className); }
+        return { before, after, later, dx: Math.round(dx), dy: Math.round(dy), namesMoved };
       }, i);
       if (!r) continue;
       runs.push(r);
       await sleep(900);   // names placed again, the label's look in the frame
     }
-    const hops = runs.filter(r => r.before !== r.after);
+    const hops = runs.filter(r => r.before !== r.after || r.later.some(c => c !== r.after));
     expect(runs.length >= 3, `${runs.length} jumps onto a name's place made`);
     expect(runs.every(r => !r.namesMoved), 'in each jump the names were still where the frame before put them (the moment made)');
     expect(!hops.length, hops.length
-      ? `the label changed side in the map's move call ${hops.length} of ${runs.length} times (${hops.map(h => `"${h.before}" -> "${h.after}"`).join(', ')})`
-      : `the label kept its side in the map's move call in all ${runs.length} jumps`);
+      ? `the label changed side in the map's move call or the three frames after it ${hops.length} of ${runs.length} times (${hops.map(h => `"${h.before}" -> "${h.after}" -> ${h.later.map(c => `"${c}"`).join(' ')}`).join(', ')})`
+      : `the label kept its side in the map's move call and the three frames after it, in all ${runs.length} jumps`);
 
     // Once the names are placed for the view, the label is clear of them (its side is still chosen, in the frame).
     const clear = await page.evaluate(() => {
