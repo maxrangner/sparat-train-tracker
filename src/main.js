@@ -129,11 +129,6 @@ let myTrains = null, ride = null, peek = null, shop = null;   // the sheet's ide
 const holder = document.getElementById('page-holder');   // where the pages' parts wait while not shown
 const mapEl = document.getElementById('map');
 const panelEl = document.getElementById('panel');
-// (a tap on empty map waits this long for a second tap: a double tap zooms and closes nothing; onTrainTap) (320 until
-// 2026-12-01: the card's closing felt late, Max's phone "Dismissing a card now has a slight delay", his pick of a
-// shorter wait; a slower double tap, the map zooms on two taps up to 500 ms apart, closes the card as before 2026-11-30)
-const DOUBLE_TAP_MS = 200;
-let mapTapTimer = null;
 const map = createMap('map', {
   // A plain tap on the map: ☰'s menu closes in the same tap, and the tap goes on to what is under it (src/stack.js R1, R2).
   onMapTap() {
@@ -148,16 +143,15 @@ const map = createMap('map', {
   sunTime: () => (day.past ? day.view.moment : now() - DRAW_DELAY_MS),
   // A train opens its page and the camera follows it (R2); nothing: R1 (src/stack.js mapTap). At an earlier moment
   // (The day): the same, with a small bubble over the train instead of its page (src/day.js tap).
-  // (a tap on empty map closes once no second tap follows within DOUBLE_TAP_MS: the first tap of a double tap, a zoom,
-  // closed the open card; Max, 2026-11-30, "Yes")
+  // (a tap on empty map closes at once, no wait for a second tap: from 2026-11-30 it waited 320 ms, then 200, so a double
+  // tap's zoom closed nothing, and the card closed 0.2-0.35 s late where the released v0.9.0 closed it in 30 ms; Max's
+  // phone, 2026-12-01: "Dismissing a card now has a slight delay", "There IS a new problem with this, not something to
+  // just accept", "Yes" to closing at once; a double tap's zoom closes the card, as in v0.9.0. A pinch still closes
+  // nothing: src/stack.js mapTap. tap-check R1g: the card starts closing within 120 ms of a tap)
   onTrainTap(id, at) {
     if (day.tap(id, at)) return;
-    if (id && trainPages.open(id, { fromMap: true })) return;
-    if (mapTapTimer) { clearTimeout(mapTapTimer); mapTapTimer = null; if (!id) return; }   // (the second tap: a zoom)
-    if (id) { stack.mapTap(); return; }
-    // (only on what was open when it was tapped: a page opened meanwhile was closed by it, pc-check 18, 2026-11-30)
-    const state = () => `${stack.top()}|${stack.keys().length}|${stack.searching}`, was = state();
-    mapTapTimer = setTimeout(() => { mapTapTimer = null; if (state() === was) stack.mapTap(); }, DOUBLE_TAP_MS);
+    if (trainPages.open(id, { fromMap: true })) return;
+    stack.mapTap();
   },
   onStationTap(sig) { if (!day.station(sig)) stationPages.open(sig, { fromMap: true }); },   // (at an earlier moment: a bubble, src/day.js)
   onDisruptionTap(id) { disPages.open(id, { fromMap: true }); },
