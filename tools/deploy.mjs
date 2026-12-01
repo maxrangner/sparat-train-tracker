@@ -8,7 +8,7 @@
 //   mark    only makes sure the folder is claimed and data/ holds the fetcher's marker (.sparat-data); nothing else
 //   list    what is on the site
 //   remove  undo: everything in the folder, the fetcher's data/ too; the address shows one.com's placeholder again
-// --sub dev (with page, list, remove): a test page in the site's folder dev/ (Max, 2026-11-24: the redesign at
+// --sub dev|dev-light (with page, list, remove): a test page in the site's folder dev/ (Max, 2026-11-24: the redesign at
 //   sparat.rangner.com/dev/ "to test it away from home"): built for /dev/, it reads the site's own data/ and tiles/;
 //   page writes and deletes only inside dev/, remove deletes only dev/. The site's own page leaves dev/ alone.
 // Settings: the fetcher's (SFTP_HOST, SFTP_PORT, SFTP_USER, SFTP_PASS, SFTP_HOSTKEY) plus SITE_DIR (the address's
@@ -32,7 +32,8 @@ import ssh2 from 'ssh2';
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 const arg = n => { const i = process.argv.indexOf('--' + n); return i > 0 ? process.argv[i + 1] : undefined; };
 const what = process.argv[2];
-const SUBS = ['dev'];   // test pages in a folder of the site (--sub); the site's own page never touches them
+const SUBS = ['dev', 'dev-light'];   // test pages in a folder of the site (--sub); the site's own page never touches them
+// (dev-light: the lighter drawing tried beside /dev, Max 2026-12-01: "I don't want this to mess with the others")
 const SUB = arg('sub');
 if (SUB !== undefined && (!SUBS.includes(SUB) || !['page', 'list', 'remove'].includes(what))) {
   console.log(`--sub takes ${SUBS.join(', ')}, with page, list or remove`); process.exit(2);
