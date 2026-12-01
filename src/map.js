@@ -1125,6 +1125,18 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   const selBgPath = document.createElementNS('http://www.w3.org/2000/svg', 'path');
   selBg.appendChild(selBgPath);
   let selBgFor = '';
+  // The label's size and the marker's, as the page last gave them; null: ask again. Until 2026-12-01 holdLabel asked
+  // the page for them in every frame, right after the frame before had moved the label, and the page worked out its
+  // styles again each time: 12 % of all the page's work with a train followed close in (test browser, phone size,
+  // processor slowed 4 times; Max's weaker phone, "general low fps"). They change only with the label's words and the
+  // marker's class and ring (set to null there), or with the font and text size (the watcher below, which also places
+  // the label again in that same frame). Without a ResizeObserver: asked every frame, as before.
+  let selSize = null, selRing = null;
+  // (a size changed by something else than the label's words: read again and placed in this same frame)
+  const selWatch = typeof ResizeObserver === 'function'
+    ? new ResizeObserver(() => { selSize = null; selRing = null; holdLabel(); }) : null;
+  selWatch?.observe(selLabel);
+  selWatch?.observe(selEl);
   // Placed to the exact (fractional) pixel: rounded to whole pixels, the ring flickered between two pixels on phones,
   // whose screen middle falls on a half pixel (measured 2026-11-12: moved in 4 of 10 frames; 0 with this).
   // (lying on the map, tilted with it like the other trains' symbols, not upright facing the screen: Max, 2026-11-24 "When
@@ -1223,12 +1235,15 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   function labelGap() {
     const model = selShown ? selEl.classList.contains('model') : modelsAt(map.getZoom());
     if (model) return { dy: LABEL_DY, dx: SIDE_DX };
-    return selShown ? { dy: selEl.offsetHeight / 2 + 8, dx: selEl.offsetWidth / 2 + 8 } : { dy: 19, dx: 19 };
+    if (!selShown) return { dy: 19, dx: 19 };
+    if (!selRing || !selWatch) selRing = { w: selEl.offsetWidth, h: selEl.offsetHeight };
+    return { dy: selRing.h / 2 + 8, dx: selRing.w / 2 + 8 };
   }
   function holdLabel() {
     if (!selShown) return;
-    const w = selLabel.offsetWidth, h = selLabel.offsetHeight;
-    if (!w) return;
+    if (!selSize || !selWatch) selSize = { w: selLabel.offsetWidth, h: selLabel.offsetHeight };
+    const { w, h } = selSize;
+    if (!w) { selSize = null; return; }
     if (selBg.parentNode !== selLabel) selLabel.prepend(selBg);
     const p = map.project(selMarker.getLngLat());   // where the map puts the marker's middle
     const { dy, dx } = labelGap(), was = selHold.side;
@@ -2275,12 +2290,13 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       // Moved only when the train moved (the map moves it with the camera itself).
       const ll = selMarker.getLngLat();
       if (!selShown || ll.lng !== place.lon || ll.lat !== place.lat) selMarker.setLngLat([place.lon, place.lat]);
-      if (!selShown) { selMarker.addTo(map); selShown = true; map.getCanvasContainer().appendChild(selLabel); selLabel.hidden = false; selHold.held = null; selHold.g = null; map.on('move', holdLabel); }
+      if (!selShown) { selMarker.addTo(map); selShown = true; map.getCanvasContainer().appendChild(selLabel); selLabel.hidden = false; selHold.held = null; selHold.g = null; selSize = null; selRing = null; map.on('move', holdLabel); }
       // The same bubble as the others (company small above, the number, the minutes in their colour), ringed in the accent.
       const company = props.company && map.getZoom() >= modelZoom() ? props.company : '';
       const text = `${company}|${props.label}`;
       if (text !== selText) {
         selText = text;
+        selSize = null;
         const { number, minutes, rest } = splitLabel(props.label);
         const el = (tag, cls, txt) => Object.assign(document.createElement(tag), { className: cls, textContent: txt });
         selLabel.replaceChildren(selBg, ...(company ? [el('span', 'co', company)] : []), el('b', '', number),
@@ -2293,13 +2309,13 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       selLate = props.late;
       // (a picked train held where it isn't running, Rewind: no model is drawn there, so its symbol and ring at every zoom)
       const cls =`sel-train late-${props.stale ? 'stale' : props.late}${modelsAt(map.getZoom()) && !props.held ? ' model' : ''}${tri ? ' tri' : ''} drop`;
-      if (cls !== selClass) { selEl.className = selClass = cls; selLabel.classList.toggle('stale', Boolean(props.stale)); }
+      if (cls !== selClass) { selEl.className = selClass = cls; selRing = null; selLabel.classList.toggle('stale', Boolean(props.stale)); }
       // The triangle turned the way the train goes (the marker lies on the map and turns with it).
       const turn = tri ? `rotate(${(place.bearing ?? 0).toFixed(1)}deg)` : '';
       if (selDot.style.transform !== turn) selDot.style.transform = turn;
       // Round a toy the ring is as wide as the toy is long, plus a margin; otherwise the dot-sized ring (CSS).
       const ring = isToy() && map.getZoom() >= modelZoom() && !props.held ? `${settings.toySize + 16}px` : '';
-      if (selEl.style.width !== ring) { selEl.style.width = ring; selEl.style.height = ring; }
+      if (selEl.style.width !== ring) { selEl.style.width = ring; selEl.style.height = ring; selRing = null; }
       holdLabel();
     },
     // Draw the map now, in this frame (camera, 3D trains and the selection marker all from the same moment).
