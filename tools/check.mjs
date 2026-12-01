@@ -399,13 +399,14 @@ for (const j of screenJobs) add(j);
 if (formatJob) await startFetcher();
 const queue = jobs.filter(j => !j.wait && !j.alone).sort((a, b) => b.order - a.order), alone = jobs.filter(j => j.alone);
 console.log(`checking: ${queue.length + (formatJob ? 1 : 0)} checks, ${AT_ONCE} at a time${skipped.length ? `; skipped, nothing they read has changed since they passed: ${skipped.map(([n]) => n).join(', ')}` : ''}${ALL ? ' (all: --full or a release)' : ''}`);
-await Promise.all([
-  formatJob?.go(),
-  (async () => {
-    await Promise.all(Array.from({ length: AT_ONCE }, async () => { while (queue.length) await queue.shift().go(); }));
-    for (const j of alone) await j.go();
-  })(),
-]);
+// (the alone ones wait for the file formats too, and its fetcher stops first: it replayed the rush hour beside them to
+// the end, and the splash's longest pause hit 90 ms on the check before main of 2026-12-01, 10 ms run on its own)
+const formatRun = formatJob?.go().finally(() => { fetcher?.kill(); fetcher = null; });
+await (async () => {
+  await Promise.all(Array.from({ length: AT_ONCE }, async () => { while (queue.length) await queue.shift().go(); }));
+  await formatRun;
+  for (const j of alone) await j.go();
+})();
 fetcher?.kill();
 
 times.sort((a, b) => b[1] - a[1]);

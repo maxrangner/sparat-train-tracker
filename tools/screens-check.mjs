@@ -273,7 +273,10 @@ try {
     // ‹ by how a page was opened, not by what was open before (Max, 2026-11-25: "Only arrow back when coming from a click on
     // a previous card or menu etc."): a station tapped on the map over the card: none; a train clicked on its board: ‹
     await page.evaluate(() => window.__stack.open('station:Cst', { fromMap: true })); await sleep(1500);
-    const st = await page.evaluate(() => ({ top: window.__stack.top(), up: Boolean(document.querySelector('#sheet .sh-up')?.offsetParent) }));
+    // (and its ☆ on its name's line, no row of its own above it: Max's phone, 2026-12-01, "Stations have strange padding")
+    const st = await page.evaluate(() => ({ top: window.__stack.top(), up: Boolean(document.querySelector('#sheet .sh-up')?.offsetParent),
+      starOnName: Boolean(document.querySelector('#board .panel-head .sh-star')?.offsetParent), noBar: document.getElementById('sheet').classList.contains('no-bar') }));
+    check(st.starOnName && st.noBar, `a station tapped on the map: ☆ ${st.starOnName ? 'on its name\'s line' : 'NOT on its name\'s line'}, ${st.noBar ? 'no row of its own' : 'A ROW OF ITS OWN'}`);
     await page.evaluate(() => document.querySelector('#board .bd-row:not(.gone)')?.click()); await sleep(2000);
     const fromRow = await page.evaluate(() => ({ top: window.__stack.top(), up: Boolean(document.querySelector('#panel .panel-head > .sh-up')?.offsetParent) }));
     check(st.top === 'station:Cst' && !st.up && /^train:/.test(fromRow.top) && fromRow.up,

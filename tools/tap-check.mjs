@@ -414,11 +414,8 @@ try {
     else {
       await setLevel(p, 1);
       const cam = await p.evaluate(() => ({ center: window.__map.getCenter(), zoom: window.__map.getZoom() })), e0 = p.errors.length;
-      if (dev === 'phone') { await p.touchscreen.tap(pg.x, pg.y); await sleep(90); await p.touchscreen.tap(pg.x, pg.y); }
-      else { await p.mouse.click(pg.x, pg.y); await sleep(90); await p.mouse.click(pg.x, pg.y, { clickCount: 2 }); }   // (a real double click: two clicks, the second its dblclick)
-      await sleep(900);
-      const d1 = await state();
-      ok(d1.top.startsWith('train:'), `${dev} R1g: a double tap on the map: ${say(d1)} (want the card open)`);
+      // (a double tap no longer guarded: the wait for a second tap made every tap's close 0.2-0.35 s late; Max's phone,
+      // 2026-12-01: "There IS a new problem with this, not something to just accept"; the tap's close timed below)
       if (dev === 'phone') {
         const cdp = await p.createCDPSession(), t = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y, id]) => ({ x, y, id })) });
         // (one finger lands, then the other, they spread, one lifts and the other stays a while: a hand's pinch)
@@ -437,7 +434,27 @@ try {
         const d2 = await state();
         ok(d2.top.startsWith('train:'), `${dev} R1g: a two-finger pinch: ${say(d2)} (want the card open, small allowed)`);
         ok(off <= 3, `${dev} R1g: the pinch zooms around the fingers and moves with them: the map's point under them is ${off} px from them (want at most 3)`);
+        await p.evaluate(c => window.__map.jumpTo(c), cam);
+        await sleep(600);
       }
+      // ---- R1h: a tap on empty map closes the card at once (the moment the sheet turns to Home, from the finger's
+      // touch: no wait for a second tap; 0.22 s with the 200 ms wait, 0.03 s in v0.9.0) ----
+      if ((await state()).top.startsWith('train:')) {
+        const q = await emptySpot();
+        await p.evaluate(() => {
+          const sheet = document.getElementById('sheet');
+          window.__tapT = { t0: null, home: null };
+          const mark = () => { window.__tapT.t0 ??= performance.now(); };
+          addEventListener('pointerdown', mark, { capture: true, once: true });
+          addEventListener('touchstart', mark, { capture: true, once: true });
+          const mo = new MutationObserver(() => { if (sheet.dataset.page === 'home') { window.__tapT.home = performance.now(); mo.disconnect(); } });
+          mo.observe(sheet, { attributes: true, attributeFilter: ['data-page'] });
+        });
+        if (dev === 'phone') await p.touchscreen.tap(q.x, q.y); else await p.mouse.click(q.x, q.y);
+        await sleep(900);
+        const tt = await p.evaluate(() => window.__tapT), ms = tt.home && tt.t0 ? Math.round(tt.home - tt.t0) : null;
+        ok(ms != null && ms <= 120, `${dev} R1h: a tap on empty map closes the card ${ms == null ? 'not at all' : `${ms} ms after the touch`} (want at most 120: no wait for a second tap)`);
+      } else notes.push(`${dev} R1h: the card wasn't open after the pinch (not checked)`);
       p.errors.splice(e0, Infinity, ...p.errors.slice(e0).filter(m => !/Ignored attempt to cancel a touchmove/.test(m)));
       await toRest(p);
       await p.evaluate(c => window.__map.jumpTo(c), cam);
