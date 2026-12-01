@@ -36,6 +36,10 @@
      other, "‹ Settings" on "spårat Search…" (a phone's film 'settings → back', 2026-11-29); a computer's own below) */
   #sheet[data-page="home"] .sh-bar { transition: opacity .1s, transform .28s var(--ez), visibility 0s .1s; }
   #sheet[data-page="home"] .sh-search { transition: opacity .18s .14s, transform .28s var(--ez) .14s; }
+  /* (and from Home to a page whose title line is its head (no bar): the search box goes at once, the page's title line
+     in its place as the sheet starts up; faded, "spårat Search…" lay on the station's name and ☆ on ☰ for 200 ms (a
+     phone's film 'station open', 2026-12-01, since a page from Home comes with the sheet instead of sliding in) */
+  #sheet.no-bar:not([data-page="home"]):not([data-root]) .sh-search { transition: none; }
   /* A chip's card (src/stack.js roots): the chips in the head, the lit one marked (a computer: under the search box) */
   .sh-chips { position: absolute; inset: 0; transition: opacity .2s, transform .28s var(--ez); }
   #sheet:not([data-root]) .sh-chips { opacity: 0; pointer-events: none; transform: translateY(8px); visibility: hidden; transition: opacity .2s, transform .28s var(--ez), visibility 0s .28s; }
