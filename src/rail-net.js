@@ -410,14 +410,17 @@ export function netFromJSON(json) {
 }
 
 // The place d metres along polyline poly, and its direction there: { lon, lat, heading }.
-export function polyAt(poly, d) {
+// placeOnly: { lon, lat } alone, for a caller that wants no direction (the same place; 2026-12-01: the trains' steps
+// asked for two such places each and threw their directions away, src/trains.js step).
+export function polyAt(poly, d, placeOnly = false) {
   const c = poly.cum, n = c.length;
-  if (n === 1 || d <= 0) return { lon: poly.lon[0], lat: poly.lat[0], heading: n > 1 ? headingOf(poly, 0) : null };
-  if (d >= c[n - 1]) return { lon: poly.lon[n - 1], lat: poly.lat[n - 1], heading: headingOf(poly, n - 2) };
+  if (n === 1 || d <= 0) return placeOnly ? { lon: poly.lon[0], lat: poly.lat[0] } : { lon: poly.lon[0], lat: poly.lat[0], heading: n > 1 ? headingOf(poly, 0) : null };
+  if (d >= c[n - 1]) return placeOnly ? { lon: poly.lon[n - 1], lat: poly.lat[n - 1] } : { lon: poly.lon[n - 1], lat: poly.lat[n - 1], heading: headingOf(poly, n - 2) };
   let lo = 0, hi = n - 1;
   while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (c[mid] <= d) lo = mid; else hi = mid; }
   const f = (d - c[lo]) / (c[hi] - c[lo]);
-  return { lon: poly.lon[lo] + (poly.lon[hi] - poly.lon[lo]) * f, lat: poly.lat[lo] + (poly.lat[hi] - poly.lat[lo]) * f, heading: headingOf(poly, lo) };
+  const lon = poly.lon[lo] + (poly.lon[hi] - poly.lon[lo]) * f, lat = poly.lat[lo] + (poly.lat[hi] - poly.lat[lo]) * f;
+  return placeOnly ? { lon, lat } : { lon, lat, heading: headingOf(poly, lo) };
 }
 const headingOf = (poly, i) =>
   (Math.atan2((poly.lon[i + 1] - poly.lon[i]) * Math.cos(poly.lat[i] * R), poly.lat[i + 1] - poly.lat[i]) / R + 360) % 360;

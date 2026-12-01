@@ -267,11 +267,13 @@ export function createTrains(options = {}) {
   }
 
   // The place s metres along train tr's path, and the path's direction there.
-  function pointAt(tr, s) {
+  // placeOnly: the place alone, its direction not worked out along a track or between two reports (step asks for two
+  // such places at every step of every train and used only where they are; 2026-12-01).
+  function pointAt(tr, s, placeOnly = false) {
     const h = tr.hist, last = h[h.length - 1];
     if (s >= last.s) {
       const track = s - last.s >= 0.01 ? trackAhead(tr)?.poly : null;
-      if (track) return polyAt(track, s - last.s);
+      if (track) return polyAt(track, s - last.s, placeOnly);
       const hd = coastHeading(h);
       if (s - last.s < 0.01 || hd === null || hd === undefined) return { lon: last.lon, lat: last.lat, heading: hd ?? null };
       return { ...ahead(last, hd, s - last.s), heading: hd };
@@ -280,8 +282,9 @@ export function createTrains(options = {}) {
     let lo = 0, hi = h.length - 1;   // h[lo].s <= s < h[hi].s
     while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (h[mid].s <= s) lo = mid; else hi = mid; }
     const a = h[lo], b = h[hi];
-    if (b.route) return polyAt(b.route, s - a.s);
+    if (b.route) return polyAt(b.route, s - a.s, placeOnly);
     const f = (s - a.s) / (b.s - a.s);
+    if (placeOnly) return { lon: a.lon + (b.lon - a.lon) * f, lat: a.lat + (b.lat - a.lat) * f };
     return { lon: a.lon + (b.lon - a.lon) * f, lat: a.lat + (b.lat - a.lat) * f, heading: b.s - a.s > 5 ? headingOf(a, b) : null };
   }
 
@@ -443,6 +446,7 @@ export function createTrains(options = {}) {
       if (given && !e.route) e.s = last.s + straight;
     }
     h.push(e);
+    if (jump) tr.jumps = (tr.jumps ?? 0) + 1;   // (how many of its reports are jumps: step looks for a passed one only then)
     if (before) {
       const after = pointAt(tr, tr.sim.s);
       tr.sim.off.lon += before.lon - after.lon;
@@ -594,7 +598,9 @@ export function createTrains(options = {}) {
     const e = T.s - sim.s;
     // A confirmed jump in the data that the target has passed, a far-off target, or a long pause (a hidden tab):
     // jump there.
-    const passedJump = h.some((r, i) => r.jump && i > 0 && h[i - 1].s >= sim.s - 1 && r.s <= T.s + 1);
+    // (looked for only in a train that has a jump among its reports, tr.jumps: until 2026-12-01 every train's whole
+    // list of reports was gone through at every step, though almost none has one)
+    const passedJump = tr.jumps > 0 && h.some((r, i) => r.jump && i > 0 && h[i - 1].s >= sim.s - 1 && r.s <= T.s + 1);
     if (passedJump || e > JUMP_M || e < -AHEAD_JUMP_M || dt > 5) {
       Object.assign(sim, { s: dt > 5 ? Math.max(T.s, sim.s) : T.s, v: T.v, syncing: false, off: { lon: 0, lat: 0 }, jumped: true });
       return;
@@ -637,7 +643,7 @@ export function createTrains(options = {}) {
     // of track, from TURN_SPAN metres behind to TURN_SPAN ahead: a bend is short straight pieces (corners a median
     // 48 m apart, 3.3° each), and the piece the train is on made it swing at every corner (Max, 2026-11-12: "clicking"
     // round a bend). Over a stretch it turns a little every frame instead.
-    const back = pointAt(tr, Math.max(tr.hist[0].s, sim.s - TURN_SPAN)), fwd = pointAt(tr, sim.s + TURN_SPAN);
+    const back = pointAt(tr, Math.max(tr.hist[0].s, sim.s - TURN_SPAN), true), fwd = pointAt(tr, sim.s + TURN_SPAN, true);
     const hd = metres(back, fwd) > 2 ? headingOf(back, fwd) : pointAt(tr, sim.s).heading;
     if (hd !== null && hd !== undefined) {
       if (sim.heading === null) sim.heading = hd;
@@ -855,7 +861,7 @@ export function createTrains(options = {}) {
         // and replacing the passings with nothing would leave the train drawn past where it should wait.
         const frozen = tr?.raw && tr.raw.lon === r.lon && tr.raw.lat === r.lat && !(r.speed !== null && r.speed !== undefined && r.speed < 2);
         while (!frozen && tr?.hist.length > 1 && tr.hist[tr.hist.length - 1].passing && tr.hist[tr.hist.length - 1].time > r.time - GPS_OVER_PASSING_MS) {
-          tr.hist.pop();
+          if (tr.hist.pop().jump) tr.jumps--;
           counts.passingsReplaced++;
         }
         // (Putting them back when the report isn't taken in after all, a re-sent old fix or a repeat, was tried in the code
@@ -872,7 +878,7 @@ export function createTrains(options = {}) {
         take(tr, r);
         if (tr.hist.length !== before) tr.assumed = null;   // a new position: only confirmed stops count as passed
         if (tr.hist.length) tr.stood = stoodStill(tr);
-        while (tr.hist.length > 2 && tr.hist[1].time < now - KEEP) tr.hist.shift();
+        while (tr.hist.length > 2 && tr.hist[1].time < now - KEEP) if (tr.hist.shift().jump) tr.jumps--;
         if (r.time > lastReport) lastReport = r.time;
         changed = true;
       }
