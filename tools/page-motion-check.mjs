@@ -1,7 +1,10 @@
 // How a page comes into the sheet (Max, 2026-11-24: "They slide in AND fade in. Remove the fade on all"; the other two
 // ways, 'rise' and 'strip', were Debug → Page change until 2026-11-29, Max: "Remove from debug settings ... page
 // change"): on a phone and a computer, a train opened from Home at rest, Störningar (live only) and Statistik opened by
-// their chips: the pages move sideways, nothing in them fades while they come in, the page arrives. Replay CARD_HOUR.
+// their chips: nothing in them fades while they come in, the page arrives. Opened from Home (nothing open) the page
+// itself holds still and comes with the sheet (Max, 2026-12-01: "when cards are expanding from nothing they should come
+// from below, but if they replace an already open one they slide from the right"); over another page (a second train,
+// Sparade over Statistik) it moves sideways. Replay CARD_HOUR.
 // node tools/page-motion-check.mjs (with npm run dev; PAGE= for another port).
 import { launch, sleep, CARD_HOUR } from './lib/browser.mjs';
 import * as S from './lib/screen.mjs';
@@ -15,11 +18,13 @@ for (const motion of ['side']) {
     // (from Home at rest: Home has no other height since the start chips, 2026-11-25; at half until then)
     await S.toRest(page);
     await sleep(800);
-    const id = await page.evaluate(() => window.__trains.reports().map(r => r.id)[3]);
-    // (and Statistik by its chip: a root page coming over Home, as Störningar's list, which the replay has not)
-    for (const what of ['train', 'list', 'stats']) {
-      if (what !== 'train') { await S.toRest(page); await sleep(1200); }
-      const r = await page.evaluate(async (what, id) => {
+    const [id, id2] = await page.evaluate(() => window.__trains.reports().map(r => r.id).slice(3, 5));
+    // (and Statistik by its chip: a root page coming over Home, as Störningar's list, which the replay has not; then a
+    // second train over the first, Sparade over Statistik: replacing an open one)
+    for (const what of ['train', 'train2', 'list', 'stats', 'saved']) {
+      if (what === 'list' || what === 'stats') { await S.toRest(page); await sleep(1200); }
+      if (what === 'train2' || what === 'saved') await sleep(1200);
+      const r = await page.evaluate(async (what, id, id2) => {
         const fades = new Set(), axes = new Set(); let on = true;
         // (elements that are see-through by design, always: not a fade)
         const always = new Set(['st-sub', 'st-mini']);
@@ -31,22 +36,25 @@ for (const motion of ['side']) {
             for (const e of [pg, ...pg.querySelectorAll('*')].slice(0, 400)) {
               // (nor Follow's word growing in as the card's head takes its height: the head's own glide, src/pages/train.js
               // glideHead; a train opened from Home at rest comes up from the bar's height)
-              if (Number(getComputedStyle(e).opacity) < 0.98 && e.getBoundingClientRect().height > 0 && ![...e.classList].some(c => always.has(c)) && !e.closest('.sh-follow.morph')) fades.add(e.className?.toString().split(' ')[0] || e.tagName);
+              // (nor a standing train's "Varför står vi?", .85 always: src/css/train-card.css .why-t small)
+              if (Number(getComputedStyle(e).opacity) < 0.98 && e.getBoundingClientRect().height > 0 && ![...e.classList].some(c => always.has(c)) && !e.closest('.sh-follow.morph') && !e.matches('.why-t small')) fades.add(e.className?.toString().split(' ')[0] || e.tagName);
             }
           }
           requestAnimationFrame(look);
         };
         requestAnimationFrame(look);
         if (what === 'train') window.__stack.open(`train:${id}`, { go: true });
+        else if (what === 'train2') window.__stack.open(`train:${id2}`, { go: true });
+        else if (what === 'saved') document.querySelector('#sheet .sh-chips [data-chip="saved"]')?.click();
         else document.querySelector(`#chips [data-chip="${what === 'list' ? 'dislist' : 'stats'}"]`)?.click();
         await new Promise(res => setTimeout(res, 900));
         on = false;
         return { fades: [...fades].slice(0, 5), axes: [...axes].join(''), top: window.__stack.top() };
-      }, what, id);
-      const want = 'x';
-      const arrived = what === 'train' ? r.top.startsWith('train:') : r.top === (what === 'list' ? 'dislist' : 'stats');
+      }, what, id, id2);
+      const want = what === 'train2' || what === 'saved' ? 'x' : '';
+      const arrived = what === 'train' ? r.top === `train:${id}` : what === 'train2' ? r.top === `train:${id2}` : r.top === ({ list: 'dislist', stats: 'stats', saved: 'saved' })[what];
       if (what === 'list' && r.top === 'home') { console.log(`note ${motion} ${pc ? 'PC' : 'phone'}: no Störningar chip now (live only; not checked)`); continue; }
-      ok(arrived && r.axes === want && !r.fades.length, `${motion} ${pc ? 'PC' : 'phone'} ${what}: on ${r.top}, moved along ${r.axes || 'nothing'} (want ${want}), fading: ${r.fades.join(', ') || 'none'}`);
+      ok(arrived && r.axes === want && !r.fades.length, `${motion} ${pc ? 'PC' : 'phone'} ${what}: on ${r.top}, the page moved along ${r.axes || 'nothing'} (want ${want || 'nothing'}), fading: ${r.fades.join(', ') || 'none'}`);
     }
     await page.close();
   }
@@ -56,7 +64,10 @@ for (const motion of ['side']) {
 for (const speed of ['fast', 'calm']) {
   const page = await S.waitForMap(browser, { replay: CARD_HOUR, theme: 'dark', lang: 'sv', mspeed: speed });
   await sleep(2000);
-  const id = await page.evaluate(() => window.__trains.reports().map(r => r.id)[3]);
+  const [id, id2] = await page.evaluate(() => window.__trains.reports().map(r => r.id).slice(3, 5));
+  // (a train over another: a page change; from Home a page has none, it comes with the sheet)
+  await page.evaluate(id => window.__stack.open(`train:${id}`, { go: true }), id2);
+  await sleep(1500);
   const ms = await page.evaluate(async (id) => {
     window.__stack.open(`train:${id}`, { go: true });
     await new Promise(r => requestAnimationFrame(r));
@@ -69,5 +80,5 @@ for (const speed of ['fast', 'calm']) {
   await page.close();
 }
 await browser.close();
-console.log(fails.length ? `page-motion-check: ${fails.length} failed` : 'page-motion-check ok: pages move sideways, nothing fades; Calmer takes 4/3');
+console.log(fails.length ? `page-motion-check: ${fails.length} failed` : 'page-motion-check ok: from Home with the sheet, over a page sideways, nothing fades; Calmer takes 4/3');
 process.exit(fails.length ? 1 : 0);

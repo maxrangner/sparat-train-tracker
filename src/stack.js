@@ -20,6 +20,11 @@
 // The root pages (roots: the start chips' cards, src/start-chips.js, in the chips' order): opened, one stands over Home
 // alone (what was above Home goes) and a root page on top is replaced by it, sliding the way its chip lies, at the
 // height it had; no ‹. Their head holds the chips (src/css/sheet.css .sh-chips; a computer: under the search box).
+// How a page comes (Max, 2026-12-01: "when cards are expanding from nothing they should come from below, but if they
+// replace an already open one they slide from the right"): opened over Home (nothing open: not the search's list) it
+// holds still in the sheet and rises with it (a computer: the sheet unfolds down from the search box under it), no
+// sideways slide; over another page it slides in from the right, back to one from the left; closed to Home it goes
+// down with the sheet (a phone) or fades (a computer).
 //
 // createStack({ sheet, define, roots, onPad, onChange, onBack, held, above }) -> the stack (see the end).
 //   above() -> px: what floats over the bar at rest (the start's chips, src/start-chips.js). On a phone the map's
@@ -881,7 +886,8 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     const own = typeof pg.def.startLevel === 'function' ? pg.def.startLevel() : pg.def.startLevel;
     return Math.max(1, own ?? (isRoot(pg) ? 2 : 1));
   }
-  function show(pg, prev, dir, opts = {}) {
+  // rise: opened over Home, nothing open (open(), the top of this file): no slide, it comes with the sheet
+  function show(pg, prev, dir, opts = {}, rise = false) {
     const old = prev?.el;
     const pagesTop0 = pagesEl.getBoundingClientRect().top;   // (the leaving page's copy is held where it was: below)
     // (what the last page noted for its heights isn't this page's: a part revealed there kept this one's half from
@@ -890,7 +896,8 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     if (prev) prev.scroll = old.scrollTop;
     let ghost = null;
     if (old && old !== pg.el && old.isConnected) {
-      if (!reduceMotion()) {
+      // (rising over Home: Home at rest shows nothing of its page under its head, no copy to move)
+      if (!reduceMotion() && !rise) {
         ghost = ghostOf(old, clipLeaving(old));
         old.style.clipPath = '';
         // (a computer, back to Home: the card fades where it is as the sheet closes to the search box, no slide; it lay
@@ -907,10 +914,12 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     if (prev) prev.def.hide?.();
     pg.el.classList.remove('out-l', 'out-r');
     pg.el.style.clipPath = '';
+    pg.el.classList.remove('in-up');
     if (prev && !reduceMotion()) {
-      pg.el.classList.add(dir > 0 ? 'in-r' : 'in-l');
+      // (in-up moves nothing itself: it marks the page as coming, so its rows come with it, src/motion.js arrive)
+      pg.el.classList.add(rise ? 'in-up' : dir > 0 ? 'in-r' : 'in-l');
       const el0 = pg.el;
-      setTimeout(() => el0.classList.remove('in-r', 'in-l'), pageDone() + 100 * speed());
+      setTimeout(() => el0.classList.remove('in-r', 'in-l', 'in-up'), (rise ? ms('glide') : pageDone()) + 100 * speed());
     }
     pagesEl.append(pg.el);
     // (the copies always after the real pages, an older one still sliding too: a page coming back within its slide went
@@ -969,20 +978,22 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     if (!def) { if (wasSearching) setIndex(preSearch); return false; }
     const prev = top(), pg = make(key, def);
     pg.fromMap = Boolean(opts.fromMap);   // (opened by a tap on the map: no ‹, syncBar)
-    if (isRoot(pg)) { openRoot(pg, prev, opts); return true; }
+    // (over Home with nothing open: from below; over the search's list, a page replacing it: from the right)
+    const rise = prev === stack[0] && !wasSearching;
+    if (isRoot(pg)) { openRoot(pg, prev, opts, rise); return true; }
     stack.push(pg);
     while (stack.length > MAX_PAGES + 1) { const gone = stack.splice(1, 1)[0]; gone.def.unmount?.(); gone.el.remove(); }
-    show(pg, prev, 1, opts);
+    show(pg, prev, 1, opts, rise);
     return true;
   }
   // A root page over Home alone (the top of this file): what was above Home goes; a root page on top is replaced,
   // the new one sliding in from the side its chip is on, at the height the old one had.
-  function openRoot(pg, prev, opts) {
+  function openRoot(pg, prev, opts, rise) {
     const gone = stack.splice(1);
     stack.push(pg);
     const swap = isRoot(prev);
     const dir = swap ? Math.sign(roots.indexOf(pg.key) - roots.indexOf(prev.key)) : 1;
-    show(pg, prev, dir, swap && opts.level === undefined ? { ...opts, level: Math.max(1, idx) } : opts);
+    show(pg, prev, dir, swap && opts.level === undefined ? { ...opts, level: Math.max(1, idx) } : opts, rise && !swap);
     for (const p of gone) { if (p !== prev) p.def.hide?.(); p.def.unmount?.(); }
   }
   // Back to the page at i (everything above it goes).
