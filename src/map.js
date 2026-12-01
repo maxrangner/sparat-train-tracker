@@ -143,6 +143,8 @@ const FIRST_VIEW_MAX_MS = 8000;
 
 // The fastest a drawn train moves, in metres a second (250 km/h): for how often the dots are refreshed (trainsEvery).
 const FASTEST_MS = 70;
+// The longest between two refreshes of the dots while the live map's zoom changes (trainsEvery).
+const ZOOMING_MS = 100;
 // The 3D code is fetched this long after the first view (load3d), so it doesn't hold up the trains' first showing.
 const LOAD_3D_AFTER_MS = 3000;
 // Trains closer than this on the screen (pixels) share one label close in ("3 trains").
@@ -1719,12 +1721,17 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   // of the page's work there; 2026-11-17). So when the camera keeps still and the dots are seen, only the trains that
   // moved a quarter of a pixel or more, turned half a degree, changed in any other way, came or went are sent, and
   // the map rebuilds only the tiles they are on. A train that moved less stays where it was sent until it moves
-  // further (the same quarter pixel trainsEvery allows between refreshes). Moving the camera or the models sends all.
-  function sendDots(geojson) {
+  // further (the same quarter pixel trainsEvery allows between refreshes). The models send all; so does a moving camera
+  // in Rewind. Live (stillRule, src/frame.js) a moving camera sends as a still one since 2026-12-01: until then every
+  // dot was sent again 30 times a second through each pan and zoom, at every zoom, and the map rebuilt every dot tile in
+  // view each time while it was busiest drawing (Max's weaker phone, a Moto g54: "general low fps"; the test browser at
+  // phone size, processor slowed 4 times: a pan far out 32 frames a second, 60 with no sends at all;
+  // docs/look-and-screens.md "Where a weak phone's work goes").
+  function sendDots(geojson, stillRule = false) {
     const src = map.getSource('trains');
     if (!src) return;
     const z = map.getZoom();
-    if (!dotsHeld || map.isMoving() || modelsAt(z)) {
+    if (!dotsHeld || (map.isMoving() && !stillRule) || modelsAt(z)) {
       src.setData(geojson);
       dotsHeld = new globalThis.Map(geojson.features.map(f => [f.properties.id, f]));
       return 'whole';   // (all sent again: setTrains sends the labels' groups once the camera rests)
@@ -1908,12 +1915,17 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     // tenth of a pixel, and the map was drawn ~55 times a second; 2026-11-17.)
     // following: the camera follows a train among the models, so the map is drawn in every frame anyway; the others
     // are then moved on as soon as the fastest could have gone half a pixel (every frame from about zoom 16).
-    trainsEvery(following = false) {
+    // stillRule (the live map, src/frame.js, since 2026-12-01): a moving map keeps the still map's pace where the dots
+    // show (a pan moves no train on the map: the 30 refreshes a second it got showed nothing new either); while the
+    // zoom changes at most ZOOMING_MS apart, so a dot sent for a quarter pixel further out is sent again before the
+    // zoom has made that a whole pixel. Rewind keeps the 33 ms.
+    trainsEvery(following = false, stillRule = false) {
       const z = map.getZoom();
       const metresPerPx = 40075016.686 * Math.cos(map.getCenter().lat * Math.PI / 180) / (512 * 2 ** z);
       if (following && modelsAt(z)) return Math.min(33, 1000 * 0.5 * metresPerPx / FASTEST_MS);
-      if (map.isMoving() || modelsAt(z)) return 33;
-      return Math.max(33, Math.min(1000, 1000 * 0.25 * metresPerPx / FASTEST_MS));
+      if (modelsAt(z) || (map.isMoving() && !stillRule)) return 33;
+      const still = Math.max(33, Math.min(1000, 1000 * 0.25 * metresPerPx / FASTEST_MS));
+      return map.isZooming() ? Math.min(still, ZOOMING_MS) : still;
     },
     // Is a place in the view, or within half a view's width or height outside it? (lon, lat) -> true / false.
     // Only those trains are given to setTrains: the margin is far more than a train or the map moves between two
@@ -1932,7 +1944,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     // that collide the same one always wins (the lower train number): the layer's own look since (train-labels). In Rewind
     // its group source is also sent at most every PAST_LABELS_MS (setTrains); live sends far less often anyway.
     pastLabels(on) { pastLabelsOn = on; },
-    setTrains(geojson) {
+    setTrains(geojson, { stillRule = false } = {}) {
       data.trains = geojson;
       nearProps = new globalThis.Map(geojson.features.map(f => [f.properties.id, f.properties]));   // the close-in labels' words
       if (!isReady) return;
@@ -1955,15 +1967,16 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       }
       drawnHeld = null;
       lastTrainsSent = t;
-      const sent = sendDots(geojson);
+      const sent = sendDots(geojson, stillRule);
       // Dots sent while the camera moved: the groups follow once it rests. Until 2026-11-23 they waited for a dot to
       // move: a saved trip lit only its standing train while the map glided to it, and every other train's number
-      // and "2 trains" stayed on the map (Max's note 12).
-      if (sent === 'whole') groupsStale = true;
+      // and "2 trains" stayed on the map (Max's note 12). (Also the few dots a moving camera sends by the still rule.)
+      const moving = map.isMoving();
+      if (sent === 'whole' || (sent && moving)) groupsStale = true;
       // The map's labels and their "3 trains" groups (hidden where the labels are the page's bubbles: then they
       // needn't be worked out). A group source rebuilds every tile in view on any change, so it is sent only when a
       // dot was (a train moved a quarter pixel, changed, came or went) or the selected train changed (2026-11-19).
-      if (!labelsOnPage() && (sent === true || (groupsStale && !map.isMoving()) || groupsFor !== selected)) {
+      if (!labelsOnPage() && (((sent === true || groupsStale) && !moving) || groupsFor !== selected)) {
         groupsFor = selected;
         groupsStale = false;
         const fc = selected ? { type: 'FeatureCollection', features: geojson.features.filter(f => f.properties.id !== selected) } : geojson;
@@ -2053,6 +2066,8 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     // The camera's middle and zoom now ({ lon, lat, z }).
     camera() { const c = map.getCenter(); return { lon: c.lng, lat: c.lat, z: map.getZoom() }; },
     get following() { return Boolean(following); },
+    // Is the map itself moving (a drag, a zoom, a flight, the camera following a train)?
+    get moving() { return map.isMoving(); },
     // Resolves once the camera has come to the followed train (or follows none, or after SETTLE_MAX_MS): heavy work
     // for a tapped train (its route) waits for it, so the glide isn't held up (Max, 2026-11-15: "very jerky").
     whenSettled() {

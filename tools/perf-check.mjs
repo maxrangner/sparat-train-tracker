@@ -7,12 +7,15 @@
 //           first second (the first tap of the page, then a second one)
 //   back    the page hidden and shown again (as when switching windows or apps): the longest frame and the work
 //           done in the first second back
+//   move    the map itself moving, nobody's train open: a pan far out, a pan at zoom 8 and 11, in from zoom 8 to 12
+//           (4.8 s each): frames a second, the work, and how often the dots were sent to the map (2026-12-01: until
+//           then every dot 30 times a second through each move)
 // The test browser draws with the processor (no graphics chip), so its frame times are not the phone's or the PC's;
 // the counts (frames drawn, work done) compare one version with another.
 //   node tools/perf-check.mjs                 rush-hour replay, PC window (1400 x 850)
 //   node tools/perf-check.mjs --phone         a phone's screen
 //   node tools/perf-check.mjs --live          live data (needs the key)
-//   node tools/perf-check.mjs --only idle     one part: start, idle, tap or back
+//   node tools/perf-check.mjs --only idle     one part: start, idle, tap, back or move
 //   node tools/perf-check.mjs --runs 5        tap, idle and back 5 times, each on a newly opened page: the page's
 //                                             work used to swing from load to load (zoom 11: 13 % or 95 %; 2026-11-17)
 //   node tools/perf-check.mjs --slow 4        the processor slowed 4 times (Chrome's throttling), nearer a phone
@@ -97,7 +100,7 @@ if (part('start')) {
   await page.close();
 }
 
-for (let run = 1; run <= runs && (part('idle') || part('tap') || part('back')); run++) {
+for (let run = 1; run <= runs && (part('idle') || part('tap') || part('back') || part('move')); run++) {
   if (runs > 1) say(`run ${run} of ${runs}`);
   const page = await openMap(browser, { ...base, view: `11/${STOCKHOLM[1]}/${STOCKHOLM[0]}` });
   const cdp = await page.createCDPSession();
@@ -191,6 +194,37 @@ for (let run = 1; run <= runs && (part('idle') || part('tap') || part('back')); 
         `map frames ${r.drawsPerSecond.toFixed(0).padStart(3)}/s   script ${share(a, b, 'ScriptDuration', r.seconds).padStart(4)}   all work ${share(a, b, 'TaskDuration', r.seconds).padStart(4)}`);
     }
     await closePanel(page);
+  }
+
+  if (part('move')) {
+    await closePanel(page);
+    await page.evaluate(() => {
+      const w = window.__sends = { n: 0 };
+      for (const id of ['trains', 'train-groups']) {
+        const s = window.__map.getSource(id);
+        for (const fn of ['setData', 'updateData']) { const was = s[fn].bind(s); s[fn] = (...a) => { w.n++; return was(...a); }; }
+      }
+    });
+    const moves = [
+      ['a pan far out, zoom 5.5', [[14.5, 57.5], 5.5], [[18.5, 62.5], 5.5]],
+      ['a pan at zoom 8', [[16.2, 58.9], 8], [[18.0, 59.6], 8]],
+      ['in from zoom 8 to 12', [[17.6, 59.2], 8], [STOCKHOLM, 12]],
+      ['a pan at zoom 11', [[17.7, 59.25], 11], [STOCKHOLM, 11]],
+    ];
+    for (const [name, from, to] of moves) {
+      await page.evaluate(([C, z]) => window.__map.jumpTo({ center: C, zoom: z, bearing: 0, pitch: 0 }), from);
+      await sleep(3000);
+      await page.evaluate(() => { window.__sends.n = 0; });
+      await startRecording(page);
+      const a = await counters(cdp);
+      await page.evaluate(([C, z]) => window.__map.easeTo({ center: C, zoom: z, duration: 4800, easing: t => t }), to);
+      await sleep(4800);
+      const b = await counters(cdp);
+      const r = await stopRecording(page);
+      const f = await page.evaluate(() => { const x = window.__perf.frames.slice(1).sort((p, q) => p - q); return { n: x.length, p95: x[Math.floor(x.length * 0.95)], sends: window.__sends.n }; });
+      say(`move    ${name}`.padEnd(42) + `frames ${(f.n / r.seconds).toFixed(0).padStart(3)}/s (95th ${Math.round(f.p95)} ms, longest ${Math.round(r.longest)})   script ${share(a, b, 'ScriptDuration', r.seconds).padStart(4)}   all work ${share(a, b, 'TaskDuration', r.seconds).padStart(4)}   dots sent ${(f.sends / r.seconds).toFixed(1).padStart(4)}/s`);
+      await sleep(1200);
+    }
   }
 
   if (part('back')) {

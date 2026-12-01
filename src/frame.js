@@ -2,7 +2,7 @@
 // once; the camera, the 3D trains and the open train's marker all use those same places, so nothing creeps against
 // anything else. Every train is worked out only when the dots are due (map.trainsEvery: as often as a movement can be
 // seen at this zoom); between, only the open train moves on (trains.placedOne). The dots go through the map's worker,
-// only those in or near the view. At an earlier moment (The day, src/day-view.js) the trains come from the day's history.
+// only those in or near the view (a moving map as a still one; a train a move brings into view at once). At an earlier moment (The day, src/day-view.js) the trains come from the day's history.
 //
 // createFrame({ trains, lateness, map, panel, filter, settings, route, places, reportOf, day, lateOf, drawDelay, now }) ->
 //   all (every train), drawn (those drawn: all, or those the filter shows, and the open one), byId,
@@ -56,6 +56,17 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
   const point = (x, properties) => ({ type: 'Feature', geometry: { type: 'Point', coordinates: [x.lon, x.lat] }, properties: { id: x.id, bearing: x.bearing, ...properties } });
 
   let framePeriod = 1000 / 60, lastFrameTs = null, frameNo = 0, drawnFrame = -Infinity, liveFrame = -Infinity;   // (the frames' length, measured)
+  // The live trains in and near the view to the map (its dots, labels and bubbles), and which they were.
+  let sentIds = new Set(), nearFrame = -Infinity;
+  function sendNear(near) {
+    const features = [];
+    sentIds = new Set();
+    for (const x of drawn) {
+      const r = near(x.lon, x.lat) && reportOf(x.id);
+      if (r) { features.push(point(x, propsFor(r, x))); sentIds.add(x.id); }
+    }
+    map.setTrains({ type: 'FeatureCollection', features }, { stillRule: true });
+  }
   function dayFrame(ts, view) {
     view.tick(ts);
     const T = view.moment;
@@ -139,7 +150,8 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
     const openId = panel.openId ?? pk;
     // (in whole frames, as Rewind's: by ms since the last draw, 33 ms came after two frames or three by chance at 60 Hz,
     // a train standing a frame now and then; found 2026-11-30 with Max's note of Rewind's jitter)
-    const due = frameNo - liveFrame >= Math.max(1, Math.round(map.trainsEvery(Boolean(openId && map.following)) / framePeriod));
+    // (a moving map at the still map's pace where the dots show, since 2026-12-01: map.trainsEvery's stillRule)
+    const due = frameNo - liveFrame >= Math.max(1, Math.round(map.trainsEvery(Boolean(openId && map.following), true) / framePeriod));
     if (due || !all.length) {
       const sun = settings.dayNight ? sunFor(t) : null;
       all = places(t).map(x => ({ ...x, brand: lateness.brand(x.id), night: nightAt(x, sun) }));
@@ -156,13 +168,14 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
     }
     if (import.meta.env.DEV) window.__last3d = drawn;   // what the 3D layer draws (tools/follow-check.mjs)
     if (due) {
-      lastDraw = ts; liveFrame = frameNo;
-      const near = map.nearView(), features = [];
-      for (const x of drawn) {
-        const r = near(x.lon, x.lat) && reportOf(x.id);
-        if (r) features.push(point(x, propsFor(r, x)));
-      }
-      map.setTrains({ type: 'FeatureCollection', features });
+      lastDraw = ts; liveFrame = nearFrame = frameNo;
+      sendNear(map.nearView());
+    } else if (map.moving && frameNo - nearFrame >= Math.max(1, Math.round(33 / framePeriod))) {
+      // Between two refreshes, the map moving: a train the move brings into or near the view gets its dot at once (30
+      // times a second it is looked for, as every dot was sent until 2026-12-01), from its place as last worked out.
+      nearFrame = frameNo;
+      const near = map.nearView();
+      if (drawn.some(x => !sentIds.has(x.id) && near(x.lon, x.lat) && reportOf(x.id))) sendNear(near);
     }
     map.tick(ts);
     const sel = openId && byId.get(openId);
