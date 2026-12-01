@@ -129,8 +129,10 @@ let myTrains = null, ride = null, peek = null, shop = null;   // the sheet's ide
 const holder = document.getElementById('page-holder');   // where the pages' parts wait while not shown
 const mapEl = document.getElementById('map');
 const panelEl = document.getElementById('panel');
-// (a tap on empty map waits this long for a second tap: a double tap zooms and closes nothing; onTrainTap)
-const DOUBLE_TAP_MS = 320;
+// (a tap on empty map waits this long for a second tap: a double tap zooms and closes nothing; onTrainTap) (320 until
+// 2026-12-01: the card's closing felt late, Max's phone "Dismissing a card now has a slight delay", his pick of a
+// shorter wait; a slower double tap, the map zooms on two taps up to 500 ms apart, closes the card as before 2026-11-30)
+const DOUBLE_TAP_MS = 200;
 let mapTapTimer = null;
 const map = createMap('map', {
   // A plain tap on the map: ☰'s menu closes in the same tap, and the tap goes on to what is under it (src/stack.js R1, R2).
