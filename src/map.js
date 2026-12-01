@@ -1193,13 +1193,14 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   // dy, dx: how far below/beside the point it starts (clear of the ring). onScreen: a side that would leave the screen
   // isn't free either (under or over it, the owner slides it along the screen; beside it, it can't: Rewind's bubble
   // ran off the right edge, 2026-11-27).
+  // lookSide: false keeps the side it has (the map's 'move' call: see holdLabel).
   let tailsLook = null;   // (the look Rewind's trails were made in: setTails)
-  function placeBy(hold, p, w, h, dy, dx, onScreen = false) {
+  function placeBy(hold, p, w, h, dy, dx, onScreen = false, lookSide = true) {
     const now = performance.now();
     const { clientWidth: W, clientHeight: H } = box;
     const fits = (s, b) => !onScreen || (s === 'down' || s === 'up' ? b.t >= 4 && b.b <= H - 4 : b.l >= 4 && b.r <= W - 4 && b.t >= 4 && b.b <= H - 4);
     const free = s => { const b = selBox(s, p, w, h, dy, dx); return fits(s, b) && selSideFree(b); };
-    if (!hold.held || now - hold.sideAt > SEL_SIDE_MS) {
+    if (!hold.held || (lookSide && now - hold.sideAt > SEL_SIDE_MS)) {
       hold.sideAt = now;
       let side = hold.side;
       if (!free(side)) side = SIDES.find(free) ?? 'down';
@@ -1225,14 +1226,18 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     if (model) return { dy: LABEL_DY, dx: SIDE_DX };
     return selShown ? { dy: selEl.offsetHeight / 2 + 8, dx: selEl.offsetWidth / 2 + 8 } : { dy: 19, dx: 19 };
   }
-  function holdLabel() {
+  // e: the map's 'move' event. That call comes before the station names are placed for the new view (after the map
+  // draws), so there the label only moves with its train and keeps its side; the frame's own call chooses it (2026-12-01:
+  // after a quick drag a name still standing where the label was going made it hop round its train and glide back
+  // 0.2 s later; Max's pick A; tools/label-side-check.mjs).
+  function holdLabel(e) {
     if (!selShown) return;
     const w = selLabel.offsetWidth, h = selLabel.offsetHeight;
     if (!w) return;
     if (selBg.parentNode !== selLabel) selLabel.prepend(selBg);
     const p = map.project(selMarker.getLngLat());   // where the map puts the marker's middle
     const { dy, dx } = labelGap(), was = selHold.side;
-    placeBy(selHold, p, w, h, dy, dx);
+    placeBy(selHold, p, w, h, dy, dx, false, !e);
     if (selHold.side !== was) {
       selLabel.classList.remove(was);
       if (selHold.side !== 'down') selLabel.classList.add(selHold.side);
