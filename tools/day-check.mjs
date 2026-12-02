@@ -555,6 +555,9 @@ try {
   // ---- The gap: no trains ----
   await page.evaluate(t => window.__day.seek(t), GAP * HISTORY_MS + 7 * 60000);
   await page.evaluate(() => window.__map.jumpTo({ center: [15.2, 58.2], zoom: 5 }));
+  // (the files on both sides read first: read 0.6 s after the seek, the next file had sometimes not come, and only the
+  // trains of the one before were counted, "4 drawn, 19 known"; the same code passed or failed by the minute, 2026-12-03)
+  await until(page, () => !window.__day.state().waiting, 8000);
   await sleep(600);
   // (only the trains the next file has on the map from a report older than this moment: standing with no new report)
   const gapT = GAP * HISTORY_MS + 7 * 60000, inGap = await page.evaluate(() => (window.__last3d ?? []).length);
