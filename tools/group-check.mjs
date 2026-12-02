@@ -181,10 +181,11 @@ try {
     const f = () => {
       const now = performance.now();
       m.jumpTo({ zoom: 14.2 - 1.2 * Math.sin((now - t0) / 2200) });
-      const c = m.getCanvasContainer().getBoundingClientRect(), trains = window.__last3d ?? [];
+      const c = m.getCanvasContainer().getBoundingClientRect(), trains = window.__last3d ?? [], seen = new Set();
       for (const el of document.querySelectorAll('.near-label:not(.group):not(.out)')) {
         const num = el.querySelector('b')?.textContent, tr = trains.find(t => String(window.__trains.get(t.id)?.number ?? '') === num);
         if (!tr) continue;
+        seen.add(num);
         const q = m.project([tr.lon, tr.lat]), r = el.getBoundingClientRect();
         const off = { x: r.left + r.width / 2 - c.left - q.x, y: r.top + r.height / 2 - c.top - q.y }, side = sideOf(el), w = was.get(num);
         if (w) {
@@ -194,6 +195,9 @@ try {
         }
         was.set(num, { off, side });
       }
+      // (a label gone for a frame, into an "N trains" bubble or out of view, starts again when it is back: its old
+      // offset against the new one was counted as a one-frame step, 50 px on 2026-12-02 night, a label not moving)
+      for (const num of [...was.keys()]) if (!seen.has(num)) was.delete(num);
       if (now - t0 < 14000) requestAnimationFrame(f); else done(changes.map(ch => Math.round(ch.max)));
     };
     requestAnimationFrame(f);
