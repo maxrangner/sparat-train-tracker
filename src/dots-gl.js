@@ -336,11 +336,11 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
         kLon = lon; kLat = lat; return false; };
       cutInto(cs.length, j => [mercX(cs[j][0]), mercY(cs[j][1])], wMin, m, W, H, (s, e) => runs.push(s, e), thin, along);
       if (!runs.length || !(along.total > 0)) continue;
-      for (let r = 0; r < runs.length; r += 2) tailInto(runs[r], runs[r + 1], along.total, rgb, out);
+      for (let r = 0; r < runs.length; r += 2) tailInto(runs[r], runs[r + 1], along.total, rgb, out, W, H);
     }
   }
-  // One trail's piece in front of the camera, pt's points s..e-1, into the trails' strips.
-  function tailInto(s, e, along, rgb, out) {
+  // One trail's piece in front of the camera, pt's points s..e-1, into the trails' strips (W, H: the screen's size).
+  function tailInto(s, e, along, rgb, out, W, H) {
     {
       const n = e - s;
       tailBuf = grow(tailBuf, tailLen + n * 2 * TAIL_FLOATS);
