@@ -27,6 +27,8 @@ import { createSpeedLog } from './speed-log.js';
 import { stationsMatching } from './menu.js';
 import { favourites } from './favourites.js';
 import { settings, setSetting } from './settings.js';
+import { capFrames } from './frame-cap.js';
+capFrames(() => settings.cap60);   // (before the map: its frames too; src/frame-cap.js)
 import { t, translatePage } from './i18n.js';
 import { onTap, keepPressed } from './tap.js';
 keepPressed();   // (a press stays with what the finger came down on, when that moved away under it: src/tap.js)

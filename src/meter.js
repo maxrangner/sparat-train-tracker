@@ -4,6 +4,8 @@
 // many times a second the map and the trains' own layer were drawn, the drawing's pixels and the graphics chip's name.
 // Nothing of it runs without #meter.
 //   counts(): { map, trains, light } (src/map.js drawCounts: drawings so far; light: the trains' own layer on or off)
+import { screenFrame } from './frame-cap.js';
+
 export function startMeter(counts = () => null) {
   const box = document.createElement('div');
   box.id = 'meter';
@@ -20,23 +22,33 @@ export function startMeter(counts = () => null) {
     gl?.getExtension('WEBGL_lose_context')?.loseContext();
   } catch { /* no name */ }
 
-  const gaps = [];   // [time, gap ms] of the last 2 s
-  let last = null, was = null, wasAt = performance.now();
+  const gaps = [];   // [time, gap ms] of the last 2 s: the page's frames (held to 60 a second by the setting)
+  const screenGaps = [];   // the same of the screen's own frames (src/frame-cap.js screenFrame: never held)
+  let last = null, lastScreen = null, was = null, wasAt = performance.now();
+  const keep = (list, t) => { while (list.length && list[0][0] < t - 2000) list.shift(); };
   const tick = (t) => {
     if (last !== null) gaps.push([t, t - last]);
     last = t;
-    while (gaps.length && gaps[0][0] < t - 2000) gaps.shift();
+    keep(gaps, t);
     requestAnimationFrame(tick);
   };
   requestAnimationFrame(tick);
+  const screenTick = (t) => {
+    if (lastScreen !== null) screenGaps.push([t, t - lastScreen]);
+    lastScreen = t;
+    keep(screenGaps, t);
+    screenFrame(screenTick);
+  };
+  screenFrame(screenTick);
   // (a hidden page gets no frames: the gap after it is left out)
-  document.addEventListener('visibilitychange', () => { last = null; gaps.length = 0; });
+  document.addEventListener('visibilitychange', () => { last = null; lastScreen = null; gaps.length = 0; screenGaps.length = 0; });
 
   setInterval(() => {
     const now = performance.now(), c = counts(), s = (now - wasAt) / 1000;
     const g = gaps.map(x => x[1]).sort((a, b) => a - b);
     const pick = q => (g.length ? g[Math.min(g.length - 1, Math.floor(q * g.length))] : 0);
-    const fps = g.length / 2, screen = g.length > 10 ? Math.round(1000 / pick(0.1)) : 0;
+    const sg = screenGaps.map(x => x[1]).sort((a, b) => a - b);
+    const fps = g.length / 2, screen = sg.length > 10 ? Math.round(1000 / sg[Math.floor(0.1 * sg.length)]) : 0;
     // (a new trains layer, after a settings change, counts from 0 again)
     const per = (k) => (c && was ? Math.max(0, (c[k] - was[k]) / s).toFixed(0) : '-');
     const cv = document.querySelector('.maplibregl-canvas');
