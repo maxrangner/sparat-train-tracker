@@ -29,7 +29,8 @@ export function swedishMidnight(t) {
   return utc - h * 3600000;
 }
 // Swedish midnight starting a day 'YYYY-MM-DD'.
-export const midnightOf = day => swedishMidnight(Date.parse(`${day}T12:00:00Z`));
+const midnights = new Map();   // (each day's midnight once: Rewind's bar asked 10 times a second, through toLocaleString; 2026-12-02)
+export const midnightOf = (day) => { let m = midnights.get(day); if (m === undefined) { m = swedishMidnight(Date.parse(`${day}T12:00:00Z`)); if (midnights.size > 400) midnights.clear(); midnights.set(day, m); } return m; };
 // A day n calendar days from 'YYYY-MM-DD' (not ± 24 h: around a clock change that lands on the wrong day).
 export function addDays(day, n) {
   const [y, m, d] = day.split('-').map(Number);

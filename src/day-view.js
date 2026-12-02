@@ -512,7 +512,7 @@ export function createDayView({ history, overview = async () => null, stationNam
   // pick: the one train tapped (ringed and always followed: src/day.js), its label: company, number, lateness then, and
   // its trip's start → end (Max, 2026-11-27: no time, it is at the top; no Follow, "just follow whatever train is
   // selected"); else a group's trains, a row each, a tap on a row picks it.
-  let bubbleIds = null, bubbleAll = null, bubbleFor = null, bubbleW = null, bubbleH = null, picked = null;
+  let bubbleIds = null, bubbleAll = null, bubbleFor = null, bubbleW = null, bubbleH = null, picked = null, bubbleHtml = null;
   // (a train at the moment shown, or live while the bar is open at live: { id, number, brand, late, start, end, lon, lat });
   // the picked one also where it isn't running then: held at its end stop (or its first, before it starts), its bubble
   // and ring kept there, so a scrub back finds it still picked (Max, 2026-11-29: "When rewinding to the end of a train,
@@ -551,14 +551,17 @@ export function createDayView({ history, overview = async () => null, stationNam
     const row = p => `${p.brand ? `<span class="co">${esc(p.brand)}</span>` : ''}<b>${esc(String(p.number))}</b>` +
       `<span class="m ${lateClass(p.late)}">${p.late === null || p.late === undefined ? esc(t('dayLateUnknown')) : esc(minutesText(p.late))}</span>`;
     const p0 = rows[0], ends = picked && (p0.start || p0.end) ? `${p0.start ? stationName(p0.start) : '…'} → ${p0.end ? stationName(p0.end) : '…'}` : '';
-    bubbleEl.innerHTML = (picked ? `<div class="db-row">${row(rows[0])}</div>${ends ? `<div class="db-ends">${esc(ends)}</div>` : ''}`
+    // (written and measured again only when its words changed: at ×600 the minute turns 10 times a second, 2026-12-02)
+    const html = (picked ? `<div class="db-row">${row(rows[0])}</div>${ends ? `<div class="db-ends">${esc(ends)}</div>` : ''}`
       : rows.map(p => `<button type="button" class="db-row db-pick" data-id="${esc(String(p.id))}">${row(p)}</button>`).join('')) +
       (ids.length > bubbleIds.length ? `<div class="db-more">+${ids.length - bubbleIds.length}</div>` : '');
+    const sameWords = html === bubbleHtml && bubbleEl.classList.contains('picked') === Boolean(picked) && !bubbleEl.hidden;
+    if (!sameWords) { bubbleEl.innerHTML = html; bubbleHtml = html; }
     bubbleEl.classList.toggle('picked', Boolean(picked));
     if (picked && T !== null && walk?.id !== picked) startWalk(picked);
     bubbleEl.hidden = false;
     bubbleFor = minuteNow();
-    bubbleW = null;   // (measured again where it is placed)
+    if (!sameWords) bubbleW = null;   // (measured again where it is placed)
     if (!same) { hold.held = null; hold.g = null; }
     if (!placing) { placing = true; try { placeBubble(); } finally { placing = false; } }   // (in its place from its first frame)
   }

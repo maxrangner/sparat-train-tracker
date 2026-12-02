@@ -1585,11 +1585,21 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       const free = pts.filter(p => !used.has(p.id) && !staying(p.id)).sort(order);
       for (const p of pts) if (!used.has(p.id) && staying(p.id)) { groups.push([p]); used.add(p.id); }   // (a train's own label just come)
       const linked = (a, b) => (was.has(a.id) && was.get(a.id) === was.get(b.id) && dist(a, b) <= r * 1.5) || joins(a, b);
+      // (each train's neighbours from a grid of 1.5 × r cells, in the free list's order: the same groups and the same pairs
+      // marked close as going through every free train for each, without the ~100,000 checks a frame of 300 trains; a
+      // pair further apart than 1.5 × r is neither linked nor close; 2026-12-02)
+      const cell = r * 1.5, grid = new globalThis.Map(), at = new globalThis.Map();
+      free.forEach((p, k) => { at.set(p, k); const key = `${Math.floor(p.x / cell)},${Math.floor(p.y / cell)}`; (grid.get(key) ?? grid.set(key, []).get(key)).push(p); });
+      const around = (p) => {
+        const cx = Math.floor(p.x / cell), cy = Math.floor(p.y / cell), out = [];
+        for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (const o of grid.get(`${cx + dx},${cy + dy}`) ?? []) out.push(o);
+        return out.sort((m, n) => at.get(m) - at.get(n));
+      };
       for (const p of free) {
         if (used.has(p.id)) continue;
         const g = [p];
         used.add(p.id);
-        for (let i = 0; i < g.length; i++) for (const o of free) if (!used.has(o.id) && linked(g[i], o)) { g.push(o); used.add(o.id); }
+        for (let i = 0; i < g.length; i++) for (const o of around(g[i])) if (!used.has(o.id) && linked(g[i], o)) { g.push(o); used.add(o.id); }
         groups.push(g);
       }
       return done();
