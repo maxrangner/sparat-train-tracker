@@ -10,10 +10,16 @@ export function setClock(t) { offset = t - Date.now(); }
 // Every time on the screen is Swedish time, wherever the phone is (Max, 2026-11-13: abroad the times followed the
 // phone's own time zone, and a search around Swedish midnight asked for the wrong day).
 const SWEDEN = 'Europe/Stockholm';
-export const hhmm = t => new Date(t).toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit', timeZone: SWEDEN });
-export const hhmmss = t => new Date(t).toLocaleTimeString('sv-SE', { timeZone: SWEDEN });
+// (each formatter made once: toLocaleTimeString with options builds a new one on every call, and Rewind's ribbon
+// asked for its hours 10 times a second: 5-7 % of the page's time there on a slowed phone; the same text at 1,036,857
+// moments over two years, docs/look-and-screens.md "Rewind's frame rate far out")
+const hhmmFmt = new Intl.DateTimeFormat('sv-SE', { hour: '2-digit', minute: '2-digit', timeZone: SWEDEN });
+const hhmmssFmt = new Intl.DateTimeFormat('sv-SE', { hour: 'numeric', minute: 'numeric', second: 'numeric', timeZone: SWEDEN });
+const dayFmt = new Intl.DateTimeFormat('sv-SE', { timeZone: SWEDEN });
+export const hhmm = t => hhmmFmt.format(t);
+export const hhmmss = t => hhmmssFmt.format(t);
 // The Swedish day of moment t, as YYYY-MM-DD (the day a train number is looked up for).
-export const swedishDay = t => new Date(t).toLocaleDateString('sv-SE', { timeZone: SWEDEN });
+export const swedishDay = t => dayFmt.format(t);
 // Date passes (TODO 62, 2026-11-22): one copy of each, right on the 23- and 25-hour days and whatever the computer's
 // own time zone (the Linux PC's, a phone abroad).
 // Swedish midnight of moment t (ms). Swedish time is UTC+1 or +2, and the clock never changes at midnight.

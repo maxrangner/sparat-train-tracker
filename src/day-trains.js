@@ -100,9 +100,16 @@ export function createDayTrains({ net = null } = {}) {
   const meet = (x, y) => (x !== null && x > 0 && y > 0 ? (2 * x * y) / (x + y) : 0);
   function along(tr, k, T) {
     const pts = tr.points, a = pts[k], b = pts[k + 1], u = Math.max(0, Math.min(1, (T - a.time) / (b.time - a.time)));
-    const v = pace(a, b, tr);
-    if (!v || v < 0.5) return { f: u, r: 1 };   // (standing, or creeping by a few metres: as it is)
-    const al = meet(k > 0 ? pace(pts[k - 1], a, tr) : null, v) / v, be = meet(pace(b, pts[k + 2], tr), v) / v;
+    // (a piece's paces kept while its point, the list of points and the ways known stay the same: worked out three times
+    // a train a frame before, the same each time; the places the same to the last digit, docs/perf-1201/day-exact.mjs)
+    let c = tr.along;
+    if (!c || c.a !== a || c.pts !== pts || c.n !== pts.length || c.ways !== tr.way.size) {
+      const v = pace(a, b, tr), slow = !v || v < 0.5;
+      c = tr.along = { a, pts, n: pts.length, ways: tr.way.size, slow,
+        al: slow ? 0 : meet(k > 0 ? pace(pts[k - 1], a, tr) : null, v) / v, be: slow ? 0 : meet(pace(b, pts[k + 2], tr), v) / v };
+    }
+    if (c.slow) return { f: u, r: 1 };   // (standing, or creeping by a few metres: as it is)
+    const { al, be } = c;
     const u2 = u * u, u3 = u2 * u;
     return { f: -2 * u3 + 3 * u2 + al * (u3 - 2 * u2 + u) + be * (u3 - u2), r: -6 * u2 + 6 * u + al * (3 * u2 - 4 * u + 1) + be * (3 * u2 - 2 * u) };
   }

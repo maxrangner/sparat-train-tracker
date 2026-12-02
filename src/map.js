@@ -1691,6 +1691,17 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     }
     return w;
   };
+  // Is a station's or route's name in box q ([l, t, r, b])? The answer kept while the camera stays, at most a second (a
+  // name whose tile comes later is then seen): Rewind's labels asked the map 39 times a frame, mostly the same boxes.
+  let nameCam = '', nameAsked = new globalThis.Map(), nameAt = 0;
+  function onName(q, names) {
+    const c = map.getCenter(), cam = `${c.lng},${c.lat},${map.getZoom()},${map.getBearing()},${map.getPitch()},${names.join()}`, t = performance.now();
+    if (cam !== nameCam || nameAsked.size > 3000 || t - nameAt > 1000) { nameCam = cam; nameAsked = new globalThis.Map(); nameAt = t; }
+    const key = q.map(Math.round).join();
+    let hit = nameAsked.get(key);
+    if (hit === undefined) { hit = map.queryRenderedFeatures([[q[0], q[1]], [q[2], q[3]]], { layers: names }).length > 0; nameAsked.set(key, hit); }
+    return hit;
+  }
   function placePastLabels() {
     const z = map.getZoom();
     if (!isReady || !pastPage() || labelsOnPage() || z < 6 || !map.getLayer('train-dots')) {
@@ -1732,7 +1743,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       if (b.r < 0 || b.l > W || b.b < 0 || b.t > H) continue;
       const stays = staying(L.key);   // (just come: it stays a moment)
       if (!stays && placed.some(o => o.l < b.r + spare && b.l - spare < o.r && o.t < b.b + spare && b.t - spare < o.b)) continue;
-      if (!stays && names.length && map.queryRenderedFeatures([[b.l - spare, b.t - spare], [b.r + spare, b.b + spare]], { layers: names }).length) continue;
+      if (!stays && names.length && onName([b.l - spare, b.t - spare, b.r + spare, b.b + spare], names)) continue;
       if (!was) {   // (room now: it comes once it has had room for LABEL_APPEAR_MS)
         free.add(L.key);
         if (!pastFreeSince.has(L.key)) pastFreeSince.set(L.key, now);
