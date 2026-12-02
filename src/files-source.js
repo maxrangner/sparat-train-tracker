@@ -37,8 +37,9 @@ const FAR_EVERY = 4;          // while nothing is found, every 4th look goes 24 
 // 2026-11-21: `no-store`). While nothing is found, the far look also tries names ahead (a clock up to 2.5 minutes
 // slow; live files are kept a minute, so steps of 6 names can't jump over them).
 const AHEAD_EVERY_MS = 60000;
-// A stopped fetcher's last file (findLast): looked for at most every 5 minutes, back up to a day of history slots.
-const LAST_TRY_MS = 5 * 60000, LAST_BACK = 96;
+// A stopped fetcher's last file (findLast): looked for at most every 5 minutes, back up to a day of history slots
+// (the probes: slots back from the newest finished one).
+const LAST_TRY_MS = 5 * 60000, LAST_PROBES = [0, 1, 2, 4, 8, 16, 32, 64, 95];
 const AHEAD_STEPS = [1, 2, 4, 8, 16];
 const FAR_AHEAD = [6, 12, 18, 24, 30];
 
@@ -110,32 +111,30 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
 
   // The fetcher's last live file when it has stopped (2026-12-02, the soft launch: a page opened then showed an empty map
   // and "something went wrong"). Nothing deletes a stopped fetcher's files, so its last minute of live files is still
-  // on the site; where, the day's history files tell: one per 15 minutes while it ran, kept a day. The newest of them
-  // (8 asked at a time, back up to a day), then the live names from that slot's end to the end of the next, 6 apart
-  // (the last ~12 live files lie together), then on one at a time to the newest. Only names asked (HEAD, a missing name
-  // a 404 one.com never keeps), one file read. -> the live file, or null (none found: as before).
+  // on the site; where, the day's history files tell: one per 15 minutes while it ran, kept a day, every slot there
+  // back from the newest. The newest of them: 9 names at once spread over the day (LAST_PROBES slots back), then
+  // halving between the last missing and the first there. Then the live names from that slot's end to the end of the
+  // next: the last minute of live files lie together (12, 5 s apart), so names 11 apart all at once meet them, and
+  // halving finds the run's newest. At most ~36 names asked (HEAD, a missing name a 404 one.com never keeps; 9 when the
+  // site has nothing at all), one file read. -> the live file, or null (none found: as before).
   async function findLast() {
     const has = name => fetch(base + name, { method: 'HEAD', signal: AbortSignal.timeout(ASK_MS) }).then(r => r.ok, () => false);
     const nowT = Date.now() + skew, done = historySlot(nowT) - 1;
-    let hs = null;
-    for (let k = 0; k < LAST_BACK && hs === null; k += 8) {
-      const slots = Array.from({ length: Math.min(8, LAST_BACK - k) }, (_, j) => done - k - j);
-      const got = await Promise.all(slots.map(s => has(historyName(s))));
-      const i = got.indexOf(true);
-      if (i >= 0) hs = slots[i];
-    }
-    if (hs === null) return null;
+    const there = await Promise.all(LAST_PROBES.map(k => has(historyName(done - k))));
+    const p = there.indexOf(true);
+    if (p < 0) return null;
+    let gone = p ? LAST_PROBES[p - 1] : -1, back = LAST_PROBES[p];   // (gone: missing; back: there)
+    while (back - gone > 1) { const mid = (gone + back) >> 1; if (await has(historyName(done - mid))) back = mid; else gone = mid; }
+    const hs = done - back;
     const lo = Math.floor(((hs + 1) * HISTORY_MS - 60000) / LIVE_MS);
     const hi = Math.min(Math.floor(nowT / LIVE_MS), Math.floor((hs + 2) * HISTORY_MS / LIVE_MS));
-    let at = null;
-    for (let s = hi; s >= lo && at === null; s -= 6 * 8) {
-      const slots = Array.from({ length: 8 }, (_, j) => s - 6 * j).filter(x => x >= lo);
-      const got = await Promise.all(slots.map(x => has(`live-${x}.json`)));
-      const i = got.indexOf(true);
-      if (i >= 0) at = slots[i];
-    }
-    if (at === null) return null;
-    while (at < hi && await has(`live-${at + 1}.json`)) at++;
+    const probes = [];
+    for (let s = hi; s >= lo; s -= 11) probes.push(s);
+    const got = await Promise.all(probes.map(s => has(`live-${s}.json`)));
+    const i = got.indexOf(true);
+    if (i < 0) return null;
+    let at = probes[i], past = Math.min(at + 12, hi + 1);   // (at: there; past: taken as missing)
+    while (past - at > 1) { const mid = (at + past) >> 1; if (await has(`live-${mid}.json`)) at = mid; else past = mid; }
     try { return await live(at); } catch { return null; }
   }
 
