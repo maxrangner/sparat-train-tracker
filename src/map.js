@@ -143,6 +143,8 @@ const FIRST_VIEW_MAX_MS = 8000;
 
 // The fastest a drawn train moves, in metres a second (250 km/h): for how often the dots are refreshed (trainsEvery).
 const FASTEST_MS = 70;
+// The longest between two refreshes of the dots while the live map's zoom changes (trainsEvery).
+const ZOOMING_MS = 100;
 // The 3D code is fetched this long after the first view (load3d), so it doesn't hold up the trains' first showing.
 const LOAD_3D_AFTER_MS = 3000;
 // Trains closer than this on the screen (pixels) share one label close in ("3 trains").
@@ -263,6 +265,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   let dark = isDark();   // the base map now showing
   let selected = null;   // the tapped train's id
   let layer3d = null;    // the 3D trains layer now on the map (its models' outlines, for taps)
+  let mapDraws = 0;      // the map's drawings so far (drawCounts)
   // The 3D code (three.js, about 146 kB of the page's 526 kB packed; 2026-11-19) comes on its own: 3 s after the
   // first view, or at once when the view is near the models' zoom (load3d, below). Until it is here, close in shows
   // the trains as Symbol mode does (Max, 2026-11-19: "Yes, add the small pause").
@@ -281,9 +284,25 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       map.triggerRepaint();
     }).catch((e) => { loading3d = null; console.warn('3D trains:', e.message); });   // tried again at the next zoom
   }
+  // The trains on their own canvas over the map (src/trains-3d.js, Max's weaker phone, 2026-12-01): only where the map
+  // draws nothing over them, so the picture is the same: every layer above the trains' is hidden or outside its zooms
+  // (close in the trains' labels and the stations' names are the page's own elements). #light=off in the address: never
+  // (the same page with the trains drawn into the map as before, to compare; src/meter.js).
+  let lightOff = new URLSearchParams(location.hash.slice(1)).get('light') === 'off';
+  // (tools/light-check.mjs: the same moment drawn both ways; the dev page only)
+  if (import.meta.env.DEV) window.__light = (on) => { lightOff = !on; map.triggerRepaint(); };
+  function lightNow() {
+    if (lightOff) return false;
+    const order = map.getLayersOrder(), z = map.getZoom();
+    for (let i = order.indexOf('trains-3d') + 1; i > 0 && i < order.length; i++) {
+      const l = map.getLayer(order[i]);
+      if (l && !(l.isHidden ? l.isHidden(z) : l.visibility === 'none')) return false;
+    }
+    return true;
+  }
   function add3d() {
     if (!getTrains3d || !createTrainLayer) return;
-    layer3d = createTrainLayer({ getTrains: getTrains3d, along: alongTrack,
+    layer3d = createTrainLayer({ getTrains: getTrains3d, along: alongTrack, light: lightNow, onLost: () => map.triggerRepaint(),
       selection: () => (selected ? { id: selected, colour: dotColours(dark)[selStale ? 'unknown' : selLate] ?? dotColours(dark).unknown, faded: selStale } : null) });
     map.addLayer(layer3d, map.getLayer('train-labels') ? 'train-labels' : undefined);   // under the labels, as always
   }
@@ -723,7 +742,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       minzoom: 6,
       // Hidden while models show, by the camera's zoom (switchModels), not by a maxzoom (that goes by each tile's zoom).
       layout: {
-        visibility: labelsOnPage() ? 'none' : 'visible',
+        visibility: labelsOnPage() || pastPage() ? 'none' : 'visible',   // (Rewind: the page's, placePastLabels)
         // Written like the bubbles close in (round 4, Max 2026-11-15: "Fix"): "2311 +1 min", the minutes in their
         // lateness colour (the tags' text colour, readable on the halo); a group "3 trains", in the accent.
         'text-field': ['case', ['has', 'point_count'], ['format', ['concat', ['to-string', ['get', 'point_count']], t('nTrains')], {}],
@@ -746,6 +765,8 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       paint: { 'text-color': ['case', ['has', 'point_count'], C.group, C.label], 'text-halo-color': C.halo, 'text-halo-width': 1.5,
         'text-opacity': ['case', ['==', ['get', 'stale'], true], 0.45, 1] },
     });
+    // (Rewind's labels further out, the page's own, in the same colours: placePastLabels)
+    for (const [k, v] of [['--past-label', C.label], ['--past-group', C.group], ['--past-halo', C.halo]]) pastBox.style.setProperty(k, v);
 
     // Close in, where the models show, the labels are page elements placed every frame (placeNearLabels, below).
 
@@ -869,9 +890,13 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     const now = `${modelsAt(map.getZoom())}|${namesOnPage()}|${labelsOnPage()}`;
     if (now === switched) return;
     switched = now;
+    // (the labels' groups were held back while the labels were the page's or the models showed: sent again once the map
+    // rests, also where no train moves meanwhile; the code review of 2026-12-01: zoomed out from close in, a quiet
+    // place kept the labels where they were before)
+    groupsStale = true;
     if (!map.getLayer('train-labels')) return;
     applySelectionFilters();
-    map.setLayoutProperty('train-labels', 'visibility', labelsOnPage() ? 'none' : 'visible');
+    map.setLayoutProperty('train-labels', 'visibility', labelsOnPage() || pastPage() ? 'none' : 'visible');
     for (const id of ['station-names', 'route-names']) map.setLayoutProperty(id, 'visibility', namesOnPage() ? 'none' : 'visible');
   }
 
@@ -911,6 +936,9 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       const near = nearLabelAt(e.point);
       if (near && near.ids.length > 1 && onGroupTap) return onGroupTap(near.ids.map(id => nearProps.get(id)).filter(Boolean));
       if (near) return onTrainTap?.(near.ids[0]);
+      const past = pastLabelAt(e.point);   // (Rewind's labels further out: the page's own)
+      if (past && past.ids.length > 1 && onGroupTap) return onGroupTap(past.ids.map(id => nearProps.get(id)).filter(Boolean));
+      if (past) return onTrainTap?.(past.ids[0]);
       const dist = f => { const p = map.project(f.geometry.coordinates); return Math.hypot(p.x - e.point.x, p.y - e.point.y); };
       // A train's label further out (Max, 2026-11-12: "it should be the entire train model, and the label").
       const lp = 3;
@@ -1046,6 +1074,8 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     });
     window.addEventListener('mouseup', (e) => { if (e.button === 1) middle = null; });
     map.on('render', placeNearLabels);
+    map.on('render', placePastLabels);
+    map.on('render', () => { mapDraws++; });
     map.on('mouseenter', 'train-dots', () => { map.getCanvas().style.cursor = 'pointer'; });
     map.on('mouseleave', 'train-dots', () => { map.getCanvas().style.cursor = ''; hoverLabel(null); });
     // A mouse over a train's drop shows its label (Max, 2026-11-25: "Hovering over a drop or train should show it's
@@ -1191,13 +1221,14 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   // dy, dx: how far below/beside the point it starts (clear of the ring). onScreen: a side that would leave the screen
   // isn't free either (under or over it, the owner slides it along the screen; beside it, it can't: Rewind's bubble
   // ran off the right edge, 2026-11-27).
+  // lookSide: false keeps the side it has (the map's 'move' call: see holdLabel).
   let tailsLook = null;   // (the look Rewind's trails were made in: setTails)
-  function placeBy(hold, p, w, h, dy, dx, onScreen = false) {
+  function placeBy(hold, p, w, h, dy, dx, onScreen = false, lookSide = true) {
     const now = performance.now();
     const { clientWidth: W, clientHeight: H } = box;
     const fits = (s, b) => !onScreen || (s === 'down' || s === 'up' ? b.t >= 4 && b.b <= H - 4 : b.l >= 4 && b.r <= W - 4 && b.t >= 4 && b.b <= H - 4);
     const free = s => { const b = selBox(s, p, w, h, dy, dx); return fits(s, b) && selSideFree(b); };
-    if (!hold.held || now - hold.sideAt > SEL_SIDE_MS) {
+    if (!hold.held || (lookSide && now - hold.sideAt > SEL_SIDE_MS)) {
       hold.sideAt = now;
       let side = hold.side;
       if (!free(side)) side = SIDES.find(free) ?? 'down';
@@ -1223,14 +1254,18 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     if (model) return { dy: LABEL_DY, dx: SIDE_DX };
     return selShown ? { dy: selEl.offsetHeight / 2 + 8, dx: selEl.offsetWidth / 2 + 8 } : { dy: 19, dx: 19 };
   }
-  function holdLabel() {
+  // e: the map's 'move' event. That call comes before the station names are placed for the new view (after the map
+  // draws), so there the label only moves with its train and keeps its side; the frame's own call chooses it (2026-12-01:
+  // after a quick drag a name still standing where the label was going made it hop round its train and glide back
+  // 0.2 s later; Max's pick A; tools/label-side-check.mjs).
+  function holdLabel(e) {
     if (!selShown) return;
     const w = selLabel.offsetWidth, h = selLabel.offsetHeight;
     if (!w) return;
     if (selBg.parentNode !== selLabel) selLabel.prepend(selBg);
     const p = map.project(selMarker.getLngLat());   // where the map puts the marker's middle
     const { dy, dx } = labelGap(), was = selHold.side;
-    placeBy(selHold, p, w, h, dy, dx);
+    placeBy(selHold, p, w, h, dy, dx, false, !e);
     if (selHold.side !== was) {
       selLabel.classList.remove(was);
       if (selHold.side !== 'down') selLabel.classList.add(selHold.side);
@@ -1255,6 +1290,9 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   const nearBox = document.createElement('div');
   nearBox.className = 'near-labels';
   map.getCanvasContainer().appendChild(nearBox);   // before the selection marker, which is added later: it stays on top
+  const pastBox = document.createElement('div');   // Rewind's labels further out (placePastLabels)
+  pastBox.className = 'past-labels';
+  map.getCanvasContainer().appendChild(pastBox);
   // The label of the train under the mouse (a computer), as a close-in bubble; null takes it away.
   const hoverEl = Object.assign(document.createElement('div'), { className: 'near-label hover' });
   let hoverId = null, hoverMoreOf = null;   // (hoverMore: Rewind adds the company and the trip's ends)
@@ -1400,9 +1438,16 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   // merged, they part only with SPARE_PX to spare; parted, they merge only when there is no room at all.
   let parted = new Set(), partedNow = new Set();   // (the groups shown parted: their trains' ids)
   const bubbleW = pr => (String(pr.label).length * 8 + 30) / 2 + 10;   // (half a bubble's width and its margin)
-  function partsOf(g) {
+  function partsOf(g, now = performance.now()) {
     if (g.length < 2) return [g];
     const key = g.map(o => o.id).join('|'), pad = parted.has(key) ? 0 : SPARE_PX, n0 = bubbleBoxes.length;
+    // (parted or merged a moment ago: kept so a while, LABEL_STAY_MS; Rewind at ×60 flipped them in every frame)
+    const was = partedAt.get(key);
+    if (was && now - was.since < LABEL_STAY_MS) {
+      if (!was.parted) return [g];
+      partedNow.add(key);
+      return g.map(o => [o]);
+    }
     const fits = g.every((o) => {
       const w = bubbleW(o.pr), side = SIDES.find(sd => coveredAt(sd, o.x, o.y, w, 26, pad) === 0);
       if (!side) return false;
@@ -1411,6 +1456,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       return true;
     });
     bubbleBoxes.length = n0;
+    if (!was || was.parted !== fits) partedAt.set(key, { parted: fits, since: now });
     if (!fits) return [g];
     partedNow.add(key);
     return g.map(o => [o]);
@@ -1441,6 +1487,80 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     for (const s of SIDES) { const a = coveredAt(s, x, y, w, h); if (a < least) { best = s; least = a; } }
     return best;
   }
+  // Trains close on the screen gathered in groups that hold (Max, 2026-12-02, Rewind at ×60: "all the labels är suuuuper
+  // stuttery"; "Issue is a every zoom level": trains pass each other in every frame there, and groups formed afresh each
+  // frame came and went, a label shown for a frame). The groups of the frame before are kept while their trains stay
+  // within 1.5 × r of their middle, or while their label has just come (staying); the other trains, in order, each with
+  // those within r that have been close to it for LABEL_APPEAR_MS and whose own label hasn't just come. chain: a group
+  // also takes in the trains within r of any train in it (as the map's own groups did further out: five trains bunched
+  // at Stockholm C are "5 trains", not "2 trains" and three left out); kept then while each stays within 1.5 × r of
+  // another in it. hold: { groups: [[id, ...]], close: Map 'a|b' -> since }, kept between frames. pts: [{ id, x, y }].
+  // Each group's ids sorted.
+  const LABEL_APPEAR_MS = 150;            // how long trains are close before they share a label, or a label has room before it comes
+  const LABEL_STAY_MS = 400;              // how long a label that has come stays as it is at least
+  const labelKeyOf = g => (g.length === 1 ? g[0].id : `g:${g.map(p => p.id).sort().join('|')}`);
+  function holdGroups(pts, r, hold, staying, now, order, chain = false) {
+    const byId = new globalThis.Map(pts.map(p => [p.id, p])), used = new Set(), groups = [], close = new Set();
+    const middle = g => [g.reduce((s, p) => s + p.x, 0) / g.length, g.reduce((s, p) => s + p.y, 0) / g.length];
+    const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
+    const together = (g) => { const [cx, cy] = middle(g); return g.every(p => Math.hypot(p.x - cx, p.y - cy) <= r * 1.5); };
+    // (a pair close long enough to share a label)
+    const joins = (a, b) => {
+      if (dist(a, b) > r || staying(b.id)) return false;
+      const pair = a.id < b.id ? `${a.id}|${b.id}` : `${b.id}|${a.id}`;
+      close.add(pair);
+      if (!hold.close.has(pair)) hold.close.set(pair, now);
+      return now - hold.close.get(pair) >= LABEL_APPEAR_MS;
+    };
+    if (chain) return chained();
+    for (const ids of hold.groups) {
+      const g = ids.map(id => byId.get(id));
+      if (g.some(p => !p || used.has(p.id))) continue;
+      if (staying(labelKeyOf(g)) || together(g)) { groups.push(g); for (const p of g) used.add(p.id); }
+    }
+    const loose = pts.filter(p => !used.has(p.id)).sort(order);
+    for (const p of loose) {
+      if (used.has(p.id)) continue;
+      const g = [p];
+      used.add(p.id);
+      if (!staying(p.id)) {
+        for (const o of loose) if (!used.has(o.id) && joins(p, o)) { g.push(o); used.add(o.id); }
+      }
+      groups.push(g);
+    }
+    return done();
+    // Chained (further out, as the map's own groups): the trains linked where they were in one group and are still within
+    // 1.5 × r, or have been within r for LABEL_APPEAR_MS; each linked bunch one group, as a whole (a held group takes in
+    // a train come close to any of its trains, two meet as one). A label that has just come keeps its trains as they are.
+    function chained() {
+      const was = new globalThis.Map();   // id -> its group of the frame before (its index)
+      hold.groups.forEach((ids, i) => { for (const id of ids) was.set(id, i); });
+      for (const ids of hold.groups) {   // (frozen: a group whose label has just come)
+        const g = ids.map(id => byId.get(id));
+        if (!g.some(p => !p) && staying(labelKeyOf(g))) { groups.push(g); for (const p of g) used.add(p.id); }
+      }
+      const free = pts.filter(p => !used.has(p.id) && !staying(p.id)).sort(order);
+      for (const p of pts) if (!used.has(p.id) && staying(p.id)) { groups.push([p]); used.add(p.id); }   // (a train's own label just come)
+      const linked = (a, b) => (was.has(a.id) && was.get(a.id) === was.get(b.id) && dist(a, b) <= r * 1.5) || joins(a, b);
+      for (const p of free) {
+        if (used.has(p.id)) continue;
+        const g = [p];
+        used.add(p.id);
+        for (let i = 0; i < g.length; i++) for (const o of free) if (!used.has(o.id) && linked(g[i], o)) { g.push(o); used.add(o.id); }
+        groups.push(g);
+      }
+      return done();
+    }
+    function done() {
+      for (const pair of hold.close.keys()) if (!close.has(pair)) hold.close.delete(pair);
+      for (const g of groups) g.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+      hold.groups = groups.filter(g => g.length > 1).map(g => g.map(p => p.id));
+      return groups;
+    }
+  }
+  const nearHold = { groups: [], close: new globalThis.Map() };   // (the close-in bubbles' groups: holdGroups)
+  const nearSince = new globalThis.Map();   // a close-in bubble's key -> when it came
+  const partedAt = new globalThis.Map();    // a group's key -> { parted, since }: when it was last parted or merged
   function placeNearLabels() {
     if (!isReady) return;
     const { clientWidth: W, clientHeight: H } = box, pts = [], now = performance.now();
@@ -1457,22 +1577,20 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       const q = map.project([x.lon, x.lat]);
       if (q.x > -80 && q.y > -80 && q.x < W + 80 && q.y < H + 80) pts.push({ id: x.id, x: q.x, y: q.y, pr });
     }
-    // Groups: the trains within GROUP_PX of the first one not yet in a group, in a fixed order (so groups don't swap).
-    pts.sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-    const used = new Set(), keep = new Set();
+    // Groups: the trains within GROUP_PX, in a fixed order (so groups don't swap), held from frame to frame (holdGroups).
+    const keep = new Set();
     bubbleBoxes = [];
     partedNow = new Set();
-    for (const p of pts) {
-      if (used.has(p.id)) continue;
-      const near = pts.filter(o => !used.has(o.id) && Math.hypot(o.x - p.x, o.y - p.y) <= GROUP_PX);
-      for (const o of near) used.add(o.id);
-      for (const g of partsOf(near)) {
-      const one = g.length === 1, key = one ? g[0].id : `g:${g.map(o => o.id).join('|')}`;
+    const stayingNear = key => nearEls.has(key) && now - (nearSince.get(key) ?? 0) < LABEL_STAY_MS;
+    for (const near of holdGroups(pts, GROUP_PX, nearHold, stayingNear, now, (a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0))) {
+      for (const g of partsOf(near, now)) {
+      const one = g.length === 1, key = labelKeyOf(g);
       let n = nearEls.get(key);
       if (!n) {
         n = { el: document.createElement('div'), text: null, ids: g.map(o => o.id) };
         nearBox.appendChild(n.el);
         nearEls.set(key, n);
+        nearSince.set(key, now);
       }
       keep.add(key);
       // A train's bubble: its number and minutes, no company line (Max, 2026-11-21, option h B; the toy and the card
@@ -1522,7 +1640,10 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     // (a label on its way round its train, or a name round its station: drawn again next frame, the map otherwise still)
     if (glidingNow || namesGliding) map.triggerRepaint();
     // A bubble that goes fades out (round 4; it fades in by CSS), then is removed.
-    for (const [key, n] of nearEls) if (!keep.has(key)) { n.el.classList.add('out'); setTimeout(() => n.el.remove(), 160); nearEls.delete(key); }
+    for (const [key, n] of nearEls) if (!keep.has(key)) { n.el.classList.add('out'); setTimeout(() => n.el.remove(), 160); nearEls.delete(key); nearSince.delete(key); }
+    if (partedAt.size > 400) for (const [key, w] of partedAt) if (now - w.since > LABEL_STAY_MS) partedAt.delete(key);
+    // (trains about to share a bubble: drawn again until they do, also with the map still)
+    if (nearHold.close.size) map.triggerRepaint();
   }
   // The close-in label under a point of the map (screen pixels), with 3 px to spare, or null.
   function nearLabelAt(pt) {
@@ -1535,17 +1656,145 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     return null;
   }
 
+  // ---- Rewind's labels further out ----
+  // In Rewind, where the map's own labels show (from zoom 6 to where the page's bubbles take over), the page draws them
+  // itself, after every frame the map draws, under each dot where the map has just drawn it (Max, 2026-12-02: "all the
+  // labels är suuuuper stuttery"; "DO it correctly. No band-aid fixes"). The map's labels came from a grouped source
+  // sent at most 5 times a second (sent every frame, the map had no time to place them): at ×60 they trailed their
+  // trains by 52 px (median, zoom 11; worst 416) and hopped after them. Sent more often they blinked, whatever was tried
+  // (every frame 123 labels a second came or went, without the groups 111, with overlap allowed 127): the map decides
+  // afresh at every placing which label to leave out. Here a label shown keeps its place until another really covers it
+  // (more than PAST_TOUCH_PX), a new one comes once it has had room to spare for LABEL_APPEAR_MS, and one that has come
+  // stays at least LABEL_STAY_MS (at ×60 trains pass each other all the time: a label free for a frame came for a frame);
+  // its groups hold (holdGroups). The same words,
+  // colours, groups ("3 trains", within LABEL_GROUP_PX), order (those shown, then a group, then the lower train number)
+  // and taps; left out where a station's name is. docs/look-and-screens.md "Rewind's train labels";
+  // tools/past-labels-check.mjs.
+  const pastEls = new globalThis.Map();   // key (a train's id, or 'g:' and its trains' ids) -> { el, text, ids }
+  const pastHold = { groups: [], close: new globalThis.Map() };   // the groups, held (holdGroups)
+  let pastShown = new Set();              // the keys shown in the frame before
+  const PAST_SPARE_PX = 4;                // the room a label not shown yet needs round it
+  const PAST_TOUCH_PX = 4;                // how far a label shown may be touched before it goes
+  const pastShownSince = new globalThis.Map();  // key -> when it came
+  const pastFreeSince = new globalThis.Map();   // key -> when it last began to have room (not shown yet)
+  const PAST_DY = 11;                     // its top below its train's point (the map's: 1 em of its 11 px words)
+  let pastMeasure = null;                 // (a canvas's text measuring, for the labels' widths)
+  const pastWidths = new globalThis.Map();
+  const pastWidth = (text) => {
+    let w = pastWidths.get(text);
+    if (w === undefined) {
+      pastMeasure ??= document.createElement('canvas').getContext('2d');
+      pastMeasure.font = `700 11px ${getComputedStyle(document.documentElement).getPropertyValue('--font') || 'sans-serif'}`;
+      w = Math.ceil(pastMeasure.measureText(text).width);
+      if (pastWidths.size > 2000) pastWidths.clear();
+      pastWidths.set(text, w);
+    }
+    return w;
+  };
+  function placePastLabels() {
+    const z = map.getZoom();
+    if (!isReady || !pastPage() || labelsOnPage() || z < 6 || !map.getLayer('train-dots')) {
+      if (pastEls.size) { pastBox.replaceChildren(); pastEls.clear(); }
+      pastHold.groups = []; pastHold.close.clear(); pastShown = new Set();
+      return;
+    }
+    const { clientWidth: W, clientHeight: H } = box;
+    // The dots where the map has just drawn them (one each: a dot near a tile's edge comes from both tiles).
+    const pts = [], byId = new globalThis.Map();
+    for (const f of map.queryRenderedFeatures({ layers: ['train-dots'] })) {
+      const pr = f.properties;
+      if (pr.id === selected || byId.has(pr.id)) continue;
+      const q = map.project(f.geometry.coordinates);
+      const p = { id: pr.id, x: q.x, y: q.y, pr, num: Number(pr.num) || 0 };
+      byId.set(p.id, p);
+      pts.push(p);
+    }
+    // Groups: those of the frame before while their trains stay within 1.5 × the radius of their middle; the rest in
+    // train-number order, each with the trains within the radius not in a group yet.
+    const now = performance.now();
+    const middle = g => [g.reduce((s, p) => s + p.x, 0) / g.length, g.reduce((s, p) => s + p.y, 0) / g.length];
+    // (a label that has just come stays as it is: a group isn't parted, nor a train's own label taken into one)
+    const staying = key => pastShown.has(key) && now - (pastShownSince.get(key) ?? 0) < LABEL_STAY_MS;
+    const groups = holdGroups(pts, LABEL_GROUP_PX, pastHold, staying, now, (a, b) => a.num - b.num || (a.id < b.id ? -1 : 1), true);
+    // The labels: those shown in the frame before first, then a group before a train, then by train number.
+    const labels = groups.map((g) => {
+      const one = g.length === 1, [x, y] = one ? [g[0].x, g[0].y] : middle(g), pr = g[0].pr;
+      const text = one ? `${pr.num ?? ''}${pr.mins ? ` ${pr.mins}` : ''}${pr.rest ?? ''}` : `${g.length}${t('nTrains')}`;
+      return { key: labelKeyOf(g), ids: g.map(p => p.id), one, x, y, text, pr,
+        num: one ? g[0].num : -1, w: pastWidth(text) + 4 };
+    });
+    labels.sort((a, b) => (pastShown.has(b.key) - pastShown.has(a.key)) || a.num - b.num || (a.key < b.key ? -1 : 1));
+    const names = ['station-names', 'route-names'].filter((id) => { const l = map.getLayer(id); return l && !l.isHidden(z); });
+    const placed = [], shown = new Set(), free = new Set();
+    for (const L of labels) {
+      const was = pastShown.has(L.key), spare = was ? -PAST_TOUCH_PX : PAST_SPARE_PX;
+      const b = { l: L.x - L.w / 2, r: L.x + L.w / 2, t: L.y + PAST_DY - 2, b: L.y + PAST_DY + 15 };
+      if (b.r < 0 || b.l > W || b.b < 0 || b.t > H) continue;
+      const stays = staying(L.key);   // (just come: it stays a moment)
+      if (!stays && placed.some(o => o.l < b.r + spare && b.l - spare < o.r && o.t < b.b + spare && b.t - spare < o.b)) continue;
+      if (!stays && names.length && map.queryRenderedFeatures([[b.l - spare, b.t - spare], [b.r + spare, b.b + spare]], { layers: names }).length) continue;
+      if (!was) {   // (room now: it comes once it has had room for LABEL_APPEAR_MS)
+        free.add(L.key);
+        if (!pastFreeSince.has(L.key)) pastFreeSince.set(L.key, now);
+        if (now - pastFreeSince.get(L.key) < LABEL_APPEAR_MS) { placed.push(b); continue; }   // (its room kept for it meanwhile)
+      }
+      placed.push(b);
+      shown.add(L.key);
+      if (!was) pastShownSince.set(L.key, now);
+      let n = pastEls.get(L.key);
+      if (!n) { n = { el: document.createElement('div'), text: null }; pastBox.appendChild(n.el); pastEls.set(L.key, n); }
+      n.ids = L.ids;
+      if (n.text !== L.text) {
+        n.text = L.text;
+        if (L.one) {
+          const pr = L.pr, T = tagSet(dark, settings.colourBlind), colour = (T[pr.late] ?? T.unknown)[1];
+          n.el.className = `past-label${pr.stale === true || pr.stale === 'true' ? ' stale' : ''}`;
+          const minutes = Object.assign(document.createElement('span'), { textContent: String(pr.mins ?? '') });
+          minutes.style.color = colour;
+          n.el.replaceChildren(String(pr.num ?? ''), ...(pr.mins ? [' ', minutes] : []), ...(pr.rest ? [String(pr.rest)] : []));
+        } else {
+          n.el.className = 'past-label group';
+          n.el.textContent = L.text;
+        }
+      }
+      n.el.style.transform = `translate(${L.x.toFixed(1)}px, ${(L.y + PAST_DY).toFixed(1)}px) translateX(-50%)`;
+    }
+    for (const [key, n] of pastEls) if (!shown.has(key)) { n.el.remove(); pastEls.delete(key); }
+    for (const key of pastFreeSince.keys()) if (!free.has(key) || shown.has(key)) pastFreeSince.delete(key);
+    for (const key of pastShownSince.keys()) if (!shown.has(key)) pastShownSince.delete(key);
+    pastShown = shown;
+    // (labels still settling, one waiting for its time to come, trains about to share one, one just come: the map drawn
+    // again, also while it stands still, Rewind paused, until they have)
+    if (pastFreeSince.size || pastHold.close.size || [...shown].some(staying)) map.triggerRepaint();
+  }
+  // Rewind's label further out under a point of the map, with 3 px to spare, or null.
+  function pastLabelAt(pt) {
+    if (!pastEls.size) return null;
+    const c = box.getBoundingClientRect(), x = pt.x + c.left, y = pt.y + c.top;
+    for (const n of pastEls.values()) {
+      const r = n.el.getBoundingClientRect();
+      if (x >= r.left - 3 && x <= r.right + 3 && y >= r.top - 3 && y <= r.bottom + 3) return n;
+    }
+    return null;
+  }
+
   // ---- Following a train ----
   // The followed train is held at a point on the screen, its focus: at first the middle of the map above the panel,
   // after a drag wherever the drag left it. The room kept free for the panel (the camera's padding) is no longer
   // changed for this: in a tilted view a change of it changes the perspective, so the whole map jumped when a drag
   // was let go (Max, 2026-11-13 evening: "snaps into a slightly different position after letting go", "snaps and
   // turns"; measured at 55° tilt: the size round the train jumped 29 % in one frame; flat, nothing moved).
-  let pastLabelsOn = false;   // (Rewind's far-out labels: pastLabels)
-  const PAST_LABELS_MS = 200;
-  let groupsSentAt = 0, groupsTimer = 0, groupsWaiting = null;
+  let pastLabelsOn = false;   // (Rewind's labels further out are the page's: pastLabels, placePastLabels)
+  // (the dev page only: Rewind's labels drawn by the map again, the same moment both ways for a picture or a check)
+  let pastPageOff = false;
+  const pastPage = () => pastLabelsOn && !pastPageOff;
+  if (import.meta.env.DEV) window.__pastPage = (on) => { pastPageOff = !on; refreshPast(); };
+  function refreshPast() {
+    if (map.getLayer('train-labels')) map.setLayoutProperty('train-labels', 'visibility', labelsOnPage() || pastPage() ? 'none' : 'visible');
+    groupsStale = true;
+    map.triggerRepaint();
+  }
   function sendGroups(fc) {
-    groupsSentAt = performance.now(); groupsWaiting = null;
     data['train-groups'] = fc;
     map.getSource('train-groups')?.setData(fc);
   }
@@ -1710,6 +1959,19 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
 
   let isReady = false;
   let lastDrawnPlace = null;   // drawIfMoved
+  // The trains moved close in, the camera kept still: drawn once, at the end of the page's frame (drawTrains, after the
+  // open train, its ring's colour and Rewind's picked train are all in place), alone on their own canvas
+  // (src/trains-3d.js drawAlone), the map left as it is, and the page's bubbles and names moved with them (as after a
+  // map's frame). Not when a map frame is already on its way (the open route's progress colours, a dot send, Rewind's
+  // trails): that frame draws the trains too, so both show the same moment. False: the map must draw.
+  // trainsWanted: 'soon' (setTrains: the map's next frame, as before) or 'now' (drawIfMoved: in this frame).
+  let trainsWanted = null;
+  function drawAlone() {
+    if (!('_frameRequest' in map) || map._frameRequest) return false;   // (MapLibre's own: maplibre-gl is pinned)
+    if (!layer3d?.drawAlone()) return false;
+    placeNearLabels();
+    return true;
+  }
   let selStale = false;        // the selected train is grey (its ring under the model is faded too)
   let selLate = 'unknown';     // its lateness: the ring's colour, zoomed in as zoomed out (Max, 2026-11-15)
   let lastTrainsSent = 0;      // setTrains
@@ -1719,12 +1981,17 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   // of the page's work there; 2026-11-17). So when the camera keeps still and the dots are seen, only the trains that
   // moved a quarter of a pixel or more, turned half a degree, changed in any other way, came or went are sent, and
   // the map rebuilds only the tiles they are on. A train that moved less stays where it was sent until it moves
-  // further (the same quarter pixel trainsEvery allows between refreshes). Moving the camera or the models sends all.
-  function sendDots(geojson) {
+  // further (the same quarter pixel trainsEvery allows between refreshes). The models send all; so does a moving camera
+  // in Rewind. Live (stillRule, src/frame.js) a moving camera sends as a still one since 2026-12-01: until then every
+  // dot was sent again 30 times a second through each pan and zoom, at every zoom, and the map rebuilt every dot tile in
+  // view each time while it was busiest drawing (Max's weaker phone, a Moto g54: "general low fps"; the test browser at
+  // phone size, processor slowed 4 times: a pan far out 32 frames a second, 60 with no sends at all;
+  // docs/look-and-screens.md "Where a weak phone's work goes").
+  function sendDots(geojson, stillRule = false) {
     const src = map.getSource('trains');
     if (!src) return;
     const z = map.getZoom();
-    if (!dotsHeld || map.isMoving() || modelsAt(z)) {
+    if (!dotsHeld || (map.isMoving() && !stillRule) || modelsAt(z)) {
       src.setData(geojson);
       dotsHeld = new globalThis.Map(geojson.features.map(f => [f.properties.id, f]));
       return 'whole';   // (all sent again: setTrains sends the labels' groups once the camera rests)
@@ -1908,12 +2175,17 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     // tenth of a pixel, and the map was drawn ~55 times a second; 2026-11-17.)
     // following: the camera follows a train among the models, so the map is drawn in every frame anyway; the others
     // are then moved on as soon as the fastest could have gone half a pixel (every frame from about zoom 16).
-    trainsEvery(following = false) {
+    // stillRule (the live map, src/frame.js, since 2026-12-01): a moving map keeps the still map's pace where the dots
+    // show (a pan moves no train on the map: the 30 refreshes a second it got showed nothing new either); while the
+    // zoom changes at most ZOOMING_MS apart, so a dot sent for a quarter pixel further out is sent again before the
+    // zoom has made that a whole pixel. Rewind keeps the 33 ms.
+    trainsEvery(following = false, stillRule = false) {
       const z = map.getZoom();
       const metresPerPx = 40075016.686 * Math.cos(map.getCenter().lat * Math.PI / 180) / (512 * 2 ** z);
       if (following && modelsAt(z)) return Math.min(33, 1000 * 0.5 * metresPerPx / FASTEST_MS);
-      if (map.isMoving() || modelsAt(z)) return 33;
-      return Math.max(33, Math.min(1000, 1000 * 0.25 * metresPerPx / FASTEST_MS));
+      if (modelsAt(z) || (map.isMoving() && !stillRule)) return 33;
+      const still = Math.max(33, Math.min(1000, 1000 * 0.25 * metresPerPx / FASTEST_MS));
+      return map.isZooming() ? Math.min(still, ZOOMING_MS) : still;
     },
     // Is a place in the view, or within half a view's width or height outside it? (lon, lat) -> true / false.
     // Only those trains are given to setTrains: the margin is far more than a train or the map moves between two
@@ -1929,10 +2201,15 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     // and forth and jitter"): the trains move 60-600 times as fast and are sent 30 times a second, and each time every
     // label looked again for a free side of its train and the map left out whichever collided: ~100 labels a second came
     // or went at ×600 (tools/rewind-probe.mjs --labels). In Rewind each label keeps its side, under its train, and of two
-    // that collide the same one always wins (the lower train number): the layer's own look since (train-labels). In Rewind
-    // its group source is also sent at most every PAST_LABELS_MS (setTrains); live sends far less often anyway.
-    pastLabels(on) { pastLabelsOn = on; },
-    setTrains(geojson) {
+    // that collide the same one always wins (the lower train number): the layer's own look since (train-labels). Since
+    // 2026-12-02 the page draws Rewind's labels further out itself (placePastLabels; Max: "all the labels är suuuuper
+    // stuttery"): the map's are hidden there and their groups not sent; back to live they are sent again once it rests.
+    pastLabels(on) {
+      if (pastLabelsOn === on) return;
+      pastLabelsOn = on;
+      refreshPast();
+    },
+    setTrains(geojson, { stillRule = false } = {}) {
       data.trains = geojson;
       nearProps = new globalThis.Map(geojson.features.map(f => [f.properties.id, f.properties]));   // the close-in labels' words
       if (!isReady) return;
@@ -1943,7 +2220,9 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
         // 30 times a second here even with every train in view standing (Codex's beta review point 9).
         if (map.isMoving() || modelsChanged(geojson)) {
           drawnHeld = new globalThis.Map(geojson.features.map(f => [f.properties.id, f]));
-          map.triggerRepaint();
+          // (a still camera: at the frame's end, drawTrains, alone on their own canvas where they can be)
+          if (map.isMoving()) map.triggerRepaint();
+          else trainsWanted ??= 'soon';
         }
         // The dots are unseen here; they only help a tap find a train: sent twice a second, and only when one changed
         // (every send makes the map draw again).
@@ -1955,23 +2234,21 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       }
       drawnHeld = null;
       lastTrainsSent = t;
-      const sent = sendDots(geojson);
+      const sent = sendDots(geojson, stillRule);
       // Dots sent while the camera moved: the groups follow once it rests. Until 2026-11-23 they waited for a dot to
       // move: a saved trip lit only its standing train while the map glided to it, and every other train's number
-      // and "2 trains" stayed on the map (Max's note 12).
-      if (sent === 'whole') groupsStale = true;
+      // and "2 trains" stayed on the map (Max's note 12). (Also the few dots a moving camera sends by the still rule.)
+      const moving = map.isMoving();
+      if (sent === 'whole' || (sent && moving)) groupsStale = true;
       // The map's labels and their "3 trains" groups (hidden where the labels are the page's bubbles: then they
       // needn't be worked out). A group source rebuilds every tile in view on any change, so it is sent only when a
       // dot was (a train moved a quarter pixel, changed, came or went) or the selected train changed (2026-11-19).
-      if (!labelsOnPage() && (sent === true || (groupsStale && !map.isMoving()) || groupsFor !== selected)) {
+      // (not in Rewind: its labels further out are the page's, placePastLabels; until 2026-12-02 the groups were sent
+      // there at most every 200 ms and the labels trailed and hopped)
+      if (!labelsOnPage() && !pastPage() && (((sent === true || groupsStale) && !moving) || groupsFor !== selected)) {
         groupsFor = selected;
         groupsStale = false;
-        const fc = selected ? { type: 'FeatureCollection', features: geojson.features.filter(f => f.properties.id !== selected) } : geojson;
-        // (Rewind: at most every PAST_LABELS_MS, the last one sent when it is due; a whole new group source 30 times a
-        // second left the map no time to place its labels: they came and went; the dots still every frame)
-        const wait = pastLabelsOn ? PAST_LABELS_MS - (t - groupsSentAt) : 0;
-        if (wait <= 0) { clearTimeout(groupsTimer); groupsTimer = 0; sendGroups(fc); }
-        else { groupsWaiting = fc; groupsTimer ||= setTimeout(() => { groupsTimer = 0; if (groupsWaiting) sendGroups(groupsWaiting); }, wait); }
+        sendGroups(selected ? { type: 'FeatureCollection', features: geojson.features.filter(f => f.properties.id !== selected) } : geojson);
       }
     },
     // Follow a train: hold it in the middle of the view above the train panel (which covers up to 45 % of the
@@ -2053,6 +2330,11 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     // The camera's middle and zoom now ({ lon, lat, z }).
     camera() { const c = map.getCenter(); return { lon: c.lng, lat: c.lat, z: map.getZoom() }; },
     get following() { return Boolean(following); },
+    // Is the map itself moving (a drag, a zoom, a flight, the camera following a train)?
+    get moving() { return map.isMoving(); },
+    // How many times the map and the trains were drawn so far, and whether the trains have their own canvas now (the
+    // frame meter, src/meter.js).
+    drawCounts() { return { map: mapDraws, trains: layer3d?.drawCount() ?? 0, light: Boolean(layer3d?.onOwn()) }; },
     // Resolves once the camera has come to the followed train (or follows none, or after SETTLE_MAX_MS): heavy work
     // for a tapped train (its route) waits for it, so the glide isn't held up (Max, 2026-11-15: "very jerky").
     whenSettled() {
@@ -2298,7 +2580,15 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       const moved = !was || Math.hypot((place.lon - was.lon) * Math.cos(place.lat * Math.PI / 180), place.lat - was.lat) * 111195 >= 0.1 * metresPerPx;
       if (!moved) return;
       lastDrawnPlace = { lon: place.lon, lat: place.lat };
-      map.redraw();
+      trainsWanted = 'now';
+    },
+    // The end of the page's frame (src/frame.js): the trains drawn if they moved (setTrains, drawIfMoved), alone on
+    // their own canvas where they can be, else by the map: in this frame ('now') or its next ('soon'), as before.
+    drawTrains() {
+      const want = trainsWanted;
+      trainsWanted = null;
+      if (!want || !isReady || drawAlone()) return;
+      if (want === 'now') map.redraw(); else map.triggerRepaint();
     },
     // Show one set of rail lines (a key of RAIL_SOURCES), or none (null).
     async showRail(id) {
@@ -2335,11 +2625,12 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     // (Max, 2026-11-27: "Following label covers the train"). hold is that label's { side, sideAt, held }, kept by its
     // owner (Rewind's bubble, src/day-view.js). -> hold
     // ring false: not by the picked train (a station's bubble, src/day-view.js): no room for its ring.
-    labelAt(hold, lon, lat, w, h, ring = true) {
+    // lookSide: false keeps the side it has (the map's 'move' call, src/day.js: as holdLabel's, 2026-12-02).
+    labelAt(hold, lon, lat, w, h, ring = true, lookSide = true) {
       const p = map.project([lon, lat]);
       let { dy, dx } = labelGap();
       if (ring && selShown) { const r = selEl.getBoundingClientRect(); dy = Math.max(dy, r.height / 2 + 6); dx = Math.max(dx, r.width / 2 + 6); }
-      return placeBy(hold, p, w, h, dy, dx, true);
+      return placeBy(hold, p, w, h, dy, dx, true, lookSide);
     },
     // Rewind: the picked train's trip so far (src/day-view.js trail): lines [[lon, lat], ...] in the accent with a soft
     // edge, under the trains; null takes it away. Its layers come with the first line (and again after the map's style
@@ -2404,6 +2695,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
         isReady = true;
         putTrail();
       });
+      layer3d?.release();   // (the trains' own canvas emptied: the layer goes without onRemove)
       map.setStyle(styleUrl(dark), { diff: false });
       // (a base map that doesn't come (no signal as Look on Auto turns dark at sunset) left the map without trains until
       // a reload: asked again every 15 s until it comes; the code review of 2026-11-28)

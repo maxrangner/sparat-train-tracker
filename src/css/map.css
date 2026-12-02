@@ -152,7 +152,14 @@
   .near-label.out { opacity: 0; }
   .near-label.hover { z-index: 1; }
   /* pressed and held on the map: its labels go (src/map.js hideLabels) */
-  .labels-held :is(.near-labels, .station-names, .sel-label) { opacity: 0; transition: opacity .12s; }
+  .labels-held :is(.near-labels, .past-labels, .station-names, .sel-label) { opacity: 0; transition: opacity .12s; }
+  /* Rewind's labels further out, the page's own (src/map.js placePastLabels): written as the map's own train labels
+     (Outfit Bold 11 px, a 1.5 px halo; the minutes in their lateness colour; a group in the accent) */
+  .past-labels { position: absolute; left: 0; top: 0; pointer-events: none; }
+  .past-label { position: absolute; left: 0; top: 0; white-space: nowrap; font: 700 11px/1.2 var(--font); font-variant-numeric: tabular-nums;
+    color: var(--past-label); -webkit-text-stroke: 3px var(--past-halo); paint-order: stroke fill; }
+  .past-label.group { color: var(--past-group); }
+  .past-label.stale { opacity: .45; }
   @keyframes bubble-in { from { opacity: 0; } }
   .near-label::before { content: ''; position: absolute; left: 50%; top: -4px; width: 9px; height: 9px; margin-left: -4.5px;
     background: inherit; transform: rotate(45deg); border-radius: 2px 0 0 0; transition: opacity .1s; }
