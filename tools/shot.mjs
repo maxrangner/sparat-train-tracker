@@ -38,8 +38,7 @@ if (args.closeup) {
   const picked = await page.evaluate((zoom, pitch, angle) => {
     const map = window.__map;
     const c = map.getCenter();
-    const data = map.getSource('trains')._data;
-    const feats = (data.geojson ?? data).features;
+    const feats = window.__dots.features();   // (the drops as held: src/dots-gl.js)
     let best = null;
     for (const f of feats) {
       const [lon, lat] = f.geometry.coordinates;
@@ -54,8 +53,8 @@ if (args.closeup) {
   await new Promise(r => setTimeout(r, 3000));
   // The train glides on meanwhile: centre on it again just before the picture.
   if (picked) await page.evaluate((id) => {
-    const map = window.__map, data = map.getSource('trains')._data;
-    const f = (data.geojson ?? data).features.find(x => x.properties.id === id);
+    const map = window.__map;
+    const f = window.__dots.features().find(x => x.properties.id === id);
     if (f) map.jumpTo({ center: f.geometry.coordinates });
   }, picked.id);
   await new Promise(r => setTimeout(r, 600));
@@ -90,7 +89,7 @@ if (!args.page) console.log('status line:', await page.$eval('#status', el => el
 if (args.json) {
   const onScreen = await page.evaluate(() => {
     const map = window.__map, { width, height } = map.getCanvas().getBoundingClientRect();
-    const data = map.getSource('trains')._data, feats = (data.geojson ?? data).features;
+    const feats = window.__dots.features();
     const brand = new Map((window.__last3d ?? []).map(t => [t.id, t.brand ?? null]));
     return { zoom: map.getZoom(), pitch: map.getPitch(), lat: map.getCenter().lat, width, height,
       trains: feats.map((f) => {

@@ -240,6 +240,18 @@ const SCENES = [
   // (Rewind's × with the menu open: Rewind closes, the menu too; Max, 2026-11-28: "the x to close rewind doesnt work")
   { name: 'rewind × with the menu open', files: true, wide: true, setup: async (p) => { await dayOpen(p); await p.click('#nav-button'); await sleep(900); }, act: p => fingerTap(p, '#day .day-x'), ms: 1200 },
   { name: 'rewind play', files: true, setup: async (p) => { await dayBack(p); await speedTo(p, 2); }, act: p => playClick(p), ms: 1500 },
+  // (the drops far out, the page's own since 2026-12-02 (src/dots-gl.js; Max's phones: Rewind ×60 far out 8-9 and 14-16
+  // frames a second): playing ×60 at zoom 6.3, the camera still, so they are on their own canvas with the map not drawn
+  // again; their labels the page's. A drop must never vanish, double or lag its label for a frame)
+  { name: 'drops rewind far', files: true, setup: async (p) => { await dayBack(p); await speedTo(p, 2);
+    await p.evaluate(() => window.__map.jumpTo({ center: [16, 59], zoom: 6.3, pitch: 0, bearing: 0 })); await sleep(2500); }, act: p => playClick(p), ms: 1500 },
+  // (... and a finger's pan there while it plays: the drops drawn into the map's frames, then back on their own canvas)
+  { name: 'drops rewind far pan', files: true, setup: async (p) => { await dayBack(p); await speedTo(p, 2);
+    await p.evaluate(() => window.__map.jumpTo({ center: [16, 59], zoom: 6.3, pitch: 0, bearing: 0 })); await sleep(2500); await playClick(p); await sleep(800); p.__q = await emptyMap(p); },
+    act: async (p) => { if (p.__q) await fingerDrag(p, p.__q, { x: p.__q.x - 90, y: p.__q.y + 50 }); }, ms: 1600, frames: 60 },
+  // (live, tilted and turning: the drops lying flat on the map, turned with it, the nearer ones larger)
+  { name: 'drops live tilted turn', setup: async (p) => { await p.evaluate(() => window.__map.jumpTo({ center: [17.95, 59.37], zoom: 10, pitch: 55, bearing: 20 })); await sleep(2500); },
+    act: p => p.evaluate(() => window.__map.easeTo({ bearing: 60, duration: 1200 })), ms: 1500, frames: 60 },
   // (a lateness filter lit: its pill stays with Rewind open, above the bar, and rides down with a phone's bar going
   // small; it was hidden, Max, 2026-11-29)
   { name: 'rewind play with a filter', files: true, setup: async (p) => { await lateFilter(p); await dayBack(p); await speedTo(p, 2); }, act: p => playClick(p), ms: 1500 },

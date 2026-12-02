@@ -18,6 +18,7 @@ import { lateSet, tagSet, ACCENTS, DEFAULT_ACCENT, DISRUPTION, MAP, PAGE, STATIO
 import stationSizes from './big-stations.json';
 import { createScaleSlider } from './scale-slider.js';
 import { createSun } from './sun.js';
+import { createDotLayer } from './dots-gl.js';
 import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?url';
 
 setWorkerUrl(workerUrl);
@@ -169,8 +170,16 @@ const rgba = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${
 const ARROWS = { drop: 'M32 5L44.88 22.52A16 16 0 1 1 19.12 22.52Z' };
 const arrow = () => ARROWS.drop;   // (the only one since 2026-11-29: Debug's Train symbol removed, Max)
 // The symbol's size on the map: the drop a little bigger far out, so all of Sweden reads at a glance (Max's note).
-const symbolSize = () => ['interpolate', ['linear'], ['zoom'], 4, 1.0, 7, 1.2, 10, 1.5, 13, 1.7];
-const triangles = () => true;
+// (as the map's own symbol layer had it: linear between these zooms, held beyond; src/dots-gl.js draws it since 2026-12-02)
+const SYMBOL_SIZE = [[4, 1.0], [7, 1.2], [10, 1.5], [13, 1.7]];
+const symbolSize = (z) => {
+  if (z <= SYMBOL_SIZE[0][0]) return SYMBOL_SIZE[0][1];
+  for (let i = 1; i < SYMBOL_SIZE.length; i++) {
+    const [z1, b] = SYMBOL_SIZE[i], [z0, a] = SYMBOL_SIZE[i - 1];
+    if (z <= z1) return a + (b - a) * (z - z0) / (z1 - z0);
+  }
+  return SYMBOL_SIZE.at(-1)[1];
+};
 // The pill behind a name of the open train's stations (Max, 2026-11-15: white name pills): a rounded box in the card's
 // colour with a thin edge, stretched round the text (icon-text-fit). 'pill-contrast' (Max, 2026-11-21: option C): the
 // other way from the trains' labels, no edge (Settings → Debug → Route station names).
@@ -187,7 +196,9 @@ function addPill(map, dark) {
     map.addImage(id, g.getImageData(0, 0, 48, 32), { pixelRatio: 2, stretchX: [[16, 32]], stretchY: [[15, 17]], content: [14, 6, 34, 26] });
   }
 }
-function addTriangles(map, dark) {
+// The drops' pictures, one per lateness (64 × 64, drawn 16 px at size 1): src/dots-gl.js draws them.
+function dropPictures(dark) {
+  const out = {};
   for (const [name, colour] of Object.entries(dotColours(dark))) {
     const c = document.createElement('canvas');
     c.width = c.height = 64;
@@ -202,18 +213,16 @@ function addTriangles(map, dark) {
     g.shadowColor = 'transparent';
     g.fillStyle = colour;
     g.fill(shape);
-    // Drawn again on a settings change: the shape may have changed.
-    if (map.hasImage(`tri-${name}`)) map.updateImage(`tri-${name}`, g.getImageData(0, 0, 64, 64));
-    else map.addImage(`tri-${name}`, g.getImageData(0, 0, 64, 64), { pixelRatio: 4 });
+    out[name] = c;
   }
+  return out;
 }
 
-// A dot's opacity: grey trains faded; none while models show (models: modelsAt the camera's zoom) or for the selected
-// train (its marker). With Settings → Trains → Symbol there are no models: the dots show at every zoom.
+// A drop's opacity (src/dots-gl.js): grey trains faded; none while models show (modelsAt the camera's zoom) or for the
+// selected train (its marker). With Settings → Trains → Symbol there are no models: the drops show at every zoom.
 // Switched by the camera's zoom, not in the expression: the map works a zoom step out per tile, at the tile's own zoom,
 // and a tilted view loads closer tiles at a higher zoom, so near the bottom of the screen the drops vanished while the
 // camera was still too far out for models (Max, 2026-11-15, pic 9-10 and #view=11.14/59.3328/17.9924/0/70).
-const dotOpacity = (sel, models) => (models ? 0 : ['case', ['==', ['get', 'id'], sel], 0, ['get', 'stale'], 0.4, 1]);
 
 // The view as text, zoom/lat/lon[/bearing[/tilt]], the way the map library wrote it into the address (#view=...):
 // lat/lon as precise as the zoom needs.
@@ -252,7 +261,7 @@ const startView = () => {
 const empty = () => ({ type: 'FeatureCollection', features: [] });
 // Our layers on top of the base map, bottom to top. A settings change (toys, zoom, language) takes them away and
 // adds them again; light/dark swaps the base map and then adds them again (Max, 2026-11-12: no reloading).
-const OUR_LAYERS = ['sun', 'sweden-mask', 'rail-edge', 'rail-trv', 'path-edge', 'path-slide-edge', 'path-unknown', 'path-casing', 'path-slide-casing', 'path-line', 'path-slide-line', 'path-abroad', 'disruption-edge', 'disruption-lines', 'disruption-works', 'disruption-rings', 'disruption-icons','station-dots', 'path-stops', 'path-slide-stops', 'path-abroad-end', 'train-glow', 'train-dots', 'train-triangles',
+const OUR_LAYERS = ['sun', 'sweden-mask', 'rail-edge', 'rail-trv', 'path-edge', 'path-slide-edge', 'path-unknown', 'path-casing', 'path-slide-casing', 'path-line', 'path-slide-line', 'path-abroad', 'disruption-edge', 'disruption-lines', 'disruption-works', 'disruption-rings', 'disruption-icons','station-dots', 'path-stops', 'path-slide-stops', 'path-abroad-end', 'train-glow', 'train-dots',
   'trains-3d', 'train-labels', 'station-names', 'route-names', 'day-trail-edge', 'day-trail'];
 
 // getTrains3d() -> the trains to draw as 3D models (see trains-3d.js).
@@ -291,15 +300,25 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   let lightOff = new URLSearchParams(location.hash.slice(1)).get('light') === 'off';
   // (tools/light-check.mjs: the same moment drawn both ways; the dev page only)
   if (import.meta.env.DEV) window.__light = (on) => { lightOff = !on; map.triggerRepaint(); };
-  function lightNow() {
+  // (after: the layer whose own canvas it is; the other trains' layer between them draws nothing at the same zoom)
+  function lightNow(after = 'trains-3d') {
     if (lightOff) return false;
     const order = map.getLayersOrder(), z = map.getZoom();
-    for (let i = order.indexOf('trains-3d') + 1; i > 0 && i < order.length; i++) {
+    for (let i = order.indexOf(after) + 1; i > 0 && i < order.length; i++) {
+      if (order[i] === 'trains-3d' || order[i] === 'train-dots') continue;
       const l = map.getLayer(order[i]);
+      // (a layer of ours whose source holds nothing draws nothing: the open train's station names with no train open)
+      if (l?.source && data[l.source] && !data[l.source].features?.length && !data[l.source].geometry) continue;
       if (l && !(l.isHidden ? l.isHidden(z) : l.visibility === 'none')) return false;
     }
     return true;
   }
+  // The trains' drops further out, drawn by the page into the map (src/dots-gl.js; Max's phones, 2026-12-02: Rewind ×60
+  // far out ran 8-9 and 14-16 frames a second, most of it the map taking the moved dots in through its worker). The same
+  // layer object is added again after a base map swap.
+  let drops = {};
+  const dotLayer = createDotLayer({ pictures: () => drops, hidden: id => id === selected, off: () => modelsAt(map.getZoom()),
+    light: () => lightNow('train-dots'), onLost: () => map.triggerRepaint(), size: symbolSize });
   function add3d() {
     if (!getTrains3d || !createTrainLayer) return;
     layer3d = createTrainLayer({ getTrains: getTrains3d, along: alongTrack, light: lightNow, onLost: () => map.triggerRepaint(),
@@ -500,9 +519,24 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   const sun = createSun(map, { time: () => sunTime(), on: () => settings.dayNight, dark: () => dark });
 
   if (import.meta.env.DEV) window.__map = map;   // lets tools/shot.mjs find and tap a train; not in a build
+  // (the tools ask the map for 'train-dots' or 'train-triangles' as before: the dev page answers those from the page's
+  // drops, src/dots-gl.js dotsIn, the same as taps use; the dev page only)
+  if (import.meta.env.DEV) {
+    window.__dots = dotLayer;   // (the tools: what the drops hold, features(), and what is sent, set)
+    const ask = map.queryRenderedFeatures.bind(map), ours = ['train-dots', 'train-triangles'];
+    map.queryRenderedFeatures = (a, b) => {
+      const geo = Array.isArray(a) || (a && typeof a.x === 'number') ? a : undefined, opts = (geo === undefined ? a : b) ?? {};
+      const layers = opts.layers ?? [];
+      if (!layers.some(l => ours.includes(l))) return ask(a, b);
+      const rest = layers.filter(l => !ours.includes(l));
+      const box = geo === undefined ? undefined : Array.isArray(geo) && Array.isArray(geo[0]) ? geo : [[(geo.x ?? geo[0]), (geo.y ?? geo[1])], [(geo.x ?? geo[0]), (geo.y ?? geo[1])]];
+      const mine = dotLayer.dotsIn(box).map(f => ({ ...f, layer: { id: 'train-dots' }, source: 'trains' }));
+      return rest.length ? [...mine, ...(geo === undefined ? ask({ ...opts, layers: rest }) : ask(geo, { ...opts, layers: rest }))] : mine;
+    };
+  }
 
   // What our sources show, kept so it can be put back after the base map is swapped (light/dark).
-  const data = { path: empty(), 'path-slide': empty(), unknown: empty(), abroad: empty(), stations: empty(), trains: empty(), disruptions: empty(), 'route-names': empty(), 'train-groups': empty() };
+  const data = { path: empty(), 'path-slide': empty(), unknown: empty(), abroad: empty(), stations: empty(), disruptions: empty(), 'route-names': empty(), 'train-groups': empty() };
   let routeSigs = [];   // the open train's stations (setRouteStations): their names in pills
   let abroadNames = [];   // the open train's ends abroad (setAbroad): their names in pills too
   let marchTimer = null, marchStep = 0;   // the leg abroad's dashes marching (setAbroad)
@@ -516,10 +550,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     add('unknown');   // the open train's stretches whose way is not known (setUnknown)
     add('abroad');   // the open train's leg abroad and its flag (setAbroad)
     add('stations');
-    // The dots' tiles are made no finer than zoom 12 (about a metre's precision; closer in they are enlarged): the
-    // default 18 cut the view into many small tiles, each one redrawing the map when it arrived (about 6 draws per
-    // refresh of the dots at zoom 11; measured 2026-11-15).
-    add('trains', { maxzoom: 12, promoteId: 'id' });   // id: sendDots sends only the trains that changed
+    // (the trains' drops are no map source since 2026-12-02: src/dots-gl.js)
     dotsHeld = null;
     // The far-out labels: the same trains, those close together on the screen grouped by the map into one "N trains"
     // label (Max, 2026-11-15: far out only some labels showed where trains were close; close in they were grouped).
@@ -695,44 +726,11 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
 
     // (At night only the 3D trains' windows glow (src/train-kit.js); the dots' warm glow went, Max 2026-11-23: "Night
     // time should only glow the windows, not the drop".)
-    map.addLayer({
-      id: 'train-dots',
-      type: 'circle',
-      source: 'trains',
-      paint: {
-        'circle-radius': ['interpolate', ['linear'], ['zoom'], 4, 3, 10, 7],
-        // Minutes off timetable: green on time (+2 or less), yellow +3 to +5, red +6 or more, grey not known yet.
-        // A stale train (silent for 2 minutes, or no data at all) is grey and faded.
-        'circle-color': ['case', ['get', 'stale'], dotColours(dark).unknown,
-          ['match', ['get', 'late'], 'ontime', dotColours(dark).ontime, 'some', dotColours(dark).some, 'late', dotColours(dark).late, dotColours(dark).unknown]],
-        'circle-stroke-color': '#ffffff',
-        'circle-stroke-width': 1,
-        // From MODEL_ZOOM in, the 3D trains take over; the dots stay (invisible) so a tap still finds the train.
-        // The selected train's dot is invisible too: it is drawn by the selection marker (below).
-        'circle-opacity': dotOpacity(selected ?? '', modelsAt(map.getZoom())),
-        'circle-stroke-opacity': dotOpacity(selected ?? '', modelsAt(map.getZoom())),
-      },
-    });
-    // Triangles instead of circles (Settings → Train symbol): the circles stay, unseen, so taps still find the trains.
-    addTriangles(map, dark);
-    map.addLayer({
-      id: 'train-triangles',
-      type: 'symbol',
-      source: 'trains',
-      layout: {
-        visibility: triangles() ? 'visible' : 'none',
-        'icon-image': ['case', ['get', 'stale'], 'tri-unknown',
-          ['match', ['get', 'late'], 'ontime', 'tri-ontime', 'some', 'tri-some', 'late', 'tri-late', 'tri-unknown']],
-        'icon-rotate': ['get', 'bearing'],
-        'icon-rotation-alignment': 'map',
-        'icon-pitch-alignment': 'map',
-        'icon-allow-overlap': true,
-        'icon-ignore-placement': true,
-        // About as big as the circle: 9 px tall far out, 20 px from zoom 10.
-        'icon-size': symbolSize(),
-      },
-      paint: { 'icon-opacity': dotOpacity(selected ?? '', modelsAt(map.getZoom())) },
-    });
+    // The trains' drops: drawn by the page (src/dots-gl.js), in their lateness colour, turned to the train's bearing; a
+    // grey train's faded, the selected train's left out (its marker), none where models show (a tap still finds them).
+    drops = dropPictures(dark);
+    dotLayer.setPictures();
+    map.addLayer(dotLayer);
     add3d();   // (once the 3D code is here: load3d)
     // Labels further out: one per train, and the map leaves out labels that would overlap.
     map.addLayer({
@@ -904,10 +902,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   function applySelectionFilters() {
     const id = selected ?? '';
     const models = modelsAt(map.getZoom());
-    const dots = triangles() ? 0 : dotOpacity(id, models);   // with triangles the circles are only there for taps
-    map.setPaintProperty('train-dots', 'circle-opacity', dots);
-    map.setPaintProperty('train-dots', 'circle-stroke-opacity', dots);
-    map.setPaintProperty('train-triangles', 'icon-opacity', dotOpacity(id, models));
+    map.triggerRepaint();   // (the drops: src/dots-gl.js reads the selected train and the models' zoom as it draws)
     if (map.getLayer('train-glow')) map.setPaintProperty('train-glow', 'circle-opacity', models ? 0 : ['case', ['get', 'stale'], 0.15, dark ? 0.5 : 0.6]);
     map.setFilter('train-labels', ['!=', ['get', 'id'], id]);
   }
@@ -954,8 +949,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       const onModel = modelsAt(map.getZoom()) ? modelAt(e.point) : null;
       if (onModel) return tapTrain(onModel, e.point);
       const pad = isToy() && map.getZoom() >= modelZoom() ? Math.max(12, settings.toySize / 2) : 12;
-      const hits = map.queryRenderedFeatures(
-        [[e.point.x - pad, e.point.y - pad], [e.point.x + pad, e.point.y + pad]], { layers: ['train-dots'] });
+      const hits = dotLayer.dotsIn([[e.point.x - pad, e.point.y - pad], [e.point.x + pad, e.point.y + pad]]);
       const nearest = hits.reduce((best, f) => (!best || dist(f) < dist(best) ? f : best), null);
       // No train there: a station?
       if (!nearest && onStationTap && map.getZoom() >= 9) {
@@ -1076,18 +1070,27 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     map.on('render', placeNearLabels);
     map.on('render', placePastLabels);
     map.on('render', () => { mapDraws++; });
-    map.on('mouseenter', 'train-dots', () => { map.getCanvas().style.cursor = 'pointer'; });
-    map.on('mouseleave', 'train-dots', () => { map.getCanvas().style.cursor = ''; hoverLabel(null); });
     // A mouse over a train's drop shows its label (Max, 2026-11-25: "Hovering over a drop or train should show it's
     // label"): where the map leaves labels out (further out, or overlapping) and close in alike; the selected train has
     // its own. Kept on its train as it moves (re-read under the mouse every frame while it is there).
-    let hoverAt = null;
-    map.on('mousemove', 'train-dots', (e) => { hoverAt = e.point; hoverLabel(e.features[0]); });
-    map.on('render', () => {
-      if (!hoverAt || !hoverEl.isConnected) return;
-      const pad = 6, f = map.queryRenderedFeatures([[hoverAt.x - pad, hoverAt.y - pad], [hoverAt.x + pad, hoverAt.y + pad]], { layers: ['train-dots'] })[0];
-      hoverLabel(f ?? null);
+    // (the drops are the page's own since 2026-12-02: entering and leaving one is worked out here, as the map's layer
+    // events did: the pointer over a drop's tap area)
+    let hoverAt = null, overDrop = false;
+    map.on('mousemove', (e) => {
+      const f = dotLayer.dotsIn([[e.point.x, e.point.y], [e.point.x, e.point.y]])[0];
+      if (f) {
+        if (!overDrop) { overDrop = true; map.getCanvas().style.cursor = 'pointer'; }
+        hoverAt = e.point;
+        hoverLabel(f);
+      } else if (overDrop) { overDrop = false; map.getCanvas().style.cursor = ''; hoverLabel(null); }
     });
+    map.on('render', hoverFollow);
+    hoverFollowNow = hoverFollow;
+    function hoverFollow() {
+      if (!hoverAt || !hoverEl.isConnected) return;
+      const pad = 6, f = dotLayer.dotsIn([[hoverAt.x - pad, hoverAt.y - pad], [hoverAt.x + pad, hoverAt.y + pad]])[0];
+      hoverLabel(f ?? null);
+    }
     map.getCanvas().addEventListener('mouseleave', () => { hoverAt = null; hoverLabel(null); });
     // Pressed and held on the map: every label goes while held, back on release (Max, 2026-11-25: "Clicking and holding
     // on map should just hide all labels when held. Return when released"): the map's own (trains', stations', places')
@@ -1642,8 +1645,9 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     // A bubble that goes fades out (round 4; it fades in by CSS), then is removed.
     for (const [key, n] of nearEls) if (!keep.has(key)) { n.el.classList.add('out'); setTimeout(() => n.el.remove(), 160); nearEls.delete(key); nearSince.delete(key); }
     if (partedAt.size > 400) for (const [key, w] of partedAt) if (now - w.since > LABEL_STAY_MS) partedAt.delete(key);
-    // (trains about to share a bubble: drawn again until they do, also with the map still)
-    if (nearHold.close.size) map.triggerRepaint();
+    // (trains about to share a bubble: placed again until they do, also with the map still: at the page's frame's end,
+    // drawTrains; until 2026-12-02 the map was drawn again for it)
+    if (nearHold.close.size) labelsSettling = true;
   }
   // The close-in label under a point of the map (screen pixels), with 3 px to spare, or null.
   function nearLabelAt(pt) {
@@ -1702,6 +1706,9 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     if (hit === undefined) { hit = map.queryRenderedFeatures([[q[0], q[1]], [q[2], q[3]]], { layers: names }).length > 0; nameAsked.set(key, hit); }
     return hit;
   }
+  // (forgotten when the map takes in tiles or a style: a name not there yet was answered "none" just after a jump, and a
+  // label that came then stayed on the name; found 2026-12-02 comparing with the map's own labels, Stockholm zoom 11)
+  map.on('data', () => { if (nameAsked.size) nameAsked = new globalThis.Map(); });
   function placePastLabels() {
     const z = map.getZoom();
     if (!isReady || !pastPage() || labelsOnPage() || z < 6 || !map.getLayer('train-dots')) {
@@ -1710,12 +1717,11 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       return;
     }
     const { clientWidth: W, clientHeight: H } = box;
-    // The dots where the map has just drawn them (one each: a dot near a tile's edge comes from both tiles).
+    // The drops where they were just drawn (src/dots-gl.js), those on the screen.
     const pts = [], byId = new globalThis.Map();
-    for (const f of map.queryRenderedFeatures({ layers: ['train-dots'] })) {
-      const pr = f.properties;
-      if (pr.id === selected || byId.has(pr.id)) continue;
-      const q = map.project(f.geometry.coordinates);
+    for (const [, q] of dotLayer.placed()) {
+      const pr = q.f.properties;
+      if (pr.id === selected || byId.has(pr.id) || q.x < -8 || q.y < -8 || q.x > W + 8 || q.y > H + 8) continue;
       const p = { id: pr.id, x: q.x, y: q.y, pr, num: Number(pr.num) || 0 };
       byId.set(p.id, p);
       pts.push(p);
@@ -1774,9 +1780,10 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     for (const key of pastFreeSince.keys()) if (!free.has(key) || shown.has(key)) pastFreeSince.delete(key);
     for (const key of pastShownSince.keys()) if (!shown.has(key)) pastShownSince.delete(key);
     pastShown = shown;
-    // (labels still settling, one waiting for its time to come, trains about to share one, one just come: the map drawn
-    // again, also while it stands still, Rewind paused, until they have)
-    if (pastFreeSince.size || pastHold.close.size || [...shown].some(staying)) map.triggerRepaint();
+    // (labels still settling, one waiting for its time to come, trains about to share one, one just come: placed again at
+    // the page's frame's end (drawTrains), also while the map stands still, Rewind paused, until they have; until
+    // 2026-12-02 the map was drawn again for it, and playing one was always waiting: the map drawn in every frame)
+    if (pastFreeSince.size || pastHold.close.size || [...shown].some(staying)) labelsSettling = true;
   }
   // Rewind's label further out under a point of the map, with 3 px to spare, or null.
   function pastLabelAt(pt) {
@@ -1979,10 +1986,20 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   let trainsWanted = null;
   function drawAlone() {
     if (!('_frameRequest' in map) || map._frameRequest) return false;   // (MapLibre's own: maplibre-gl is pinned)
-    if (!layer3d?.drawAlone()) return false;
+    if (modelsAt(map.getZoom())) {
+      if (!layer3d?.drawAlone()) return false;
+      placeNearLabels();
+      return true;
+    }
+    // (the drops, src/dots-gl.js: and what follows them as after a map's frame)
+    if (!dotLayer.drawAlone()) return false;
     placeNearLabels();
+    placePastLabels();
+    hoverFollowNow?.();
     return true;
   }
+  let hoverFollowNow = null;   // (the hover's label kept on its train: set where the map's events are)
+  let labelsSettling = false;  // the page's labels still settling (placeNearLabels, placePastLabels): placed again
   let selStale = false;        // the selected train is grey (its ring under the model is faded too)
   let selLate = 'unknown';     // its lateness: the ring's colour, zoomed in as zoomed out (Max, 2026-11-15)
   let lastTrainsSent = 0;      // setTrains
@@ -1998,13 +2015,15 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   // view each time while it was busiest drawing (Max's weaker phone, a Moto g54: "general low fps"; the test browser at
   // phone size, processor slowed 4 times: a pan far out 32 frames a second, 60 with no sends at all;
   // docs/look-and-screens.md "Where a weak phone's work goes").
+  // Since 2026-12-02 the dots go to the page's own layer (src/dots-gl.js), drawn at the end of the page's frame
+  // (drawTrains: alone on their own canvas where they can be, else by the map); the same rule decides what changed.
   function sendDots(geojson, stillRule = false) {
-    const src = map.getSource('trains');
-    if (!src) return;
+    if (!map.getLayer('train-dots')) return;
     const z = map.getZoom();
     if (!dotsHeld || (map.isMoving() && !stillRule) || modelsAt(z)) {
-      src.setData(geojson);
+      dotLayer.set(geojson.features);
       dotsHeld = new globalThis.Map(geojson.features.map(f => [f.properties.id, f]));
+      if (!modelsAt(z)) trainsWanted ??= 'soon';
       return 'whole';   // (all sent again: setTrains sends the labels' groups once the camera rests)
     }
     const quarterPx = 0.25 * 40075016.686 * Math.cos(map.getCenter().lat * Math.PI / 180) / (512 * 2 ** z);
@@ -2019,7 +2038,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     const remove = [];
     for (const id of dotsHeld.keys()) if (!seen.has(id)) remove.push(id);
     for (const id of remove) dotsHeld.delete(id);
-    if (add.length || remove.length) { src.updateData({ add, remove }); return true; }
+    if (add.length || remove.length) { dotLayer.set([...dotsHeld.values()]); trainsWanted ??= 'soon'; return true; }
     return false;
   }
   // Metres in a pixel at the view's middle.
@@ -2221,7 +2240,6 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       refreshPast();
     },
     setTrains(geojson, { stillRule = false } = {}) {
-      data.trains = geojson;
       nearProps = new globalThis.Map(geojson.features.map(f => [f.properties.id, f.properties]));   // the close-in labels' words
       if (!isReady) return;
       const t = performance.now();
@@ -2345,7 +2363,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     get moving() { return map.isMoving(); },
     // How many times the map and the trains were drawn so far, and whether the trains have their own canvas now (the
     // frame meter, src/meter.js).
-    drawCounts() { return { map: mapDraws, trains: layer3d?.drawCount() ?? 0, light: Boolean(layer3d?.onOwn()) }; },
+    drawCounts() { return { map: mapDraws, trains: (layer3d?.drawCount() ?? 0) + dotLayer.drawCount(), light: Boolean(layer3d?.onOwn() || dotLayer.onOwn()) }; },
     // Resolves once the camera has come to the followed train (or follows none, or after SETTLE_MAX_MS): heavy work
     // for a tapped train (its route) waits for it, so the glide isn't held up (Max, 2026-11-15: "very jerky").
     whenSettled() {
@@ -2564,7 +2582,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
         selLabel.replaceChildren(selBg, ...(company ? [el('span', 'co', company)] : []), el('b', '', number),
           ...(minutes === null ? [] : [el('span', `m ${lateClass(minutes)}`, minutesText(minutes))]), ...(rest ? [rest] : []));
       }
-      const tri = triangles();
+      const tri = true;   // (the drop: the only symbol since 2026-11-29)
       const shape = arrow();   // the selected train's symbol: the same shape as the map's
       if (selShape.getAttribute('d') !== shape) selShape.setAttribute('d', shape);
       selStale = Boolean(props.stale);
@@ -2595,11 +2613,14 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     },
     // The end of the page's frame (src/frame.js): the trains drawn if they moved (setTrains, drawIfMoved), alone on
     // their own canvas where they can be, else by the map: in this frame ('now') or its next ('soon'), as before.
+    // The page's labels still settling and no drawing coming: placed again (they are page elements; no map drawing).
     drawTrains() {
-      const want = trainsWanted;
+      const want = trainsWanted, settle = labelsSettling;
       trainsWanted = null;
-      if (!want || !isReady || drawAlone()) return;
-      if (want === 'now') map.redraw(); else map.triggerRepaint();
+      labelsSettling = false;
+      if (!isReady) return;
+      if (want && !drawAlone()) { if (want === 'now') map.redraw(); else map.triggerRepaint(); return; }
+      if (settle && !want) { placeNearLabels(); placePastLabels(); }
     },
     // Show one set of rail lines (a key of RAIL_SOURCES), or none (null).
     async showRail(id) {
@@ -2707,6 +2728,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
         putTrail();
       });
       layer3d?.release();   // (the trains' own canvas emptied: the layer goes without onRemove)
+      dotLayer.release();
       map.setStyle(styleUrl(dark), { diff: false });
       // (a base map that doesn't come (no signal as Look on Auto turns dark at sunset) left the map without trains until
       // a reload: asked again every 15 s until it comes; the code review of 2026-11-28)

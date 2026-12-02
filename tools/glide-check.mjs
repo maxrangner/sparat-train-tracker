@@ -16,8 +16,7 @@ await page.goto(PAGE, { waitUntil: 'domcontentloaded' });
 await new Promise(r => setTimeout(r, wait * 1000));
 
 const read = () => page.evaluate(() => {
-  const src = window.__map.getSource('trains');
-  return src._data?.geojson ?? src._data;   // the data last given to setData
+  return { features: window.__dots.features() };   // the drops as last given (src/dots-gl.js)
 });
 const a = await read();
 await new Promise(r => setTimeout(r, 2000));

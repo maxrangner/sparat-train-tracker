@@ -18,13 +18,13 @@ const expect = (ok, what) => { (ok || measure ? notes : fails).push(what); };
 const browser = await launch();
 try {
   const page = await openMap(browser, { size: PHONE, replay: true, theme: 'light', view: '5.5/60.5/16' });
-  // What the map's sources are sent: counted, and the dots' ids as the map holds them now.
+  // What the drops (src/dots-gl.js, the page's own since 2026-12-02; the map's source until then) and the labels' groups
+  // are sent: counted, and the drops' ids as held now.
   await page.evaluate(() => {
     const map = window.__map, w = window.__sent = { dots: 0, groups: 0, held: new Set() };
-    const dots = map.getSource('trains'), groups = map.getSource('train-groups');
-    const setData = dots.setData.bind(dots), updateData = dots.updateData.bind(dots), setGroups = groups.setData.bind(groups);
-    dots.setData = (d) => { w.dots++; w.held = new Set(d.features.map(f => f.properties.id)); return setData(d); };
-    dots.updateData = (d) => { w.dots++; for (const f of d.add ?? []) w.held.add(f.properties.id); for (const id of d.remove ?? []) w.held.delete(id); return updateData(d); };
+    const dots = window.__dots, groups = map.getSource('train-groups');
+    const set = dots.set.bind(dots), setGroups = groups.setData.bind(groups);
+    dots.set = (f) => { w.dots++; w.held = new Set(f.map(x => x.properties.id)); return set(f); };
     groups.setData = (d) => { w.groups++; return setGroups(d); };
   });
   const jump = (center, zoom) => page.evaluate(([c, z]) => window.__map.jumpTo({ center: c, zoom: z, bearing: 0, pitch: 0 }), [center, zoom]);
