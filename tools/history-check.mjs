@@ -233,23 +233,32 @@ for (const tz of [null, 'UTC', 'America/New_York']) {
   ok(['id', 'lon', 'lat', 'bearing', 'syncing', 'stale', 'v', 'extra'].every(k => k in mid), `the shape of src/trains.js placedAt (${keys})`);
 }
 if (files.length) {
-  // Every train on the recording's files, at a moment between two of its points: inside their box (straight).
+  // Every train on the recording's files, at a moment between two of its points as drawn (their times may be moved by
+  // Rewind's top speed, src/day-trains.js TOP, 2026-12-02): inside their box (straight); every point drawn, each
+  // report's once, in its order.
   const day = createDayTrains();
   for (const f of files) day.add(f);
-  let n = 0, out = 0;
-  for (const f of files) for (const row of f.trains) {
-    const h = historyOf(row, f.t);
-    for (let i = 0; i + 1 < h.points.length; i++) {
-      const a = h.points[i], b = h.points[i + 1];
-      if (b.time - a.time > 10 * 60000) continue;
-      const p = day.placeOf(h.id, (a.time + b.time) / 2);
+  let n = 0, out = 0, moved = 0, lost = 0;
+  const ids = new Set(files.flatMap(f => f.trains.map(row => historyOf(row, f.t).id)));
+  for (const id of ids) {
+    const pts = day.pointsOf(id);
+    const reports = new Set(files.flatMap(f => f.trains.map(row => historyOf(row, f.t)).filter(h => h.id === id).flatMap(h => h.points.map(p => p.time))));
+    if (pts.length !== reports.size || pts.some(p => !reports.has(p.t0))) lost++;
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const a = pts[i], b = pts[i + 1];
+      if (a.time !== a.t0) moved++;
+      if (b.t0 - a.t0 > 10 * 60000) continue;
+      if (!(b.time > a.time)) { if (out++ < 2) console.log(`  out of order: ${id} at ${new Date(a.t0).toISOString()}`); continue; }
+      const T = (a.time + b.time) / 2, p = day.placeOf(id, T);
+      // (a first point moved earlier than the train's first file: before that the train isn't on the map, rightly)
+      if (!p && T < pts[0].t0) continue;
       n++;
       const inBox = p && p.lon >= Math.min(a.lon, b.lon) - 1e-9 && p.lon <= Math.max(a.lon, b.lon) + 1e-9 && p.lat >= Math.min(a.lat, b.lat) - 1e-9 && p.lat <= Math.max(a.lat, b.lat) + 1e-9;
-      if (!inBox && out++ < 2) console.log(`  outside: ${h.id} between ${new Date(a.time).toISOString()} and ${new Date(b.time).toISOString()}: ${JSON.stringify(p)} (slot from ${new Date(h.from).toISOString()})`);
+      if (!inBox && out++ < 2) console.log(`  outside: ${id} between ${new Date(a.time).toISOString()} and ${new Date(b.time).toISOString()}: ${JSON.stringify(p)}`);
     }
   }
   const T = files[1]?.t ?? files[0].t, frame = performance.now(), list = day.at(T + 30000), ms = performance.now() - frame;
-  ok(n > 1000 && out === 0, `the recording's trains placed between their two points: ${n - out}/${n}; a frame of ${list.length} trains ${ms.toFixed(2)} ms`);
+  ok(n > 1000 && out === 0 && lost === 0, `the recording's trains placed between their two points as drawn: ${n - out}/${n} (${moved} points moved by the top speed; trains missing a point: ${lost}); a frame of ${list.length} trains ${ms.toFixed(2)} ms`);
 }
 console.log(failed ? `history-check FAILED: ${failed} (${((Date.now() - T0) / 1000).toFixed(1)} s)` : `history-check ok (${((Date.now() - T0) / 1000).toFixed(1)} s)`);
 process.exit(failed ? 1 : 0);

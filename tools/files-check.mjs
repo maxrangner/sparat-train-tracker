@@ -14,7 +14,7 @@
 import { startFilesSource, filesTapAsker } from '../src/files-source.js';
 import { setTapAsker, fetchBoard, fetchStationDay } from '../src/trafikverket.js';
 import { esc } from '../src/html.js';
-import { FORMAT } from '../src/live-file.js';
+import { FORMAT, LIVE_MS, HISTORY_MS } from '../src/live-file.js';
 import { encodeRows, groupOf } from '../src/tap-files.js';
 
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -111,9 +111,43 @@ const handlers = (extra = {}) => ({ onRecords() {}, onStatus() {}, onPassings() 
     hidden = asked.length - before;
     stop();
   });
-  // (the far look also tries 5 names ahead since 2026-11-21, for a slow clock)
-  ok(n <= 24 + 5 + 3 * 3, `home down: ${n} requests in 30 s (before the fix: 24 every 5 s, about 150)`);
+  // (the far look also tries 5 names ahead since 2026-11-21, for a slow clock; the look for a stopped fetcher's last
+  // file 9 history names once, since 2026-12-02)
+  ok(n <= 24 + 5 + 3 * 3 + 9, `home down: ${n} requests in 30 s (before the fix: 24 every 5 s, about 150)`);
   ok(hidden === 0, `hidden: ${hidden} requests in 6 s`);
+}
+// 3b. a stopped fetcher (2026-12-02, the soft launch): its last minute of live files and the day's history files up to
+// it are still on the site; a page opened 3 hours later takes its last live file at once, frozen ("paused" since that
+// file's time), in few requests (the first look found nothing and said "something went wrong" over an empty map).
+{
+  let took = null, mode = null, since = null, n = 0, want = 0;
+  await fast(async (sleep) => {
+    const stopAt = Date.now() - 3 * 3600000, last = Math.floor(stopAt / LIVE_MS), hs = Math.floor(stopAt / HISTORY_MS) - 1;
+    want = last * LIVE_MS + 50;
+    const asked = [];
+    globalThis.fetch = (url) => {
+      const name = String(url).split('/').pop();
+      asked.push(name);
+      const answer = val => Promise.resolve({ ok: val !== null, status: val === null ? 404 : 200, headers: { get: () => null }, json: async () => val });
+      let m = /^live-(\d+)\.json$/.exec(name);
+      if (m) {
+        const s = Number(m[1]);
+        return answer(s > last || s < last - 11 ? null : { v: FORMAT, t: s * LIVE_MS + 50, kind: 'live', trains: [], passings: [], files: {},
+          feeds: { positions: 'stream', passings: 'stream', lastRecordAt: s * LIVE_MS } });
+      }
+      m = /^history-(\d+)\.json$/.exec(name);
+      if (m) { const s = Number(m[1]); return answer(s <= hs && s > hs - 40 ? { v: FORMAT, t: s * HISTORY_MS, trains: [] } : null); }
+      return answer(null);
+    };
+    const stop = startFilesSource('http://site/', handlers({ onFile: (t, r, frozen) => { took = { t, frozen }; },
+      onStatus: (s) => { mode = s.mode; since = s.since ?? since; } }));
+    await sleep(3000);
+    n = asked.length;
+    stop();
+  });
+  ok(took?.t === want && took.frozen === true && mode === 'paused' && since === want,
+    `a stopped fetcher, 3 h later: its last live file taken frozen (${took ? `${took.t === want ? 'the last' : `not the last (${(want - took.t) / 1000} s before)`}, frozen ${took.frozen}` : 'none'}), "${mode}" since its time (${since === want})`);
+  ok(n <= 24 + 5 + 36, `a stopped fetcher: ${n} requests to find it (want at most 65: the first look's 29, the search's 36)`);
 }
 // 5. a newer format: not read.
 {
