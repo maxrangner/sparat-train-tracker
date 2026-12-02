@@ -2300,7 +2300,9 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       const b = map.getBounds();
       const padLon = (b.getEast() - b.getWest()) * 0.5, padLat = (b.getNorth() - b.getSouth()) * 0.5;
       const w = b.getWest() - padLon, e = b.getEast() + padLon, s = b.getSouth() - padLat, n = b.getNorth() + padLat;
-      return (lon, lat) => lon >= w && lon <= e && lat >= s && lat <= n;
+      const near = (lon, lat) => lon >= w && lon <= e && lat >= s && lat <= n;
+      near.box = { w, e, s, n };   // (src/day-trains.js at: trains wholly outside it not worked out)
+      return near;
     },
     // Called 30 times a second with the trains in and near the view, where they are now.
     // Rewind's far-out labels (Max, 2026-11-30: "When zoomed out in rewind, the labels pop and teleport A LOT. They go back

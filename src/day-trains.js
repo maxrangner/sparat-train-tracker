@@ -254,6 +254,26 @@ export function createDayTrains({ net = null } = {}) {
     return out.length > 1 && m >= minM ? out : null;
   }
 
+  // Does a train lie wholly outside box at T ({ w, e, s, n }): its point before T, the next, and its known way between
+  // them all outside? Such a train is not worked out (Rewind: it would be left out of everything drawn; every train in
+  // the day's files was worked out in every frame; 2026-12-02). Its way not known: straight between the two (a train
+  // whose point before T is outside the near area isn't routed: placeOf, route).
+  function farOff(tr, T, box) {
+    const pts = tr.points;
+    if (!pts.length) return false;
+    const i = lastAtOrBefore(pts, T, 'time'), a = pts[Math.max(0, i)], b = i >= 0 ? pts[i + 1] : null;
+    let w = a.lon, e = a.lon, s = a.lat, n = a.lat;
+    if (b && b.time - a.time <= MAX_GAP_MS) {
+      w = Math.min(w, b.lon); e = Math.max(e, b.lon); s = Math.min(s, b.lat); n = Math.max(n, b.lat);
+      const poly = tr.way.get(wayKey(a, b));
+      if (poly) {
+        if (!poly.box) { let pw = Infinity, pe = -Infinity, ps = Infinity, pn = -Infinity; for (let v = 0; v < poly.lon.length; v++) { pw = Math.min(pw, poly.lon[v]); pe = Math.max(pe, poly.lon[v]); ps = Math.min(ps, poly.lat[v]); pn = Math.max(pn, poly.lat[v]); } poly.box = [pw, pe, ps, pn]; }
+        w = Math.min(w, poly.box[0]); e = Math.max(e, poly.box[1]); s = Math.min(s, poly.box[2]); n = Math.max(n, poly.box[3]);
+      }
+    }
+    return e < box.w || w > box.e || n < box.s || s > box.n;
+  }
+
   // Is the train's point before T near the view?
   function nearAt(tr, T, near) {
     const i = lastAtOrBefore(tr.points, T, 'time'), p = tr.points[Math.max(0, i)];
@@ -273,6 +293,7 @@ export function createDayTrains({ net = null } = {}) {
       ahead.length = 0;
       const out = [];
       for (const tr of trains.values()) {
+        if (near?.box && farOff(tr, T, near.box)) continue;
         const p = placeOf(tr, T, !near || nearAt(tr, T, near));
         if (p) out.push(p);
       }
