@@ -896,7 +896,9 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   }
 
   // Where models show and where the stations' names are page elements, by the camera's zoom for the whole screen.
-  const namesOnPage = () => map.getZoom() >= Math.max(11, modelZoom());
+  // (from zoom 11 since 2026-12-02, Max: "1": the map's own names lay over the drops from 11 to the models' zoom, so the
+  // map was drawn for every moving train there; the page's names already served from 11 with the toys)
+  const namesOnPage = () => map.getZoom() >= 11;
   // Where the trains' labels are the page's bubbles (placeNearLabels), the map's own labels are hidden. Until
   // 2026-11-18 that went by modelsAt, which is never true in Symbol mode, so from zoom 13 a symbol train showed both
   // (Codex's beta review point 9; Max: "1a", the bubble only).
@@ -1385,7 +1387,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   // Sweden projected each time; Codex's beta review point 9, 2026-11-19).
   let namesFor = null;
   function placeStationNames(W, H) {
-    if (map.getZoom() < Math.max(11, modelZoom())) {
+    if (!namesOnPage()) {
       if (nameEls.size) { namesBox.replaceChildren(); nameEls.clear(); }
       namesGliding = false;
       namesFor = null;
@@ -1627,7 +1629,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     let glidingNow = false;
     placeStationNames(W, H);
     if (map.getZoom() < modelZoom()) {
-      if (namesGliding) map.triggerRepaint();
+      if (namesGliding) labelsSettling = true;   // (placed again at the page's frame's end: drawTrains)
       if (nearEls.size) { nearBox.replaceChildren(); nearEls.clear(); }
       return;
     }
@@ -1802,6 +1804,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     });
     labels.sort((a, b) => (pastShown.has(b.key) - pastShown.has(a.key)) || a.num - b.num || (a.key < b.key ? -1 : 1));
     const names = ['station-names', 'route-names'].filter((id) => { const l = map.getLayer(id); return l && !l.isHidden(z); });
+    const places = placesYield ? PLACE_LAYERS.filter((id) => { const l = map.getLayer(id); return l && !l.isHidden(z); }) : [];
     const placed = [], shown = new Set(), free = new Set();
     for (const L of labels) {
       const was = pastShown.has(L.key), spare = was ? -PAST_TOUCH_PX : PAST_SPARE_PX;
@@ -1809,7 +1812,10 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       if (b.r < 0 || b.l > W || b.b < 0 || b.t > H) continue;
       const stays = staying(L.key);   // (just come: it stays a moment)
       if (!stays && placed.some(o => o.l < b.r + spare && b.l - spare < o.r && o.t < b.b + spare && b.t - spare < o.b)) continue;
-      if (!stays && names.length && onName([b.l - spare, b.t - spare, b.r + spare, b.b + spare], names)) continue;
+      // (where the station names are the page's, by their boxes; else the map's, asked; placesYield: the towns' too)
+      const q = [b.l - spare, b.t - spare, b.r + spare, b.b + spare];
+      if (!stays && ((nameEls.size ? nameBoxes.some(o => o.l < b.r + spare && b.l - spare < o.r && o.t < b.b + spare && b.t - spare < o.bt)
+        : names.length && onName(q, names)) || (places.length && onName(q, places)))) continue;
       if (!was) {   // (room now: it comes once it has had room for LABEL_APPEAR_MS)
         free.add(L.key);
         if (!pastFreeSince.has(L.key)) pastFreeSince.set(L.key, now);
@@ -1862,10 +1868,18 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   // changed for this: in a tilted view a change of it changes the perspective, so the whole map jumped when a drag
   // was let go (Max, 2026-11-13 evening: "snaps into a slightly different position after letting go", "snaps and
   // turns"; measured at 55° tilt: the size round the train jumped 29 % in one frame; flat, nothing moved).
-  let pastLabelsOn = false;   // (Rewind's labels further out are the page's: pastLabels, placePastLabels)
-  // (the dev page only: Rewind's labels drawn by the map again, the same moment both ways for a picture or a check)
+  let pastLabelsOn = false;   // (Rewind open: pastLabels)
+  // (the dev page only: the labels drawn by the map again, the same moment both ways for a picture or a check)
   let pastPageOff = false;
-  const pastPage = () => pastLabelsOn && !pastPageOff;
+  // (a question for Max, 2026-12-02: the base map's town names under the page's labels. placesYield: a label is left out
+  // where a town's name is, as where a station's is; the dev page's window.__placesYield(on), off until he chooses)
+  const PLACE_LAYERS = ['place_other', 'place_suburb', 'place_village', 'place_town', 'place_city', 'place_city_large'];
+  let placesYield = false;
+  if (import.meta.env.DEV) window.__placesYield = (on) => { placesYield = on; nameAsked = new globalThis.Map(); refreshPast(); };
+  // The trains' labels further out are the page's own (placePastLabels), live too since 2026-12-02 (Max: "1" of the speed
+  // pass): the map's own train-labels lay over the drops, so the map was drawn again for every moving train at middle
+  // zoom, and their groups went through its worker; Rewind's since earlier the same day.
+  const pastPage = () => !pastPageOff;
   if (import.meta.env.DEV) window.__pastPage = (on) => { pastPageOff = !on; refreshPast(); };
   function refreshPast() {
     if (map.getLayer('train-labels')) map.setLayoutProperty('train-labels', 'visibility', labelsOnPage() || pastPage() ? 'none' : 'visible');
