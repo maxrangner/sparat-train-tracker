@@ -21,6 +21,16 @@ import { historyOf, HISTORY_EVERY_MS } from './live-file.js';
 const R = Math.PI / 180;
 const MAX_GAP_MS = 10 * 60 * 1000;   // points further apart: the train stands at the first until the second (no report)
 const SNAP_M = 60;
+// Rewind's top speed on the screen (Max, 2026-12-02: "yes"; TODO 86: trains without GPS raced at up to 10,000 km/h, their
+// report times putting two places 5-15 km apart a minute or less apart; the fastest report ever seen is 206 km/h):
+// a piece too fast for it starts earlier from a place the train stood at (it still arrives at its time), else it runs at
+// the top speed and arrives later (paced()); the gentle speed change between pieces keeps under it too (along()).
+const TOP = 210 / 3.6;           // m/s
+const TOP_WAY = 1.3;             // the way along the rails, as long as the straight line times this (it isn't known yet)
+// A piece the train's own reports vouch for is never held back: both points report a speed and the straight line is no
+// faster than the higher of them × 1.1 + 10 km/h (a train really at 200 km/h on a straight stretch, by GPS).
+const VOUCH = (kmh, a, b) => Number.isFinite(a.speed) && Number.isFinite(b.speed) && kmh <= Math.max(a.speed, b.speed) * 1.1 + 10;
+const STAND_M = 100;             // a piece shorter than this: the train stood there
 const metres = (a, b) => { const kx = Math.cos(((a.lat + b.lat) / 2) * R); return Math.hypot((b.lon - a.lon) * kx, b.lat - a.lat) * R * 6371000; };
 const bearingOf = (a, b) => (Math.atan2((b.lon - a.lon) * Math.cos(((a.lat + b.lat) / 2) * R), b.lat - a.lat) / R + 360) % 360;
 // The last index i with list[i][key] <= t (-1: none).
@@ -44,28 +54,51 @@ export function createDayTrains({ net = null } = {}) {
     for (const row of rows) {
       const h = historyOf(row, file.t);
       let tr = trains.get(h.id);
-      if (!tr) trains.set(h.id, tr = { id: h.id, number: h.number, brand: h.brand, start: null, end: null, spans: [], points: [], way: new Map(), inSlots: new Set() });
+      if (!tr) trains.set(h.id, tr = { id: h.id, number: h.number, brand: h.brand, start: null, end: null, spans: [], raw: [], points: [], way: new Map(), inSlots: new Set() });
       tr.inSlots.add(file.slot);
       if (h.brand) tr.brand = h.brand;
       tr.start ??= h.start; tr.end ??= h.end;   // (its trip's ends: from files since 2026-11-27)
       // From its first report on (a train is first sampled up to a minute after its report came), until the next sample.
       tr.spans.push({ from: Math.min(h.from, h.points[0]?.time ?? h.from), until: h.until + (file.every ?? HISTORY_EVERY_MS) });
-      const last = tr.points.at(-1)?.time ?? -Infinity;
-      tr.points.push(...h.points);
+      const last = tr.raw.at(-1)?.time ?? -Infinity;
+      tr.raw.push(...h.points);
       if (h.points.length && h.points[0].time <= last) {   // a slot that came out of order: sorted again, repeats out
-        tr.points.sort((a, b) => a.time - b.time);
-        tr.points = tr.points.filter((p, i, l) => !i || p.time !== l[i - 1].time);
+        tr.raw.sort((a, b) => a.time - b.time);
+        tr.raw = tr.raw.filter((p, i, l) => !i || p.time !== l[i - 1].time);
       }
+      if (h.points.length) tr.points = paced(tr.raw);
       // (by the end too: two slots of a standing train start at the same old point, and a later slot fetched first
       // sorted before the earlier one, so the train was missing for that slot; the code review of 2026-11-28)
       tr.spans.sort((a, b) => a.from - b.from || a.until - b.until);
     }
   }
 
+  // The points as the train is drawn through them (TOP): each a copy whose time may be moved, t0 its report's time.
+  // A piece faster than TOP (by the straight line × TOP_WAY) starts earlier when the piece before it stood (no earlier
+  // than a second after that one's start), else ends later; a point moved later moves the next ones on as far as they
+  // need (each piece at least a second): the delay ends where the train stands long enough.
+  function paced(raw) {
+    const pts = raw.map(p => ({ ...p, t0: p.time }));
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const a = pts[i], b = pts[i + 1];
+      if (b.t0 - a.t0 > MAX_GAP_MS) continue;
+      const d = metres(a, b), need = Math.max(1000, (d * TOP_WAY / TOP) * 1000);
+      if (b.time - a.time >= need) continue;
+      if (b.time > a.time && VOUCH((d / (b.time - a.time)) * 3600, a, b)) continue;
+      const before = pts[i - 1];
+      // (the piece before keeps the time its own few metres need: a report 90 m back, borrowed to a second, made a dash
+      // at 333 km/h)
+      const stood = before ? metres(before, a) : Infinity;
+      if (a.t0 - before?.t0 <= MAX_GAP_MS && stood < STAND_M) a.time = Math.max(before.time + Math.max(1000, (stood * TOP_WAY / TOP) * 1000), b.time - need);
+      if (b.time - a.time < need) b.time = a.time + need;
+    }
+    return pts;
+  }
+
   // The way along the rails from point a to point b (kept per train and point), or null: straight.
-  // (kept by the two points' times, not their place in the list: a slot added before the others shifted every index
-  // and every way was worked out again; code review 2026-11-28)
-  const wayKey = (a, b) => `${a.time}|${b.time}`;
+  // (kept by the two points' report times, not their place in the list: a slot added before the others shifted every
+  // index and every way was worked out again; code review 2026-11-28)
+  const wayKey = (a, b) => `${a.t0 ?? a.time}|${b.t0 ?? b.time}`;
   function wayOf(tr, i, a, b) {
     const key = wayKey(a, b);
     if (tr.way.has(key)) return tr.way.get(key);
@@ -77,6 +110,10 @@ export function createDayTrains({ net = null } = {}) {
       const limit = 1.5 * d + 300;
       if (a.snap && b.snap) poly = net.route(a.snap, b.snap, limit);
       if (poly && poly.cum.at(-1) > limit) poly = null;
+      // (a way the train couldn't have run in its time, where the straight line could: straight; a short piece whose way
+      // went round by another track, 1.8 km straight, 333 km/h on the screen; TOP, 2026-12-02)
+      const s = (b.time - a.time) / 1000;
+      if (poly && s > 0 && poly.cum.at(-1) / s > TOP && d / s <= TOP) poly = null;
       counts.ways++;
       if (!poly) counts.straight++;
     }
@@ -105,8 +142,17 @@ export function createDayTrains({ net = null } = {}) {
     let c = tr.along;
     if (!c || c.a !== a || c.pts !== pts || c.n !== pts.length || c.ways !== tr.way.size) {
       const v = pace(a, b, tr), slow = !v || v < 0.5;
-      c = tr.along = { a, pts, n: pts.length, ways: tr.way.size, slow,
-        al: slow ? 0 : meet(k > 0 ? pace(pts[k - 1], a, tr) : null, v) / v, be: slow ? 0 : meet(pace(b, pts[k + 2], tr), v) / v };
+      let al = slow ? 0 : meet(k > 0 ? pace(pts[k - 1], a, tr) : null, v) / v, be = slow ? 0 : meet(pace(b, pts[k + 2], tr), v) / v;
+      // (under TOP in the middle too: standing before and after, the gentle change peaked at 1.5 times the pace, 211 ->
+      // 276 km/h. Then it leaves and arrives faster: both ends at least m, which brings the peak, 1.5 - m / 2 for
+      // even ends, down to TOP; a pace over TOP itself is kept even)
+      if (!slow && 1.5 * v > TOP) {
+        const top = TOP / v;
+        let peak = 0;
+        for (let u = 0; u <= 1; u += 0.1) peak = Math.max(peak, -6 * u * u + 6 * u + al * (3 * u * u - 4 * u + 1) + be * (3 * u * u - 2 * u));
+        if (peak > top) { const m = Math.min(1, Math.max(0, 3 - 2 * top)); al = Math.max(al, m); be = Math.max(be, m); }
+      }
+      c = tr.along = { a, pts, n: pts.length, ways: tr.way.size, slow, al, be };
     }
     if (c.slow) return { f: u, r: 1 };   // (standing, or creeping by a few metres: as it is)
     const { al, be } = c;
@@ -126,7 +172,7 @@ export function createDayTrains({ net = null } = {}) {
     const i = lastAtOrBefore(pts, T, 'time');
     const a = pts[Math.max(0, i)], b = i >= 0 ? pts[i + 1] : null;
     const base = { id: tr.id, syncing: false, stale: false, extra: 0, number: tr.number, brand: tr.brand ?? null,
-      start: tr.start, end: tr.end, speed: a.speed, late: a.late, time: a.time };
+      start: tr.start, end: tr.end, speed: a.speed, late: a.late, time: a.t0 ?? a.time };
     if (!b || i < 0 || b.time - a.time > MAX_GAP_MS) {
       return { ...base, lon: a.lon, lat: a.lat, bearing: a.bearing ?? 0, v: 0 };
     }
@@ -317,7 +363,7 @@ export function createDayTrains({ net = null } = {}) {
       if (!tr?.points.length) return null;
       const i = lastAtOrBefore(tr.points, T, 'time'), a = tr.points[Math.max(0, i)];
       return { id: tr.id, syncing: false, stale: true, held: i < 0 ? 'before' : 'after', extra: 0, number: tr.number, brand: tr.brand ?? null,
-        start: tr.start, end: tr.end, speed: 0, late: a.late, time: a.time, lon: a.lon, lat: a.lat, bearing: a.bearing ?? 0, v: 0 };
+        start: tr.start, end: tr.end, speed: 0, late: a.late, time: a.t0 ?? a.time, lon: a.lon, lat: a.lat, bearing: a.bearing ?? 0, v: 0 };
     },
     // Whether the train has a row in that slot's file (Rewind fetches a picked train's earlier slots until one hasn't).
     inSlot: (id, slot) => Boolean(trains.get(id)?.inSlots.has(slot)),
