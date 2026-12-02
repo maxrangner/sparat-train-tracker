@@ -205,7 +205,7 @@ export function createDayTrains({ net = null } = {}) {
     let m = 0;
     const add = (lon, lat) => {
       const q = out.at(-1);
-      if (q) { if (q[0] === lon && q[1] === lat) return; m += metres({ lon: q[0], lat: q[1] }, { lon, lat }); }
+      if (q) { if (q[0] === lon && q[1] === lat) return; if (m < minM) m += metres({ lon: q[0], lat: q[1] }, { lon, lat }); }   // (only whether it reaches minM)
       out.push([lon, lat]);
     };
     for (let k = i; k <= end; k++) {

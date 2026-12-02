@@ -19,7 +19,14 @@
 // costs a drawing of the drops alone (drawAlone), not of the whole map. Whenever the map draws, they are drawn in that
 // same frame, so the two never show different moments.
 //
-// createDotLayer({ pictures, hidden, off, light, onLost, size }) -> a custom layer (id 'train-dots') with
+// Rewind's trails (setTails) are drawn here too, under the drops (Max's Moto, 2026-12-02: with the trails on, Rewind
+// stayed at 8-9 frames a second: the map took them in as a source in every frame and drew everything again; test
+// browser 6 frames a second with them, 55 without): each line from clear at its tail to its lateness's colour at its
+// train (0.45 halfway; MapLibre's line-gradient on line-progress, as the map's own trails layers had it), as wide as
+// they were by zoom (tailWidth), its edge smoothed over a device pixel; where they bend, the two sides meet (mitred,
+// at most twice the width). Close in, where the models show, they are drawn into the map's frames.
+//
+// createDotLayer({ pictures, hidden, off, light, onLost, size, tailColour, tailWidth }) -> a custom layer (id 'train-dots') with
 //   set(features)    the trains to draw: GeoJSON point features (properties id, bearing, late, stale, ...);
 //                    features() gives them back
 //   drawAlone()      the drops moved, the camera not: drawn on their own canvas alone; false when the map must draw
@@ -27,10 +34,11 @@
 //                    topmost first, as the map's queryRenderedFeatures answered (for taps, the hover, the tools)
 //   placed()         Map id -> { x, y, f } where each train's drop was last drawn (page px)
 //   setPictures()    the pictures changed (light/dark): taken again at the next drawing
+//   setTails(lines)  Rewind's trails: GeoJSON line features (properties.late), each from its tail to its train
 //   drawCount(), onOwn(), release()
 // pictures() -> { ontime, some, late, unknown }: 64 × 64 canvases. hidden(id) -> true for the selected train. off() ->
 // true where no drop shows (models). size(zoom) -> the drop's size (1 = 16 px). onLost(): the own canvas was lost or
-// came back (the map draws again).
+// came back (the map draws again). tailColour(kind) -> '#rrggbb' (a lateness's colour now); tailWidth(zoom) -> px.
 
 const PICTURE_PX = 64, PICTURE_RATIO = 4;   // the pictures' size and pixel ratio (as the map's addImage had them)
 const KINDS = ['ontime', 'some', 'late', 'unknown'];
@@ -52,13 +60,34 @@ in vec2 v_tex; in float v_alpha;
 out vec4 color;
 void main() { color = texture(u_tex, v_tex) * v_alpha; }`;
 
+// The trails: each corner already on the screen; v_side runs -1..1 across the line (its edge smoothed in the fragment),
+// v_along 0..1 from its tail to its train.
+const TAIL_VERTEX = `#version 300 es
+in vec4 a_pos; in vec4 a_colour;
+out vec3 v_rgb; out float v_along; out float v_side;
+void main() { gl_Position = a_pos; v_rgb = a_colour.rgb; v_along = abs(a_colour.a) - 1.0; v_side = sign(a_colour.a); }`;
+const TAIL_FRAGMENT = `#version 300 es
+precision mediump float;
+uniform float u_half; uniform float u_px;
+in vec3 v_rgb; in float v_along; in float v_side;
+out vec4 color;
+void main() {
+  float a = v_along < 0.5 ? v_along * 0.9 : 0.45 + (v_along - 0.5) * 1.1;
+  float edge = clamp((u_half - abs(v_side) * (u_half + u_px)) / u_px + 0.5, 0.0, 1.0);
+  color = vec4(v_rgb, 1.0) * a * edge;
+}`;
+const TAIL_FLOATS = 8;
+
 const mercX = lon => (lon + 180) / 360;
 const mercY = lat => (1 - Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)) / Math.PI) / 2;
 const R = Math.PI / 180;
 
-export function createDotLayer({ pictures, hidden = () => false, off = () => false, light = () => false, onLost = null, size = () => 1 }) {
+export function createDotLayer({ pictures, hidden = () => false, off = () => false, light = () => false, onLost = null, size = () => 1,
+  tailColour = () => '#888888', tailWidth = () => 3 }) {
   let map = null;
   let features = [];
+  let tails = [];             // Rewind's trails (setTails)
+  let tailData = null, tailIdx = null, tailHalf = 1.5;   // their corners as last placed
   let pictureVersion = 0;
   let last = null;            // the map's last frame: { matrix, key, own }
   let draws = 0;
@@ -84,6 +113,19 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
     gl.vertexAttribPointer(r.pos, 4, gl.FLOAT, false, 28, 0);
     gl.enableVertexAttribArray(r.tex);
     gl.vertexAttribPointer(r.tex, 3, gl.FLOAT, false, 28, 16);
+    gl.bindVertexArray(null);
+    const tp = gl.createProgram();
+    gl.attachShader(tp, shader(gl.VERTEX_SHADER, TAIL_VERTEX));
+    gl.attachShader(tp, shader(gl.FRAGMENT_SHADER, TAIL_FRAGMENT));
+    gl.linkProgram(tp);
+    r.tail = { program: tp, pos: gl.getAttribLocation(tp, 'a_pos'), colour: gl.getAttribLocation(tp, 'a_colour'),
+      half: gl.getUniformLocation(tp, 'u_half'), px: gl.getUniformLocation(tp, 'u_px'), vao: gl.createVertexArray(), data: gl.createBuffer(), index: gl.createBuffer() };
+    gl.bindVertexArray(r.tail.vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, r.tail.data);
+    gl.enableVertexAttribArray(r.tail.pos);
+    gl.vertexAttribPointer(r.tail.pos, 4, gl.FLOAT, false, TAIL_FLOATS * 4, 0);
+    gl.enableVertexAttribArray(r.tail.colour);
+    gl.vertexAttribPointer(r.tail.colour, 4, gl.FLOAT, false, TAIL_FLOATS * 4, 16);
     gl.bindVertexArray(null);
     res.set(gl, r);
     return r;
@@ -133,12 +175,89 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
       order.push({ f, y, kind: KINDS.indexOf(kindOf(p)), alpha, corners });
     }
     order.sort((m, n) => m.y - n.y);   // (the lower on the screen over the higher, as the map's symbols)
+    placeTails(matrix, W, H, z);
   }
+
+  // The trails' corners for the camera given by matrix: on the screen, each side half the width out from the line (where
+  // it bends, along the two pieces' mean, at most twice as far), back into the drawing's space.
+  function placeTails(matrix, W, H, z) {
+    tailData = null; tailIdx = null;
+    if (!tails.length) return;
+    tailHalf = tailWidth(z) / 2;
+    const dpr = map.getCanvas().width / Math.max(1, W), out = tailHalf + 1 / dpr;
+    const data = [], idx = [];
+    const colourOf = new Map();
+    // (a point closer than half a pixel to the last one kept is left out before any work: the trails follow the rails'
+    // points, often every 50-200 m, dozens to a pixel far out; the line then strays less than half a pixel)
+    const halfPxDeg = 0.5 * 360 / (512 * 2 ** z);
+    for (const f of tails) {
+      const cs = f.geometry?.coordinates;
+      if (!cs || cs.length < 2) continue;
+      const k = f.properties?.late ?? 'unknown';
+      let rgb = colourOf.get(k);
+      if (!rgb) { const n = parseInt(String(tailColour(k)).slice(1), 16); rgb = [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; colourOf.set(k, rgb); }
+      // on the screen, with the distance along the line on the map (line-progress); repeats out
+      const pts = [];
+      let along = 0, px = null, py = null;
+      let kLon = null, kLat = null;
+      const kx = Math.cos(cs[cs.length - 1][1] * R);
+      for (let j = 0; j < cs.length; j++) {
+        const [lon, lat] = cs[j];
+        if (kLon !== null && j < cs.length - 1 && Math.abs(lon - kLon) < halfPxDeg && Math.abs(lat - kLat) < halfPxDeg * kx) continue;   // (a degree north is 1/cos(lat) times the pixels of one east)
+        kLon = lon; kLat = lat;
+        const mx = mercX(lon), my = mercY(lat), a = project(matrix, mx, my);
+        if (a[3] <= 0) { pts.length = 0; break; }
+        if (px !== null) along += Math.hypot(mx - px, my - py);
+        px = mx; py = my;
+        const x = (a[0] / a[3] + 1) / 2 * W, y = (1 - a[1] / a[3]) / 2 * H;
+        const q = pts.at(-1);
+        if (q && Math.abs(q.x - x) < 0.01 && Math.abs(q.y - y) < 0.01) { q.along = along; continue; }
+        pts.push({ x, y, z: a[2] / a[3], w: a[3], along });
+      }
+      if (pts.length < 2 || !(along > 0)) continue;
+      const first = data.length / TAIL_FLOATS;
+      for (let i = 0; i < pts.length; i++) {
+        const p = pts[i], a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
+        const n0 = i > 0 ? normal(a, p) : normal(p, b), n1 = i < pts.length - 1 ? normal(p, b) : n0;
+        let mx = n0[0] + n1[0], my = n0[1] + n1[1];
+        const ml = Math.hypot(mx, my) || 1;
+        mx /= ml; my /= ml;
+        const k = out / Math.max(0.5, mx * n0[0] + my * n0[1]);
+        const t = p.along / along;
+        for (const s of [-1, 1]) {
+          const x = p.x + mx * k * s, y = p.y + my * k * s;
+          data.push((x / W * 2 - 1) * p.w, (1 - y / H * 2) * p.w, p.z * p.w, p.w, rgb[0], rgb[1], rgb[2], s * (1 + t));
+        }
+        if (i > 0) { const v = first + 2 * i; idx.push(v - 2, v - 1, v, v - 1, v + 1, v); }
+      }
+    }
+    if (idx.length) { tailData = new Float32Array(data); tailIdx = new Uint32Array(idx); }
+  }
+  const normal = (a, b) => { const dx = b.x - a.x, dy = b.y - a.y, l = Math.hypot(dx, dy) || 1; return [-dy / l, dx / l]; };
 
   // The drops drawn into gl (the map's, in its frame, or the own canvas's), as placed.
   function drawInto(gl) {
-    if (!order.length) return;
+    if (!order.length && !tailData) return;
     const r = resourcesOf(gl);
+    gl.disable(gl.DEPTH_TEST);
+    gl.disable(gl.STENCIL_TEST);
+    gl.disable(gl.CULL_FACE);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+    if (tailData) {   // (the trails under the drops)
+      const t = r.tail, dpr = map.getCanvas().width / Math.max(1, map.getCanvas().clientWidth);
+      gl.useProgram(t.program);
+      gl.bindVertexArray(t.vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, t.data);
+      gl.bufferData(gl.ARRAY_BUFFER, tailData, gl.DYNAMIC_DRAW);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, t.index);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, tailIdx, gl.DYNAMIC_DRAW);
+      gl.uniform1f(t.half, tailHalf);
+      gl.uniform1f(t.px, 1 / dpr);
+      gl.drawElements(gl.TRIANGLES, tailIdx.length, gl.UNSIGNED_INT, 0);
+      gl.bindVertexArray(null);
+    }
+    if (!order.length) { draws++; return; }
     if (r.pictures !== pictureVersion) sheetInto(gl, r);
     const n = order.length, data = new Float32Array(n * 4 * 7), sheetW = CELL * KINDS.length;
     let i = 0;
@@ -165,11 +284,6 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, r.texture);
     gl.uniform1i(r.sampler, 0);
-    gl.disable(gl.DEPTH_TEST);
-    gl.disable(gl.STENCIL_TEST);
-    gl.disable(gl.CULL_FACE);
-    gl.enable(gl.BLEND);
-    gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
     gl.drawElements(gl.TRIANGLES, n * 6, gl.UNSIGNED_SHORT, 0);
     gl.bindVertexArray(null);
     draws++;
@@ -205,7 +319,7 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
     gl.viewport(0, 0, c.width, c.height);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    if (!order.length) { if (o.dirty) { o.dirty = false; c.style.display = 'none'; } return; }
+    if (!order.length && !tailData) { if (o.dirty) { o.dirty = false; c.style.display = 'none'; } return; }
     drawInto(gl);
     o.dirty = true;
     if (c.style.display) c.style.display = '';
@@ -251,6 +365,7 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
       drawInto(gl);
     },
     set(f) { features = f; },
+    setTails(lines) { tails = lines ?? []; },
     features: () => features,
     // The drops moved, the camera not: drawn on their own canvas alone (the map's last frame put them there).
     drawAlone() {
