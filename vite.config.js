@@ -1,8 +1,9 @@
 // Vite's settings (2026-11-17): only the version stamp. Every build (npm run dev, the phone build, the APK, the public
 // site) carries the project's version (package.json) and the git commit it was built from, shown in Settings → About
 // ("Version 0.2.0 (b430b05)"; "+" when the folder had uncommitted changes). How versions go up: docs/versions.md.
-import { readFileSync } from 'node:fs';
+import { readFileSync, realpathSync, existsSync } from 'node:fs';
 import { execSync } from 'node:child_process';
+import { createHash } from 'node:crypto';
 
 const { version } = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8'));
 const git = cmd => { try { return execSync(`git ${cmd}`, { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim(); } catch { return ''; } };
@@ -27,8 +28,18 @@ const keepServing = {
   configureServer(server) { server.httpServer?.on('connection', socket => socket.on('error', letGo)); },
 };
 
+// Which page this is (the test system, 2026-12-03; docs/test-system.md): /__sparat answers this server's folder and the
+// settings and libraries it started with, so tools/check.mjs runs the screens only on this folder's page as it is now
+// (a server started before vite.config.js or the libraries changed keeps the old ones until restarted). Dev only.
+const sha = f => (existsSync(f) ? createHash('sha256').update(readFileSync(f)).digest('hex') : 'none');
+const started = { root: realpathSync(process.cwd()), config: sha('vite.config.js'), libs: sha('node_modules/.package-lock.json') };
+const whichPage = {
+  name: 'which-page',
+  configureServer(server) { server.middlewares.use('/__sparat', (req, res) => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(started)); }); },
+};
+
 export default {
-  plugins: [keepServing],
+  plugins: [keepServing, whichPage],
   server: { ws: false, proxy: { '/fetcher/': { target: FETCHER, changeOrigin: true, rewrite: p => p.replace(/^\/fetcher/, ''),
     configure(proxy) {
       proxy.on('error', (err, req, res) => { try { if (res && !res.headersSent && res.writeHead) res.writeHead(502); res?.end?.(); } catch { /* gone */ } });
