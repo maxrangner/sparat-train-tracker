@@ -100,9 +100,16 @@ export function createDayTrains({ net = null } = {}) {
   const meet = (x, y) => (x !== null && x > 0 && y > 0 ? (2 * x * y) / (x + y) : 0);
   function along(tr, k, T) {
     const pts = tr.points, a = pts[k], b = pts[k + 1], u = Math.max(0, Math.min(1, (T - a.time) / (b.time - a.time)));
-    const v = pace(a, b, tr);
-    if (!v || v < 0.5) return { f: u, r: 1 };   // (standing, or creeping by a few metres: as it is)
-    const al = meet(k > 0 ? pace(pts[k - 1], a, tr) : null, v) / v, be = meet(pace(b, pts[k + 2], tr), v) / v;
+    // (a piece's paces kept while its point, the list of points and the ways known stay the same: worked out three times
+    // a train a frame before, the same each time; the places the same to the last digit, docs/perf-1201/day-exact.mjs)
+    let c = tr.along;
+    if (!c || c.a !== a || c.pts !== pts || c.n !== pts.length || c.ways !== tr.way.size) {
+      const v = pace(a, b, tr), slow = !v || v < 0.5;
+      c = tr.along = { a, pts, n: pts.length, ways: tr.way.size, slow,
+        al: slow ? 0 : meet(k > 0 ? pace(pts[k - 1], a, tr) : null, v) / v, be: slow ? 0 : meet(pace(b, pts[k + 2], tr), v) / v };
+    }
+    if (c.slow) return { f: u, r: 1 };   // (standing, or creeping by a few metres: as it is)
+    const { al, be } = c;
     const u2 = u * u, u3 = u2 * u;
     return { f: -2 * u3 + 3 * u2 + al * (u3 - 2 * u2 + u) + be * (u3 - u2), r: -6 * u2 + 6 * u + al * (3 * u2 - 4 * u + 1) + be * (3 * u2 - 2 * u) };
   }
@@ -188,35 +195,83 @@ export function createDayTrains({ net = null } = {}) {
   // Its last L ms up to T (Rewind's trails, Max 2026-11-28): one line from its place at T - L (or its first point, or
   // the end of a gap with no report) to its place at T, along the rails as it is drawn (the ways placeOf has; new ones
   // only in at()'s time left), or null when it moved less than minM metres. -> [[lon, lat], ...] (the train's end last)
-  function tailOf(tr, T, L, minM) {
+  // thinDeg (Rewind's trails, src/frame.js): a place closer than thinDeg degrees east and thinDeg × cos(lat) north to the
+  // last one kept is left out (half a pixel at the zoom shown; the drawing, src/dots-gl.js, leaves them out anyway): at
+  // ×600 a trail held thousands of the rails' points, all made anew in every frame (2026-12-02). The train's own end is
+  // always kept; whether it reaches minM counts every place.
+  function tailOf(tr, T, L, minM, thinDeg = 0) {
     const pts = tr.points, end = lastAtOrBefore(pts, T, 'time');
     if (end < 0 || !pts[end + 1] || pts[end + 1].time - pts[end].time > MAX_GAP_MS) return null;   // (standing: no tail)
     const from = T - L;
     let i = Math.max(0, lastAtOrBefore(pts, from, 'time'));
     for (let k = end - 1; k >= i; k--) if (pts[k + 1].time - pts[k].time > MAX_GAP_MS) { i = k + 1; break; }   // (after a gap)
     const out = [];
-    let m = 0;
-    const add = (lon, lat) => {
-      const q = out.at(-1);
-      if (q) { if (q[0] === lon && q[1] === lat) return; m += metres({ lon: q[0], lat: q[1] }, { lon, lat }); }
+    let m = 0, lastLon = NaN, lastLat = NaN, keptLon = NaN, keptLat = NaN, skipped = false;
+    const thinLat = thinDeg * Math.cos(pts[end].lat * R);
+    // (places as numbers: an array is made only for a place kept; at ×600 most are left out by the thinning)
+    const put = (lon, lat) => {
+      if (lon === lastLon && lat === lastLat) return;
+      if (lastLon === lastLon && m < minM) m += metres({ lon: lastLon, lat: lastLat }, { lon, lat });   // (only whether it reaches minM)
+      lastLon = lon; lastLat = lat;
+      if (thinDeg && out.length && Math.abs(lon - keptLon) < thinDeg && Math.abs(lat - keptLat) < thinLat) { skipped = true; return; }
+      skipped = false;
+      keptLon = lon; keptLat = lat;
       out.push([lon, lat]);
     };
-    for (let k = i; k <= end; k++) {
+    // One piece, from f0 to f1 of the way from point k to k + 1: its places, in order, to add(lon, lat); false when its
+    // way along the rails isn't worked out yet (straight meanwhile).
+    const piece = (k, f0, f1, add) => {
       const a = pts[k], b = pts[k + 1];
-      const f0 = from > a.time ? along(tr, k, from).f : 0, f1 = k === end ? along(tr, k, T).f : 1;
-      const w = wayKey(a, b), poly = tr.way.has(w) ? tr.way.get(w) : performance.now() < deadline ? wayOf(tr, k, a, b) : null;
+      const w = wayKey(a, b), known = tr.way.has(w), poly = known ? tr.way.get(w) : performance.now() < deadline ? wayOf(tr, k, a, b) : null;
       if (poly) {
         const len = poly.cum.at(-1), l0 = f0 * len, l1 = f1 * len, p0 = polyAt(poly, l0);
         add(p0.lon, p0.lat);
-        for (let v = 1; v < poly.lon.length && poly.cum[v] < l1; v++) if (poly.cum[v] > l0) add(poly.lon[v], poly.lat[v]);
+        // (from the first point past l0, found by halving: the same points as walking from the start)
+        let v = 1;
+        if (l0 > 0) { let lo = 1, hi = poly.cum.length; while (lo < hi) { const mid = (lo + hi) >> 1; if (poly.cum[mid] > l0) hi = mid; else lo = mid + 1; } v = lo; }
+        for (; v < poly.lon.length && poly.cum[v] < l1; v++) add(poly.lon[v], poly.lat[v]);
         const p1 = polyAt(poly, l1);
         add(p1.lon, p1.lat);
       } else {
         add(a.lon + (b.lon - a.lon) * f0, a.lat + (b.lat - a.lat) * f0);
         add(a.lon + (b.lon - a.lon) * f1, a.lat + (b.lat - a.lat) * f1);
       }
+      return known || tr.way.has(w);
+    };
+    piece(i, from > pts[i].time ? along(tr, i, from).f : 0, i === end ? along(tr, i, T).f : 1, put);   // (in the same order as ever: the ways worked out in the time left come in the same order)
+    // (the whole pieces between its two ends, each kept per train once its way is known, as numbers (lon, lat, lon, ...):
+    // only the two ends change from frame to frame, and at ×600 a trail reaches 40 minutes back over many pieces)
+    if (tr.tailPieces?.pts !== pts) tr.tailPieces = { pts, m: new Map() };
+    const kept = tr.tailPieces.m;
+    if (kept.size > end - i + 32) for (const k of kept.keys()) if (k <= i || k >= end) kept.delete(k);   // (only those in use and a few more: a whole day's play kept them all; the review of 2026-12-02)
+    for (let k = i + 1; k < end; k++) {
+      let nums = kept.get(k);
+      if (!nums) { const got = []; if (piece(k, 0, 1, (lon, lat) => got.push(lon, lat))) kept.set(k, got); nums = got; }
+      for (let j = 0; j < nums.length; j += 2) put(nums[j], nums[j + 1]);
     }
+    if (end > i) piece(end, 0, along(tr, end, T).f, put);
+    if (skipped) out.push([lastLon, lastLat]);   // (the train's own end)
     return out.length > 1 && m >= minM ? out : null;
+  }
+
+  // Does a train lie wholly outside box at T ({ w, e, s, n }): its point before T, the next, and its known way between
+  // them all outside? Such a train is not worked out (Rewind: it would be left out of everything drawn; every train in
+  // the day's files was worked out in every frame; 2026-12-02). Its way not known: straight between the two (a train
+  // whose point before T is outside the near area isn't routed: placeOf, route).
+  function farOff(tr, T, box) {
+    const pts = tr.points;
+    if (!pts.length) return false;
+    const i = lastAtOrBefore(pts, T, 'time'), a = pts[Math.max(0, i)], b = i >= 0 ? pts[i + 1] : null;
+    let w = a.lon, e = a.lon, s = a.lat, n = a.lat;
+    if (b && b.time - a.time <= MAX_GAP_MS) {
+      w = Math.min(w, b.lon); e = Math.max(e, b.lon); s = Math.min(s, b.lat); n = Math.max(n, b.lat);
+      const poly = tr.way.get(wayKey(a, b));
+      if (poly) {
+        if (!poly.box) { let pw = Infinity, pe = -Infinity, ps = Infinity, pn = -Infinity; for (let v = 0; v < poly.lon.length; v++) { pw = Math.min(pw, poly.lon[v]); pe = Math.max(pe, poly.lon[v]); ps = Math.min(ps, poly.lat[v]); pn = Math.max(pn, poly.lat[v]); } poly.box = [pw, pe, ps, pn]; }
+        w = Math.min(w, poly.box[0]); e = Math.max(e, poly.box[1]); s = Math.min(s, poly.box[2]); n = Math.max(n, poly.box[3]);
+      }
+    }
+    return e < box.w || w > box.e || n < box.s || s > box.n;
   }
 
   // Is the train's point before T near the view?
@@ -238,6 +293,7 @@ export function createDayTrains({ net = null } = {}) {
       ahead.length = 0;
       const out = [];
       for (const tr of trains.values()) {
+        if (near?.box && farOff(tr, T, near.box)) continue;
         const p = placeOf(tr, T, !near || nearAt(tr, T, near));
         if (p) out.push(p);
       }
@@ -268,7 +324,7 @@ export function createDayTrains({ net = null } = {}) {
     trailOf: (id, T, { budgetMs = Infinity } = {}) => (trains.has(id) ? trailOf(trains.get(id), T, budgetMs) : []),
     headOf: (id, T) => (trains.has(id) ? headOf(trains.get(id), T) : null),
     // Its trail (the trains at T worked out first by at(): the same ways, and new ones only in the time it left)
-    tailOf: (id, T, L, minM = 0) => (trains.has(id) ? tailOf(trains.get(id), T, L, minM) : null),
+    tailOf: (id, T, L, minM = 0, thinDeg = 0) => (trains.has(id) ? tailOf(trains.get(id), T, L, minM, thinDeg) : null),
     // The time of the train's last point at or before T (null: none): its trail up to there changes only when it changes.
     pointBefore(id, T) { const tr = trains.get(id), i = tr ? lastAtOrBefore(tr.points, T, 'time') : -1; return i < 0 ? null : tr.points[i].time; },
     has: slot => slots.has(slot),

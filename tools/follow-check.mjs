@@ -29,8 +29,8 @@ await sleep(Number(args.wait ?? 25));
 // Where the train is drawn, against the point the camera holds it at (src/map.js: its focus; before 2026-11-13
 // evening the middle of the padded view).
 const measure = id => page.evaluate((id) => {
-  const map = window.__map, src = map.getSource('trains');
-  const f = (src._data?.geojson ?? src._data).features.find(x => x.properties.id === id);
+  const map = window.__map;
+  const f = window.__dots.features().find(x => x.properties.id === id);   // (the drops as held: src/dots-gl.js)
   if (!f) return null;
   const at = map.project(f.geometry.coordinates), c = window.__followFocus?.() ?? map.project(map.getCenter());
   return { off: Math.round(Math.hypot(at.x - c.x, at.y - c.y)), lon: f.geometry.coordinates[0], lat: f.geometry.coordinates[1] };
@@ -39,9 +39,9 @@ const button = () => page.$eval('#sheet .sh-follow', b => (b.hidden ? '(no follo
 
 // Pick the moving train nearest the middle: two readings 2 s apart.
 const read = () => page.evaluate(() => {
-  const map = window.__map, src = map.getSource('trains');
+  const map = window.__map;
   const { width, height } = map.getCanvas().getBoundingClientRect();
-  return (src._data?.geojson ?? src._data).features.map(f => ({ id: f.properties.id, label: f.properties.label, c: f.geometry.coordinates, p: map.project(f.geometry.coordinates) }))
+  return window.__dots.features().map(f => ({ id: f.properties.id, label: f.properties.label, c: f.geometry.coordinates, p: map.project(f.geometry.coordinates) }))
     .filter(t => t.p.x > 20 && t.p.y > 60 && t.p.x < width - 20 && t.p.y < height - 20);
 });
 const a = await read(); await sleep(2); const b = new Map((await read()).map(t => [t.id, t]));

@@ -233,16 +233,17 @@ try {
   // exactly at the point: the train is drawn where its file has it
   await page.evaluate(t => window.__day.seek(t), pick.p.time);
   await sleep(600);
-  const drawn = await page.evaluate(id => (window.__last3d ?? []).find(x => x.id === id) ?? null, pick.h.id);
+  // (Rewind's own placing at the moment: the trains drawn are only those near the view since 2026-12-02, src/day-trains.js farOff)
+  const drawn = await page.evaluate(id => window.__day.at(window.__day.moment, () => true).find(x => x.id === id) ?? null, pick.h.id);
   const off = drawn ? Math.hypot((drawn.lon - pick.p.lon) * Math.cos(pick.p.lat * Math.PI / 180), drawn.lat - pick.p.lat) * 111195 : Infinity;
   expect(off < 15, `train ${pick.h.number} is drawn ${Math.round(off)} m from where its history file has it at that moment`);
-  const count = await page.evaluate(() => (window.__last3d ?? []).length);
+  const count = await page.evaluate(() => window.__day.at(window.__day.moment, () => true).length);
   const inFile = rows.filter(h => h.from <= pick.p.time && h.until + 60000 >= pick.p.time).length;
   expect(Math.abs(count - inFile) <= Math.max(3, inFile * 0.02), `${count} trains drawn, the file has ${inFile} at that moment`);
   // moving the moment moves the train
   await page.evaluate(t => window.__day.seek(t), pick.p.time + 60000);
   await sleep(500);
-  const later = await page.evaluate(id => (window.__last3d ?? []).find(x => x.id === id) ?? null, pick.h.id);
+  const later = await page.evaluate(id => window.__day.at(window.__day.moment, () => true).find(x => x.id === id) ?? null, pick.h.id);
   expect(drawn && later && Math.hypot(later.lon - drawn.lon, later.lat - drawn.lat) > 0.002, `train ${pick.h.number} did not move with the moment`);
 
   // ---- The bubble ----

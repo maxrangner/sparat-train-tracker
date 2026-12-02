@@ -234,6 +234,9 @@ export function createTrainLayer({ getTrains, along = null, selection = null, li
       const sky = new THREE.HemisphereLight(0xf2f5ff, 0xa1978a, 1.5);
       sky.position.set(0, 0, 1);
       scene.add(sun, sky);
+      // (every object's place worked out by place() once a frame, not again by three.js as it draws; 2026-12-02)
+      scene.matrixWorldAutoUpdate = false;
+      sun.updateMatrixWorld(); sky.updateMatrixWorld();
       // The soft shadows under the cars: one flat, blurred patch per car, all drawn in one go (one instanced part).
       shadows = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), shadowPaint(), SHADOW_MAX);
       shadows.count = 0;
@@ -375,15 +378,22 @@ export function createTrainLayer({ getTrains, along = null, selection = null, li
           // no longer share a height, so their surfaces don't flicker against each other (Max, 2026-11-16).
           entry.object.position.set((m.x - origin.x) / s, -(m.y - origin.y) / s, liftOf(t.id) * k);
           entry.object.scale.setScalar(k);
-          const cars = bend(entry.object, t, k);
-          if (!cars) {
-            entry.object.rotation.z = -THREE.MathUtils.degToRad(t.bearing ?? 0);
-            for (const c of entry.object.children) { c.position.fromArray(c.userData.p0); c.rotation.z = 0; }
+          // (its cars set on the track only when the train or its size changed: between two refreshes of the trains a
+          // moving camera drew them again in every frame with the same answers, three track lookups a car; 2026-12-02)
+          let cars = entry.cars;
+          if (entry.bentFor !== t || entry.bentK !== k) {
+            cars = entry.cars = bend(entry.object, t, k);
+            entry.bentFor = t; entry.bentK = k;
+            if (!cars) {
+              entry.object.rotation.z = -THREE.MathUtils.degToRad(t.bearing ?? 0);
+              for (const c of entry.object.children) { c.position.fromArray(c.userData.p0); c.rotation.z = 0; }
+            }
           }
           outlines.set(t.id, { lon: t.lon, lat: t.lat, bearing: t.bearing ?? 0,
-            length: entry.object.userData.length * k, width: (templateFor(key).userData.width ?? 3) * k, cars: cars || null });
+            length: entry.object.userData.length * k, width: (entry.object.userData.width ?? templateFor(key).userData.width ?? 3) * k, cars: cars || null });
         }
 
+        for (const id of wanted) shown.get(id)?.object.updateMatrixWorld(true);
         // The shadows: one under each car, as long as the car, a little wider, where the car is (bent trains too).
         if (shadows) {
           let n = 0;
@@ -391,7 +401,6 @@ export function createTrainLayer({ getTrains, along = null, selection = null, li
           for (const id of wanted) {
             const entry = shown.get(id);
             if (!entry) continue;
-            entry.object.updateMatrixWorld(true);
             const w = entry.object.userData.width ?? 3;
             for (const c of entry.object.children) {
               if (n >= SHADOW_MAX) break;
@@ -401,7 +410,11 @@ export function createTrainLayer({ getTrains, along = null, selection = null, li
             }
           }
           shadows.count = n;
+          // (only those in use sent to the graphics chip, not all SHADOW_MAX; 2026-12-02)
+          shadows.instanceMatrix.clearUpdateRanges();
+          shadows.instanceMatrix.addUpdateRange(0, Math.max(1, n) * 16);
           shadows.instanceMatrix.needsUpdate = true;
+          shadows.updateMatrixWorld();
         }
 
         // The selected train's ring, on the ground under its model.
@@ -419,6 +432,7 @@ export function createTrainLayer({ getTrains, along = null, selection = null, li
           ringPaint.color.set(sel.colour);
           ringPaint.opacity = sel.faded ? 0.45 : 1;
           ring.visible = true;
+          ring.updateMatrixWorld();
         } else ring.visible = false;
 
         const toMap = new THREE.Matrix4()

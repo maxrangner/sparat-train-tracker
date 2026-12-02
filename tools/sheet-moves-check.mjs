@@ -106,8 +106,12 @@ try {
   // A train on the map (its number over 1000 if one shows: a long-distance or regional one), the k-th one, in the free
   // map above the sheet.
   const tapTrain = async (k = 0, tries = 0) => {
-    const p = await page.evaluate((n) => { const all = window.__map.queryRenderedFeatures({ layers: ['train-dots'] }).filter((f) => { const q = window.__map.project(f.geometry.coordinates);
-      return q.y > 60 && q.y < innerHeight - window.__stack.heights[window.__stack.level] - 20 && q.x > 20 && q.x < innerWidth - 70; });
+    // (clear of disruption signs within 20 px and of the page's labels and names on the point itself: a tap that missed a moving train hit a
+    // sign beside it and opened the disruptions, 2026-12-02)
+    const p = await page.evaluate((n) => { const clear = (q) => !window.__map.queryRenderedFeatures([[q.x - 20, q.y - 20], [q.x + 20, q.y + 20]], { layers: ['disruption-icons', 'disruption-rings'].filter(l => window.__map.getLayer(l)) }).length
+        && ![...document.querySelectorAll('.station-name, .past-label')].some((e) => { const r = e.getBoundingClientRect(); return r.right > q.x - 6 && r.left < q.x + 6 && r.bottom > q.y - 6 && r.top < q.y + 6; });   // (over the tap point itself; a train's own label lies under it)
+      const all = window.__map.queryRenderedFeatures({ layers: ['train-dots'] }).filter((f) => { const q = window.__map.project(f.geometry.coordinates);
+      return q.y > 60 && q.y < innerHeight - window.__stack.heights[window.__stack.level] - 20 && q.x > 20 && q.x < innerWidth - 70 && clear(q); });
       const big = all.filter(x => window.__trains.get(x.properties.id)?.number > 1000), fs = big.length ? big : all;
       if (!fs.length) return null; const q = window.__map.project(fs[n % fs.length].geometry.coordinates); return { x: q.x, y: q.y }; }, k);
     if (!p) throw new Error('no train in view (' + await page.evaluate(() => `dots ${window.__map.queryRenderedFeatures({ layers: ['train-dots'] }).length}, line ${document.getElementById('line').dataset.id || '-'}, top ${window.__stack.top()} at ${window.__stack.level}, sheet ${window.__stack.heights.join('/')}, zoom ${window.__map.getZoom().toFixed(1)}`) + ')');

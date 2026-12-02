@@ -1,6 +1,7 @@
 // "N trains here": several trains close together on the map, a page to pick one (one #picker for every such page).
 //
-// createPicker({ holder, stack, openTrain }) -> { show(list), define(key) }; stack is a getter.
+// createPicker({ holder, stack, openTrain }) -> { show(list, opts), define(key) }; stack is a getter. opts.pick(id): a row
+// tapped (Rewind's: the train picked at its moment), else openTrain(id); the rest goes to stack.open.
 import { t } from '../i18n.js';
 import { esc } from '../html.js';
 import { splitLabel, tagHtml } from '../tag.js';
@@ -12,19 +13,21 @@ export function createPicker(ctx) {
   const pickerEl = document.getElementById('picker');
   const lists = new Map();
   let n = 0;
+  const picks = new Map();   // key -> opts.pick
   function show(list, opts = {}) {
-    const key = `pick:${++n}`;
+    const key = `pick:${++n}`, { pick, ...rest } = opts;
     lists.set(key, [...list].sort((a, b) => (a.company || '').localeCompare(b.company || '', 'sv') || String(a.label).localeCompare(String(b.label))));
-    ctx.stack.open(key, opts);
+    if (pick) picks.set(key, pick);
+    ctx.stack.open(key, rest);
   }
   function define(key) {
-    const rows = lists.get(key);
+    const rows = lists.get(key), chosen = picks.get(key) ?? openTrain;
     if (!rows) return null;
     // (a page lets go of #picker only while it holds it: back from a second picker, the first has it again)
     let mine = null;
     const letGo = () => { if (mine?.contains(pickerEl)) { pickerEl.hidden = true; holder.append(pickerEl); } };
     return {
-      name: () => t('trainsHere', rows.length), kind: 'pick',
+      name: () => t('trainsHere', rows.length), kind: 'pick', rewind: picks.has(key),
       show(el) {
         mine = el;
         // (the empty .panel-buttons: a flex item before the sheet's ‹ and buttons, its gap part of the look)
@@ -32,7 +35,7 @@ export function createPicker(ctx) {
           rows.map((r, i) => `<li><button type="button" data-i="${i}"><b>${esc(splitLabel(r.label).number)}</b>${tagHtml(splitLabel(r.label).minutes)} <span>${esc(r.company || t('train'))}</span></button></li>`).join('') + '</ul>';
         pickerEl.hidden = false;
         el.append(pickerEl);
-        for (const b of pickerEl.querySelectorAll('[data-i]')) b.onclick = () => openTrain(rows[Number(b.dataset.i)].id);
+        for (const b of pickerEl.querySelectorAll('[data-i]')) b.onclick = () => chosen(rows[Number(b.dataset.i)].id);
       },
       // (more rows than half the screen: the last one cut, pull up to scroll)
       half() {

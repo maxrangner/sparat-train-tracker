@@ -33,6 +33,7 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
   let dayById = new Map();   // The day's trains as last drawn (id -> place)
   let trailShown = null;     // the picked train's trip so far as on the map (Rewind)
   let headShown = false;     // ... and its last piece up to the train, drawn every frame
+  let headAt = null;         // ... as of this moment
   let tailsShown = false;    // Rewind's trails on the map
 
   // The sun's line (Settings → Day and night): night where the sun is below the horizon; its place once a minute.
@@ -79,7 +80,10 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
     const moved = T !== dayDrawn, followed = moved && view.picked && map.following;
     // (paused, trails drawing back: as often as when it moves, so they draw back smoothly; src/day-view.js tailMs)
     const every = Math.max(1, Math.round(DAY_MOVED_MS / framePeriod));
-    if (moved || view.tailsFading ? followed || frameNo - drawnFrame >= every : ts - lastDraw >= Math.max(DAY_STILL_MS, map.trainsEvery())) {
+    // (paused, close in, the camera moving: in every frame too, so a pan shows the models at once; only those near the view
+    // are worked out since 2026-12-02, src/day-trains.js farOff; the review of 2026-12-02)
+    const panClose = !moved && map.moving && map.modelsShown;
+    if (moved || view.tailsFading || panClose ? followed || panClose || frameNo - drawnFrame >= every : ts - lastDraw >= Math.max(DAY_STILL_MS, map.trainsEvery())) {
       lastDraw = ts; drawnFrame = frameNo;
       dayDrawn = T;
       const near = map.nearView(), sun = settings.dayNight ? sunFor(T) : null, features = [];
@@ -101,9 +105,10 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
       // Trails (Rewind only): every moving train in and near the view, but the picked one (its whole trip is drawn)
       if (view.trails) {
         const L = view.tailMs(), tails = [];
+        const thinDeg = 0.5 * 360 / (512 * 2 ** map.zoom);   // (half a pixel: src/day-trains.js tailOf)
         for (const x of drawn) {
           if (x.id === view.picked || !near(x.lon, x.lat)) continue;
-          const line = view.tailOf(x.id, L);
+          const line = view.tailOf(x.id, L, thinDeg);
           if (line) tails.push({ type: 'Feature', properties: { late: lateClass(x.late) }, geometry: { type: 'LineString', coordinates: line } });
         }
         map.setTails({ type: 'FeatureCollection', features: tails });
@@ -123,9 +128,11 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
     if (one) map.drawIfMoved(one);
     view.placeBubble();
     // (its last piece up to the train every frame, joined to the rest as one line: no seam where they meet)
+    // (sent only when the trip or the moment changed: its last piece is made anew each frame, and the whole trip went to
+    // the map's worker in every frame, paused too; 2026-12-02)
     const trail = view.trail(), head = trail ? view.trailHead() : null;
-    if (trail !== trailShown || head || headShown) {
-      trailShown = trail; headShown = Boolean(head);
+    if (trail !== trailShown || (head ? view.moment !== headAt : headShown)) {
+      trailShown = trail; headShown = Boolean(head); headAt = view.moment;
       let lines = trail;
       if (head) {
         const last = trail.at(-1)?.at(-1), joins = last && last[0] === head[0][0] && last[1] === head[0][1];
@@ -137,6 +144,7 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
     map.drawTrains();   // (the trains that moved, once, everything else of this frame in place)
   }
 
+  // (Settings → At most 60 frames a second: the whole page's frames, the map's too, src/frame-cap.js)
   function frame(ts) {
     if (lastFrameTs !== null) { const d = ts - lastFrameTs; if (d > 3 && d < 100) framePeriod += (d - framePeriod) * 0.1; }
     lastFrameTs = ts; frameNo++;

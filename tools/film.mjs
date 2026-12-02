@@ -29,7 +29,8 @@ const emptyMap = p => p.evaluate(() => {
   const s = document.getElementById('sheet').getBoundingClientRect();
   for (const [x, y] of [[innerWidth - 160, 140], [innerWidth - 260, 220], [innerWidth / 2, 120], [innerWidth - 120, s.top - 60]]) {
     if (x > s.left && x < s.right && y > s.top && y < s.bottom) continue;
-    if (document.elementFromPoint(x, y)?.tagName === 'CANVAS' && !window.__map.queryRenderedFeatures([[x - 20, y - 20], [x + 20, y + 20]]).some(f => f.layer.type === 'symbol' || /train|station/.test(f.layer.id))) return { x, y };
+    const pageWords = [...document.querySelectorAll('.station-name, .past-label, .near-label')].some((e) => { const r = e.getBoundingClientRect(); return r.right > x - 20 && r.left < x + 20 && r.bottom > y - 20 && r.top < y + 20; });   // (the page's names and labels, 2026-12-02)
+    if (!pageWords && document.elementFromPoint(x, y)?.tagName === 'CANVAS' && !window.__map.queryRenderedFeatures([[x - 20, y - 20], [x + 20, y + 20]]).some(f => f.layer.type === 'symbol' || /train|station/.test(f.layer.id))) return { x, y };
   }
   return null;
 });
@@ -43,7 +44,7 @@ const clickMap = async (p) => { const q = await emptyMap(p); if (q) await p.mous
 const station = p => p.evaluate(() => window.__stack.open('station:Cst', { go: true, fromMap: true }));
 // A train's card at full with its status box (Läget), its messages open or shut: the first train in view that has one
 async function trainWithStatus(p, open) {
-  const nums = await p.evaluate(() => [...new Set(window.__map.queryRenderedFeatures({ layers: ['train-dots'] }).map(f => String(window.__trains.get(f.properties.id)?.number ?? '')).filter(Boolean))].slice(0, 10));
+  const nums = await p.evaluate(() => [...new Set(window.__map.queryRenderedFeatures({ layers: ['train-dots'] }).map(f => String(window.__trains.get(f.properties.id)?.number ?? '')).filter(Boolean))].slice(0, 30));   // (30: few trains have a status, and the order the drops are listed in decides which come first; 10 found none on 2026-12-02)
   for (const n of nums) {
     await toRest(p);
     if (!(await openTrainByNumber(p, n))) continue;
@@ -240,6 +241,22 @@ const SCENES = [
   // (Rewind's × with the menu open: Rewind closes, the menu too; Max, 2026-11-28: "the x to close rewind doesnt work")
   { name: 'rewind × with the menu open', files: true, wide: true, setup: async (p) => { await dayOpen(p); await p.click('#nav-button'); await sleep(900); }, act: p => fingerTap(p, '#day .day-x'), ms: 1200 },
   { name: 'rewind play', files: true, setup: async (p) => { await dayBack(p); await speedTo(p, 2); }, act: p => playClick(p), ms: 1500 },
+  // (the drops far out, the page's own since 2026-12-02 (src/dots-gl.js; Max's phones: Rewind ×60 far out 8-9 and 14-16
+  // frames a second): playing ×60 at zoom 6.3, the camera still, so they are on their own canvas with the map not drawn
+  // again; their labels the page's. A drop must never vanish, double or lag its label for a frame)
+  { name: 'drops rewind far', files: true, setup: async (p) => { await dayBack(p); await speedTo(p, 2);
+    await p.evaluate(() => window.__map.jumpTo({ center: [16, 59], zoom: 6.3, pitch: 0, bearing: 0 })); await sleep(2500); }, act: p => playClick(p), ms: 1500 },
+  // (... and a finger's pan there while it plays: the drops drawn into the map's frames, then back on their own canvas)
+  { name: 'drops rewind far pan', files: true, setup: async (p) => { await dayBack(p); await speedTo(p, 2);
+    await p.evaluate(() => window.__map.jumpTo({ center: [16, 59], zoom: 6.3, pitch: 0, bearing: 0 })); await sleep(2500); await playClick(p); await sleep(800); p.__q = await emptyMap(p); },
+    act: async (p) => { if (p.__q) await fingerDrag(p, p.__q, { x: p.__q.x - 90, y: p.__q.y + 50 }); }, ms: 1600, frames: 60 },
+  // (live at middle zoom, the train numbers the page's since 2026-12-02 (Max: "1"): a finger's pan; every number stays
+  // under its drop and none blinks)
+  { name: 'labels live pan', setup: async (p) => { await p.evaluate(() => window.__map.jumpTo({ center: [17.95, 59.37], zoom: 9.5, pitch: 0, bearing: 0 })); await sleep(3000); p.__q = await emptyMap(p); },
+    act: async (p) => { if (p.__q) await fingerDrag(p, p.__q, { x: p.__q.x - 80, y: p.__q.y + 60 }); }, ms: 1600, frames: 60 },
+  // (live, tilted and turning: the drops lying flat on the map, turned with it, the nearer ones larger)
+  { name: 'drops live tilted turn', setup: async (p) => { await p.evaluate(() => window.__map.jumpTo({ center: [17.95, 59.37], zoom: 10, pitch: 55, bearing: 20 })); await sleep(2500); },
+    act: p => p.evaluate(() => window.__map.easeTo({ bearing: 60, duration: 1200 })), ms: 1500, frames: 60 },
   // (a lateness filter lit: its pill stays with Rewind open, above the bar, and rides down with a phone's bar going
   // small; it was hidden, Max, 2026-11-29)
   { name: 'rewind play with a filter', files: true, setup: async (p) => { await lateFilter(p); await dayBack(p); await speedTo(p, 2); }, act: p => playClick(p), ms: 1500 },

@@ -18,13 +18,13 @@ const expect = (ok, what) => { (ok || measure ? notes : fails).push(what); };
 const browser = await launch();
 try {
   const page = await openMap(browser, { size: PHONE, replay: true, theme: 'light', view: '5.5/60.5/16' });
-  // What the map's sources are sent: counted, and the dots' ids as the map holds them now.
+  // What the drops (src/dots-gl.js, the page's own since 2026-12-02; the map's source until then) and the labels' groups
+  // are sent: counted, and the drops' ids as held now.
   await page.evaluate(() => {
     const map = window.__map, w = window.__sent = { dots: 0, groups: 0, held: new Set() };
-    const dots = map.getSource('trains'), groups = map.getSource('train-groups');
-    const setData = dots.setData.bind(dots), updateData = dots.updateData.bind(dots), setGroups = groups.setData.bind(groups);
-    dots.setData = (d) => { w.dots++; w.held = new Set(d.features.map(f => f.properties.id)); return setData(d); };
-    dots.updateData = (d) => { w.dots++; for (const f of d.add ?? []) w.held.add(f.properties.id); for (const id of d.remove ?? []) w.held.delete(id); return updateData(d); };
+    const dots = window.__dots, groups = map.getSource('train-groups');
+    const set = dots.set.bind(dots), setGroups = groups.setData.bind(groups);
+    dots.set = (f) => { w.dots++; w.held = new Set(f.map(x => x.properties.id)); return set(f); };
     groups.setData = (d) => { w.groups++; return setGroups(d); };
   });
   const jump = (center, zoom) => page.evaluate(([c, z]) => window.__map.jumpTo({ center: c, zoom: z, bearing: 0, pitch: 0 }), [center, zoom]);
@@ -42,8 +42,15 @@ try {
   expect(far.dots / 3.9 <= 4, `a pan far out (zoom 5.5): the dots sent ${(far.dots / 3.9).toFixed(1)} times a second (want 4 or fewer; 30 until 2026-12-01)`);
   expect(far.groups === 0, `... and the labels' groups ${far.groups} times while it moved (want 0: they wait for the map to rest)`);
   await rest();
-  const after = await page.evaluate(() => window.__sent.groups);
-  expect(far.dots === 0 || after >= 1, `... then sent once the map rests (${after}; dots sent meanwhile: ${far.dots})`);
+  // (since 2026-12-02 the labels further out are the page's, live too, placed under the drops as drawn: no groups are sent
+  // to the map; once the map rests every label lies under a drop on the screen)
+  const labelsOnDrops = () => page.evaluate(() => {
+    const drops = [...window.__dots.placed().values()], box = document.querySelector('#map').getBoundingClientRect();
+    const labels = [...document.querySelectorAll('.past-label')].map(e => { const r = e.getBoundingClientRect(); return { x: (r.left + r.right) / 2 - box.left, y: r.top - box.top }; });
+    return { n: labels.length, off: labels.filter(l => !drops.some(d => Math.abs(d.x - l.x) < 60 && l.y - d.y > 0 && l.y - d.y < 30)).length };
+  });
+  const after = await labelsOnDrops();
+  expect(after.off === 0, `... once the map rests, every label lies under a drop (${after.n} labels at zoom 5.5, where they start from 6; ${after.off} with no drop above them)`);
 
   // ---- 1b. Out from close in where no train moves: the labels' groups sent again once the map rests ----
   // (the page's clock held, so no dot changes on the way out; the code review of 2026-12-01: they stayed where they were
@@ -58,7 +65,9 @@ try {
   await sleep(600);
   const out = await page.evaluate(() => { Date.now = window.__realNow; return window.__sent.groups; });
   await sleep(2000);   // (the clock let go: the trains catch up on the seconds it was held, a heavy frame; not in the pans below)
-  expect(out >= 1, `out from zoom 13.5 to 11 (the map's own labels again; toys from 12) with no train near: the labels' groups sent ${out} times once it rested (want 1 or more)`);
+  const outLabels = await labelsOnDrops();
+  expect(outLabels.off === 0, `out from zoom 13.5 to 11 with no train near: ${outLabels.off} labels left with no drop above them (want 0; the map's labels stayed where they were before the zoom, 2026-12-01)`);
+  void out;
 
   // ---- 2. A fast pan: trains coming onto the screen ----
   // Each frame: every drawn train whose place is on the screen, is it among the map's dots? The longest any stayed out.

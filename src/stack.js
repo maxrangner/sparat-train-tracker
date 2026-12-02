@@ -1221,7 +1221,7 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   const busy = () => touching || drag || performance.now() - lastScroll < 500;
   setInterval(() => {
     const pg = top();
-    if (!pg || srch) return;
+    if (!pg || srch || document.hidden) return;   // (hidden: nothing; Max, 2026-12-02)
     if (!busy()) { pg.def.every?.(idx); if (pg.def.fit) fit('card'); fit('tick'); syncFade(); }
     syncBar();
   }, 1000);

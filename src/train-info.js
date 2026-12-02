@@ -211,6 +211,7 @@ function build(box) {
       `<div><b class="ti-d-stops"></b><span>${tr('tiStops')}</span></div><div><b class="ti-d-still"></b><span>${tr('tiStill')}</span></div>` +
       `</div><p class="ti-avg"></p></section>`;
   box._shownV = null;
+  box._markFor = undefined;
 }
 
 // The needle glides to the reported speed (each frame while the box is on screen; at once with "reduce motion").
@@ -227,9 +228,14 @@ function loop(box) {
       box.querySelector('.ti-knob').setAttribute('transform', `translate(${f1(kx)} ${f1(ky)})`);
       box.querySelector('.ti-read b').textContent = Math.round(box._shownV);
     }
-    const mark = box.querySelector('.ti-mark');
-    if (g.allowed) { const am = ang(g.allowed), [x, y] = pt(am, G.r); mark.setAttribute('transform', `translate(${f1(x)} ${f1(y)}) rotate(${f1(am + 90)})`); mark.style.display = ''; }
-    else mark.style.display = 'none';
+    if (box._markFor !== g.allowed) {   // (the limit's mark written when it changes, not every frame)
+      box._markFor = g.allowed;
+      const mark = box.querySelector('.ti-mark');
+      if (g.allowed) { const am = ang(g.allowed), [x, y] = pt(am, G.r); mark.setAttribute('transform', `translate(${f1(x)} ${f1(y)}) rotate(${f1(am + 90)})`); mark.style.display = ''; }
+      else mark.style.display = 'none';
+    }
+    // (the needle at rest: the loop ends; a new speed starts it again, above. It ran every frame while the box was shown)
+    if (box._shownV === target) { box._loop = false; return; }
     requestAnimationFrame(step);
   };
   requestAnimationFrame(step);

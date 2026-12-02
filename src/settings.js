@@ -66,6 +66,10 @@ const DEFAULTS = {
   // The scale slider on the map's right edge (Max's idea 10; src/scale-slider.js). Off by default (Max, 2026-11-23: "Put
   // the zoom bar behind an options toggle. Default off"): off, the compass says 3D while flat, + and − with a mouse.
   scaleSlider: false,
+  // At most 60 frames a second (Max, 2026-12-02: "2 as a toggle in settings"): on a 120 Hz screen the trains are moved and
+  // the page's frame done every other screen frame, about half the work (battery, heat); the map's own moves stay
+  // as the screen draws. Off by default.
+  cap60: false,
 };
 // The address name of each setting. Every change takes effect at once, without reloading the page (Max, 2026-11-12):
 // whoever shows a setting listens with onSettingChange.
@@ -92,6 +96,7 @@ const KEYS = {
   shopWindow: { param: 'shop' },
   dayNight: { param: 'daynight' },
   scaleSlider: { param: 'slider' },
+  cap60: { param: 'fps60' },
 };
 const STORE = 'settings';
 
@@ -126,6 +131,7 @@ const valid = {
   shopWindow: () => undefined,   // (paused 2026-11-30: always the default, off)
   dayNight: () => undefined,   // (paused, as shopWindow)
   scaleSlider: v => (v === true || v === 'true' || v === '1' ? true : v === false || v === 'false' || v === '0' ? false : undefined),
+  cap60: v => (v === true || v === 'true' || v === '1' ? true : v === false || v === 'false' || v === '0' ? false : undefined),
 };
 
 export const settings = Object.fromEntries(Object.entries(DEFAULTS).map(([k, d]) =>
