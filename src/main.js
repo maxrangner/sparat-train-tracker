@@ -275,6 +275,9 @@ const status = createStatus({ feeds, trains, stations, stats, panel, frame, mode
 onTap(document.getElementById('status'), () => (stack.top() === 'page:conn' ? stack.back() : stack.open('page:conn')));
 const settingsPage = createSettingsPage({ get stack() { return stack; }, map, day, search, panel, status, pills, home: start, board: stationPages.board, filter, frame, markMotion });
 setInterval(() => {
+  // (nothing while the app is hidden: its next second in view catches up; Max, 2026-12-02: "5" of the speed pass, so
+  // Statistik's km driven no longer adds distance from speeds not updated meanwhile)
+  if (document.hidden) return;
   const tNow = now();
   feeds.tick(tNow);
   trainPages.handover();

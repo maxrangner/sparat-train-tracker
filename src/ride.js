@@ -88,7 +88,7 @@ export function createRide({ map, stack, line, drawDelay, frame, info, stationNa
       if (offer?.id !== got.id) { offer = got; showOffer(); routeOf(got.id).then(() => { if (offer?.id === got.id) showOffer(); }); }
     } else if (offer && T - offerSeen > LINE_KEEP_MS) { offer = null; showOffer(); }
   }
-  setInterval(tick, 1000);
+  setInterval(() => { if (!document.hidden) tick(); }, 1000);   // (hidden: nothing; Max, 2026-12-02)
 
   // ---------- the ride page ----------
   function ridePage(id) {

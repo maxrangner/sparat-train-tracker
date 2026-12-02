@@ -141,7 +141,14 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
     map.drawTrains();   // (the trains that moved, once, everything else of this frame in place)
   }
 
+  let nextAt = 0;   // (Settings → At most 60 frames a second: when the next frame is due)
   function frame(ts) {
+    // (at most 60 a second when set, on average whatever the screen: 120 Hz every other frame, 90 Hz two of three; on a
+    // 60 Hz screen every frame as before; Max, 2026-12-02)
+    if (settings.cap60) {
+      if (ts < nextAt - 2) { requestAnimationFrame(frame); return; }
+      nextAt = Math.max(nextAt + 1000 / 60, ts);
+    }
     if (lastFrameTs !== null) { const d = ts - lastFrameTs; if (d > 3 && d < 100) framePeriod += (d - framePeriod) * 0.1; }
     lastFrameTs = ts; frameNo++;
     const view = day();
