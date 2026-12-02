@@ -338,10 +338,12 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   let unknownGaps = [];
   const CLEAR = 'rgba(0,0,0,0)';
   // A line-gradient: colourAt(x) for x in 0..1, changing only at the cuts.
+  // (a cut where the colour stays is left out: the casing's and edge's ramps then stay the same as the train moves on, and
+  // the map is not asked to make them again ten times a second; 2026-12-02)
   const rampOf = (colourAt, cuts) => {
     const e = ['step', ['line-progress'], colourAt(-1)];
-    let last = -Infinity;
-    for (const x of cuts.filter(x => x > 0 && x < 1).sort((m, n) => m - n)) if (x > last) { e.push(x, colourAt(x)); last = x; }
+    let last = -Infinity, was = e[2];
+    for (const x of cuts.filter(x => x > 0 && x < 1).sort((m, n) => m - n)) if (x > last) { const c = colourAt(x); if (c !== was) { e.push(x, c); was = c; } last = x; }
     return e.length > 3 ? e : ['step', ['line-progress'], colourAt(-1), 2, colourAt(-1)];
   };
   let sliding = null;   // the slide in progress (setPath), with t0 (its first frame's time) and the line in full
@@ -380,6 +382,16 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       ...sl.dots.map((d, k) => ({ type: 'Feature', properties: { f: sl.dotF[k] }, geometry: { type: 'Point', coordinates: mix(d.from, d.to) } }))] };
     map.getSource('path-slide').setData(data['path-slide']);
   }
+  // The last stop passed (its f): the stops' colours by it rather than by the train's progress itself, the same colours,
+  // changed only when a stop is passed (each change made the map lay the route out again; 2026-12-02).
+  const stopsPassed = () => {
+    let t = -1;
+    for (const src of [data.path, data['path-slide']]) for (const f of src?.features ?? []) {
+      const x = f.properties?.f;
+      if (typeof x === 'number' && x <= pathProgress && x > t) t = x;
+    }
+    return t;
+  };
   const pathColours = () => {
     const C = colours(dark), g = slideGap;
     const gaps = unknownGaps.filter(u => u.b > u.a);
@@ -392,7 +404,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       casing: rampOf(x => (inGap(x) ? CLEAR : C.casing), cuts),
       edge: rampOf(x => (inGap(x) ? CLEAR : ROUTE_EDGE), cuts),
       slide: rampOf(x => (x < p ? C.routeDone : C.route), [p]),
-      stops: ['case', ['<=', ['get', 'f'], pathProgress], C.routeDone, C.route] };
+      stops: ['case', ['<=', ['get', 'f'], stopsPassed()], C.routeDone, C.route] };
   };
   const map = new Map({
     container,
@@ -1069,6 +1081,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     window.addEventListener('mouseup', (e) => { if (e.button === 1) middle = null; });
     map.on('render', placeNearLabels);
     map.on('render', placePastLabels);
+    map.on('zoom', groupsAtZoom);   // (the labels' groups held back further out: src setTrains)
     map.on('render', () => { mapDraws++; });
     // A mouse over a train's drop shows its label (Max, 2026-11-25: "Hovering over a drop or train should show it's
     // label"): where the map leaves labels out (further out, or overlapping) and close in alike; the selected train has
@@ -1358,7 +1371,13 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     let still = true;
     const placed = [], keep = new Set(), onRoute = new Set(routeSigs), smallNow = map.getZoom() < SMALL_UNTIL;
     const order = onRoute.size ? [...data['route-names'].features, ...data.stations.features.filter(f => !onRoute.has(f.properties.sig))] : data.stations.features;
+    // (a quick look at its place first: every station in Sweden was put on the screen in every frame the camera moved;
+    // the view's bounds with half their size round them hold every name the screen's test below lets through, tilted up
+    // to 50°; tilted more, every station as before; 2026-12-02)
+    const bb = map.getPitch() <= 50 ? map.getBounds() : null;
+    const bw = bb && (bb.getEast() - bb.getWest()) * 0.5, bh = bb && (bb.getNorth() - bb.getSouth()) * 0.5;
     for (const f of order) {
+      if (bb) { const [lo, la] = f.geometry.coordinates; if (lo < bb.getWest() - bw || lo > bb.getEast() + bw || la < bb.getSouth() - bh || la > bb.getNorth() + bh) continue; }
       const q = map.project(f.geometry.coordinates);
       if (q.x < -120 || q.x > W + 120 || q.y < -20 || q.y > H + 60) continue;
       // A smaller station's name, further out than SMALL_UNTIL: small and grey (src/css/map.css .station-name.small).
@@ -1816,6 +1835,39 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   function sendGroups(fc) {
     data['train-groups'] = fc;
     map.getSource('train-groups')?.setData(fc);
+  }
+  // The labels' groups from the trains given (the selected one left out), with only what the labels read.
+  const GROUPS_FROM_Z = 5;   // (the labels show from zoom 6: train-labels' minzoom)
+  let groupsHeld = null, lastGroupsFrom = null;   // what the groups were last sent from (id -> feature); the trains last given
+  const LABEL_KEYS = ['num', 'mins', 'rest', 'late', 'stale'];
+  function sendGroupsOf(geojson) {
+    groupsFor = selected;
+    groupsStale = false;
+    groupsHeld = new globalThis.Map(geojson.features.map(f => [f.properties.id, f]));
+    const slim = [];
+    for (const f of geojson.features) {
+      const p = f.properties;
+      if (p.id === selected) continue;
+      slim.push({ type: 'Feature', geometry: f.geometry, properties: { id: p.id, num: p.num, mins: p.mins, rest: p.rest, late: p.late, stale: p.stale } });
+    }
+    sendGroups({ type: 'FeatureCollection', features: slim });
+  }
+  // Has a label changed since the groups were sent: a train moved a quarter pixel, changed its words or colour, came or went?
+  function labelsMoved(geojson) {
+    if (!groupsHeld || groupsHeld.size !== geojson.features.length) return true;
+    const quarterPx = 0.25 * metresPerPx();
+    for (const f of geojson.features) {
+      const was = groupsHeld.get(f.properties.id);
+      if (!was) return true;
+      const [lon, lat] = f.geometry.coordinates, [lon0, lat0] = was.geometry.coordinates;
+      if (Math.hypot((lon - lon0) * Math.cos(lat * Math.PI / 180), lat - lat0) * 111195 >= quarterPx) return true;
+      for (const k of LABEL_KEYS) if (f.properties[k] !== was.properties[k]) return true;
+    }
+    return false;
+  }
+  // (the zoom passing 5 from further out with the groups held back: sent at once, the camera still moving)
+  function groupsAtZoom() {
+    if ((groupsStale || groupsFor !== selected) && lastGroupsFrom && isReady && !labelsOnPage() && !pastPage() && map.getZoom() >= GROUPS_FROM_Z) sendGroupsOf(lastGroupsFrom);
   }
   let following = null;       // { getPlace, onEnd, locked, focus: { x, y }, place }
   let rideStop = null;        // a ride under way (ride below): stops it
@@ -2275,11 +2327,13 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       // dot was (a train moved a quarter pixel, changed, came or went) or the selected train changed (2026-11-19).
       // (not in Rewind: its labels further out are the page's, placePastLabels; until 2026-12-02 the groups were sent
       // there at most every 200 ms and the labels trailed and hopped)
-      if (!labelsOnPage() && !pastPage() && (((sent === true || groupsStale) && !moving) || groupsFor !== selected)) {
-        groupsFor = selected;
-        groupsStale = false;
-        sendGroups(selected ? { type: 'FeatureCollection', features: geojson.features.filter(f => f.properties.id !== selected) } : geojson);
-      }
+      // (since 2026-12-02 only when something a label shows changed: its place by a quarter pixel, its words or colour, a
+      // train came or went (a turn, the night or the company alone no longer count), cut down to what the labels read;
+      // and not where they aren't shown, below zoom 5: sent once the zoom passes it, also mid-zoom, groupsAtZoom)
+      lastGroupsFrom = geojson;
+      if (sent && sent !== 'whole' && !groupsStale && groupsFor === selected && !labelsMoved(geojson)) return;
+      if (sent === 'whole' || sent) groupsStale = groupsStale || sent === 'whole' || labelsMoved(geojson);
+      if (!labelsOnPage() && !pastPage() && map.getZoom() >= GROUPS_FROM_Z && ((groupsStale && !moving) || groupsFor !== selected)) sendGroupsOf(geojson);
     },
     // Follow a train: hold it in the middle of the view above the train panel (which covers up to 45 % of the
     // screen's bottom). getPlace() -> { lon, lat } where the train is drawn now, or null when it is gone.
@@ -2455,6 +2509,9 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       if (shown.length && !reduceMotion()) {
         marchTimer = setInterval(() => {
           if (document.hidden || !isReady || !map.getLayer('path-abroad')) return;
+          // (only while the leg is on the screen: each step lays it out again and draws the whole map; 2026-12-02)
+          const b = map.getBounds(), pad = (b.getEast() - b.getWest()) * 0.05;
+          if (!shown.some(l => l.coords.some(([lo, la]) => lo > b.getWest() - pad && lo < b.getEast() + pad && la > b.getSouth() - pad && la < b.getNorth() + pad))) return;
           marchStep = (marchStep + 1) % MARCH.length;
           map.setPaintProperty('path-abroad', 'line-dasharray', MARCH[marchStep]);
         }, 100);
@@ -2605,7 +2662,9 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     // Draw now when this place ({ lon, lat }: the open train) has moved a tenth of a pixel or more since it was last
     // drawn here. A standing train then costs no drawing at all; a moving camera makes the map draw itself.
     drawIfMoved(place) {
-      if (!isReady) return;
+      // (at the drops' zooms the open train is a page marker the map moves itself, its drop left out: nothing of the map
+      // changes; the map was drawn for it every tenth of a pixel, 2026-12-02)
+      if (!isReady || !modelsAt(map.getZoom())) return;
       const metresPerPx = 40075016.686 * Math.cos(place.lat * Math.PI / 180) / (512 * 2 ** map.getZoom());
       const was = lastDrawnPlace;
       const moved = !was || Math.hypot((place.lon - was.lon) * Math.cos(place.lat * Math.PI / 180), place.lat - was.lat) * 111195 >= 0.1 * metresPerPx;
