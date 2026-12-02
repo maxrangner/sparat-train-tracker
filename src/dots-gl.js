@@ -48,6 +48,7 @@ const CELL = PICTURE_PX + 2 * PAD;
 // zoom 10, and its 1 px edge.
 const tapRadius = z => 3 + 4 * Math.min(1, Math.max(0, (z - 4) / 6)) + 1;
 const OWN_IDLE_MS = 30000;                  // the own canvas let go after this long where it can't be used
+const W_CUT = 0.02;                         // the lines cut where their distance is this share of the middle's (behind the camera)
 
 const VERTEX = `#version 300 es
 in vec4 a_pos; in vec3 a_tex;
@@ -210,15 +211,48 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
       order.push({ f, y, kind: KINDS.indexOf(kindOf(p)), alpha: p.stale ? 0.4 : 1, at });
     }
     order.sort((a, b) => a.y - b.y);   // (the lower on the screen over the higher, as the map's symbols)
-    placeTails(matrix, W, H, z);
-    placeTrail(matrix, W, H);
+    // (the lines cut where they pass behind the camera, the part in front kept, as the map's line layers had it: tilted
+    // close in, the start of a long trip lies behind the camera, and the whole line was left out but its last piece;
+    // Max's phone, 2026-12-02, train 540 from Malmö; docs/perf-1201/trail-probe.mjs)
+    const wMin = wMid * W_CUT;
+    placeTails(matrix, W, H, z, wMin);
+    placeTrail(matrix, W, H, wMin);
+  }
+  // A line's points on the screen into pt from `from` on (x, y, z, w; along: put at the caller's), cut where it passes
+  // behind the camera: each point at(j) -> [mx, my]; run(start, end) for each piece in front (pt's points start..end-1).
+  // skip(j) -> true leaves a point out (the trails' thinning; never the first or the last).
+  function cutInto(count, at, wMin, m, W, H, run, skip = null, along = null) {
+    let n = 0, start = 0, pmx = 0, pmy = 0, pw = null;
+    const put = (mx, my, w, a) => {
+      const x = ((m[0] * mx + m[4] * my + m[12]) / w + 1) / 2 * W, y = (1 - (m[1] * mx + m[5] * my + m[13]) / w) / 2 * H;
+      if (n > start && Math.abs(pt[(n - 1) * 5] - x) < 0.01 && Math.abs(pt[(n - 1) * 5 + 1] - y) < 0.01) { pt[(n - 1) * 5 + 4] = a; return; }
+      pt = grow(pt, (n + 1) * 5);
+      const o = n * 5; pt[o] = x; pt[o + 1] = y; pt[o + 2] = (m[2] * mx + m[6] * my + m[14]) / w; pt[o + 3] = w; pt[o + 4] = a; n++;
+    };
+    const end = () => { if (n - start >= 2) run(start, n); n = start; };
+    let a = 0;
+    for (let j = 0; j < count; j++) {
+      if (skip && j > 0 && j < count - 1 && skip(j)) continue;
+      const [mx, my] = at(j), w = m[3] * mx + m[7] * my + m[15];
+      const da = pw === null ? 0 : Math.hypot(mx - pmx, my - pmy);
+      if (pw !== null && (w >= wMin) !== (pw >= wMin)) {   // (where it crosses: w runs straight along the piece)
+        const t = (wMin - pw) / (w - pw);
+        put(pmx + (mx - pmx) * t, pmy + (my - pmy) * t, wMin, a + da * t);
+        if (w < wMin) end();
+      }
+      a += da;
+      if (w >= wMin) put(mx, my, w, a);
+      pmx = mx; pmy = my; pw = w;
+    }
+    end();
+    if (along) along.total = a;
   }
 
   // Rewind's picked train's line (as the map's two line layers had it: a soft edge 8 px at 0.55 under the line 4.5 px in
   // the accent, round ends; its bends mitred, not rounded: Max, 2026-12-02, "3": "a hair different" accepted), on the
   // screen: two strips, the same corners as the trails' (placeTails), and a half circle at each end.
   const rgbOf = (hex) => { const n = parseInt(String(hex).slice(1), 16); return [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; };
-  function placeTrail(matrix, W, H) {
+  function placeTrail(matrix, W, H, wMin) {
     for (const st of strips) { st.len = 0; st.idxLen = 0; }
     if (!trail?.length) return;
     const m = matrix, look = trailLook(), dpr = map.getCanvas().width / Math.max(1, W);
@@ -226,23 +260,14 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
     strips[1].half = look.width / 2; strips[1].rgb = rgbOf(look.colour); strips[1].opacity = 1;
     for (const line of trail) {
       if (!line || line.length < 2) continue;
-      pt = grow(pt, line.length * 5);
-      let n = 0, behind = false;
-      for (const [lon, lat] of line) {
-        const mx = mercX(lon), my = mercY(lat), w = m[3] * mx + m[7] * my + m[15];
-        if (w <= 0) { behind = true; break; }
-        const x = ((m[0] * mx + m[4] * my + m[12]) / w + 1) / 2 * W, y = (1 - (m[1] * mx + m[5] * my + m[13]) / w) / 2 * H;
-        if (n && Math.abs(pt[(n - 1) * 5] - x) < 0.01 && Math.abs(pt[(n - 1) * 5 + 1] - y) < 0.01) continue;
-        const o = n * 5; pt[o] = x; pt[o + 1] = y; pt[o + 2] = (m[2] * mx + m[6] * my + m[14]) / w; pt[o + 3] = w; n++;
-      }
-      if (behind || n < 2) continue;
-      for (const st of strips) stripInto(st, n, W, H, st.half + 1 / dpr);
+      cutInto(line.length, j => [mercX(line[j][0]), mercY(line[j][1])], wMin, m, W, H,
+        (s, e) => { for (const st of strips) stripInto(st, s, e, W, H, st.half + 1 / dpr); });
     }
   }
-  // One strip of the n points in pt into st: two corners a point, mitred (at most twice out), and a half circle at each end
+  // One strip of pt's points s..e-1 into st: two corners a point, mitred (at most twice out), and a half circle at each end
   // (side 0 at its middle, 1 at its rim: the edge smoothed the same).
-  function stripInto(st, n, W, H, out) {
-    const CAP = 8;
+  function stripInto(st, s, e, W, H, out) {
+    const CAP = 8, n = e - s;
     st.buf = grow(st.buf, st.len + (n * 2 + 2 * (CAP + 2)) * TAIL_FLOATS);
     st.idx = grow(st.idx, st.idxLen + n * 6 + 2 * CAP * 3);
     const push = (x, y, i, side) => {
@@ -252,11 +277,11 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
       return st.len / TAIL_FLOATS - 1;
     };
     let n0x = 0, n0y = 0, nLx = 0, nLy = 0;
-    for (let i = 0; i < n; i++) {
+    for (let i = s; i < e; i++) {
       const o = i * 5, x0 = pt[o], y0 = pt[o + 1];
-      const ia = i > 0 ? i - 1 : i, ib = i < n - 1 ? i + 1 : i;
+      const ia = i > s ? i - 1 : i, ib = i < e - 1 ? i + 1 : i;
       let ax = x0 - pt[ia * 5], ay = y0 - pt[ia * 5 + 1], bx = pt[ib * 5] - x0, by = pt[ib * 5 + 1] - y0;
-      if (i === 0) { ax = bx; ay = by; } else if (i === n - 1) { bx = ax; by = ay; }
+      if (i === s) { ax = bx; ay = by; } else if (i === e - 1) { bx = ax; by = ay; }
       const la = Math.hypot(ax, ay) || 1, lb = Math.hypot(bx, by) || 1;
       const pax = -ay / la, pay = ax / la, pbx = -by / lb, pby = bx / lb;
       let mx = pax + pbx, my = pay + pby;
@@ -265,12 +290,12 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
       const k = out / Math.max(0.5, mx * pax + my * pay);
       const v = push(x0 - mx * k, y0 - my * k, i, -1);
       push(x0 + mx * k, y0 + my * k, i, 1);
-      if (i === 0) { n0x = pax; n0y = pay; }
-      if (i === n - 1) { nLx = pax; nLy = pay; }
-      if (i > 0) { const I = st.idx; I[st.idxLen++] = v - 2; I[st.idxLen++] = v - 1; I[st.idxLen++] = v; I[st.idxLen++] = v - 1; I[st.idxLen++] = v + 1; I[st.idxLen++] = v; }
+      if (i === s) { n0x = pax; n0y = pay; }
+      if (i === e - 1) { nLx = pax; nLy = pay; }
+      if (i > s) { const I = st.idx; I[st.idxLen++] = v - 2; I[st.idxLen++] = v - 1; I[st.idxLen++] = v; I[st.idxLen++] = v - 1; I[st.idxLen++] = v + 1; I[st.idxLen++] = v; }
     }
     // the round ends: from one side round the outside to the other
-    for (const [i, nx, ny, dir] of [[0, n0x, n0y, 1], [n - 1, nLx, nLy, -1]]) {   // (the start's round backwards, the end's forwards)
+    for (const [i, nx, ny, dir] of [[s, n0x, n0y, 1], [e - 1, nLx, nLy, -1]]) {   // (the start's round backwards, the end's forwards)
       const x0 = pt[i * 5], y0 = pt[i * 5 + 1], c = push(x0, y0, i, 0);
       const fx = -ny * dir, fy = nx * dir;   // (outwards along the line)
       let prev = -1;
@@ -285,7 +310,7 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
 
   // The trails' corners for the camera given by matrix: on the screen, each side half the width out from the line (where
   // it bends, along the two pieces' mean, at most twice as far), back into the drawing's space.
-  function placeTails(matrix, W, H, z) {
+  function placeTails(matrix, W, H, z, wMin) {
     tailLen = 0; idxLen = 0;
     if (!tails.length) return;
     const m = matrix;
@@ -301,34 +326,32 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
       const kind = f.properties?.late ?? 'unknown';
       let rgb = colourOf.get(kind);
       if (!rgb) { const n = parseInt(String(tailColour(kind)).slice(1), 16); rgb = [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; colourOf.set(kind, rgb); }
-      // on the screen, with the distance along the line on the map (line-progress); repeats out
-      pt = grow(pt, cs.length * 5);
-      let n = 0, along = 0, px = null, py = null, kLon = null, kLat = null, behind = false;
-      const kx = Math.cos(cs[cs.length - 1][1] * R);
-      for (let j = 0; j < cs.length; j++) {
-        const lon = cs[j][0], lat = cs[j][1];
-        if (kLon !== null && j < cs.length - 1 && Math.abs(lon - kLon) < halfPxDeg && Math.abs(lat - kLat) < halfPxDeg * kx) continue;   // (a degree north is 1/cos(lat) times the pixels of one east)
-        kLon = lon; kLat = lat;
-        const mx = mercX(lon), my = mercY(lat), w = m[3] * mx + m[7] * my + m[15];
-        if (w <= 0) { behind = true; break; }
-        if (px !== null) along += Math.hypot(mx - px, my - py);
-        px = mx; py = my;
-        const x = ((m[0] * mx + m[4] * my + m[12]) / w + 1) / 2 * W, y = (1 - (m[1] * mx + m[5] * my + m[13]) / w) / 2 * H;
-        if (n && Math.abs(pt[(n - 1) * 5] - x) < 0.01 && Math.abs(pt[(n - 1) * 5 + 1] - y) < 0.01) { pt[(n - 1) * 5 + 4] = along; continue; }
-        const o = n * 5;
-        pt[o] = x; pt[o + 1] = y; pt[o + 2] = (m[2] * mx + m[6] * my + m[14]) / w; pt[o + 3] = w; pt[o + 4] = along;
-        n++;
-      }
-      if (behind || n < 2 || !(along > 0)) continue;
+      // on the screen, with the distance along the line on the map (line-progress, of the whole line: the pieces in front
+      // of the camera keep their shade); repeats out
+      let kLon = cs[0][0], kLat = cs[0][1];
+      const kx = Math.cos(cs[cs.length - 1][1] * R), runs = [], along = { total: 0 };
+      // (a degree north is 1/cos(lat) times the pixels of one east)
+      const thin = (j) => { const lon = cs[j][0], lat = cs[j][1];
+        if (Math.abs(lon - kLon) < halfPxDeg && Math.abs(lat - kLat) < halfPxDeg * kx) return true;
+        kLon = lon; kLat = lat; return false; };
+      cutInto(cs.length, j => [mercX(cs[j][0]), mercY(cs[j][1])], wMin, m, W, H, (s, e) => runs.push(s, e), thin, along);
+      if (!runs.length || !(along.total > 0)) continue;
+      for (let r = 0; r < runs.length; r += 2) tailInto(runs[r], runs[r + 1], along.total, rgb, out);
+    }
+  }
+  // One trail's piece in front of the camera, pt's points s..e-1, into the trails' strips.
+  function tailInto(s, e, along, rgb, out) {
+    {
+      const n = e - s;
       tailBuf = grow(tailBuf, tailLen + n * 2 * TAIL_FLOATS);
       idxBuf = grow(idxBuf, idxLen + n * 6);
-      const first = tailLen / TAIL_FLOATS;
-      for (let i = 0; i < n; i++) {
+      const first = tailLen / TAIL_FLOATS - 2 * s;
+      for (let i = s; i < e; i++) {
         const o = i * 5, x0 = pt[o], y0 = pt[o + 1];
         // the pieces' normals before and after the point (the ends: their one piece's)
-        const ia = i > 0 ? i - 1 : i, ib = i < n - 1 ? i + 1 : i;
+        const ia = i > s ? i - 1 : i, ib = i < e - 1 ? i + 1 : i;
         let ax = x0 - pt[ia * 5], ay = y0 - pt[ia * 5 + 1], bx = pt[ib * 5] - x0, by = pt[ib * 5 + 1] - y0;
-        if (i === 0) { ax = bx; ay = by; } else if (i === n - 1) { bx = ax; by = ay; }
+        if (i === s) { ax = bx; ay = by; } else if (i === e - 1) { bx = ax; by = ay; }
         const la = Math.hypot(ax, ay) || 1, lb = Math.hypot(bx, by) || 1;
         const n0x = -ay / la, n0y = ax / la, n1x = -by / lb, n1y = bx / lb;
         let mx = n0x + n1x, my = n0y + n1y;
@@ -340,7 +363,7 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
           tailBuf[tailLen++] = (x / W * 2 - 1) * w; tailBuf[tailLen++] = (1 - y / H * 2) * w; tailBuf[tailLen++] = zz; tailBuf[tailLen++] = w;
           tailBuf[tailLen++] = rgb[0]; tailBuf[tailLen++] = rgb[1]; tailBuf[tailLen++] = rgb[2]; tailBuf[tailLen++] = s * (1 + t);
         }
-        if (i > 0) { const v = first + 2 * i; idxBuf[idxLen++] = v - 2; idxBuf[idxLen++] = v - 1; idxBuf[idxLen++] = v; idxBuf[idxLen++] = v - 1; idxBuf[idxLen++] = v + 1; idxBuf[idxLen++] = v; }
+        if (i > s) { const v = first + 2 * i; idxBuf[idxLen++] = v - 2; idxBuf[idxLen++] = v - 1; idxBuf[idxLen++] = v; idxBuf[idxLen++] = v - 1; idxBuf[idxLen++] = v + 1; idxBuf[idxLen++] = v; }
       }
     }
   }
