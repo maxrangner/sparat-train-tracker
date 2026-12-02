@@ -23,14 +23,14 @@ const MAX_GAP_MS = 10 * 60 * 1000;   // points further apart: the train stands a
 const SNAP_M = 60;
 // Rewind's top speed on the screen (Max, 2026-12-02: "yes"; TODO 86: trains without GPS raced at up to 10,000 km/h, their
 // report times putting two places 5-15 km apart a minute or less apart; the fastest report ever seen is 206 km/h):
-// a piece too fast for it starts earlier from a place the train stood at (it still arrives at its time), else it runs at
-// the top speed and arrives later (paced()); the gentle speed change between pieces keeps under it too (along()).
+// a piece too fast for it starts earlier (paced(): such a report was timed when it reached Trafikverket, late, so the
+// train left the place before earlier than its time says; it still reaches every place at its time, never later); the
+// gentle speed change between pieces keeps under it too (along()).
 const TOP = 210 / 3.6;           // m/s
 const TOP_WAY = 1.3;             // the way along the rails, as long as the straight line times this (it isn't known yet)
-// A piece the train's own reports vouch for is never held back: both points report a speed and the straight line is no
+// A piece the train's own reports vouch for is left as it is: both points report a speed and the straight line is no
 // faster than the higher of them × 1.1 + 10 km/h (a train really at 200 km/h on a straight stretch, by GPS).
 const VOUCH = (kmh, a, b) => Number.isFinite(a.speed) && Number.isFinite(b.speed) && kmh <= Math.max(a.speed, b.speed) * 1.1 + 10;
-const STAND_M = 100;             // a piece shorter than this: the train stood there
 const metres = (a, b) => { const kx = Math.cos(((a.lat + b.lat) / 2) * R); return Math.hypot((b.lon - a.lon) * kx, b.lat - a.lat) * R * 6371000; };
 const bearingOf = (a, b) => (Math.atan2((b.lon - a.lon) * Math.cos(((a.lat + b.lat) / 2) * R), b.lat - a.lat) / R + 360) % 360;
 // The last index i with list[i][key] <= t (-1: none).
@@ -74,23 +74,23 @@ export function createDayTrains({ net = null } = {}) {
   }
 
   // The points as the train is drawn through them (TOP): each a copy whose time may be moved, t0 its report's time.
-  // A piece faster than TOP (by the straight line × TOP_WAY) starts earlier when the piece before it stood (no earlier
-  // than a second after that one's start), else ends later; a point moved later moves the next ones on as far as they
-  // need (each piece at least a second): the delay ends where the train stands long enough.
+  // A piece faster than TOP (by the straight line × TOP_WAY; each piece at least a second) gets its first point moved
+  // earlier, from the last piece back, so a point moved makes the piece before it shorter and that one is looked at
+  // next: the time comes from where the train stood or ran slower before. Points only move earlier: the train reaches
+  // every place at its time or before, never later (until 2026-12-02 evening a point could move later, past the train's
+  // last file, and it left the map before its last place: history-check). Not across a gap with no report (MAX_GAP_MS):
+  // a point stays a second after the one before such a gap.
   function paced(raw) {
     const pts = raw.map(p => ({ ...p, t0: p.time }));
-    for (let i = 0; i + 1 < pts.length; i++) {
+    for (let i = pts.length - 2; i >= 0; i--) {
       const a = pts[i], b = pts[i + 1];
       if (b.t0 - a.t0 > MAX_GAP_MS) continue;
       const d = metres(a, b), need = Math.max(1000, (d * TOP_WAY / TOP) * 1000);
       if (b.time - a.time >= need) continue;
       if (b.time > a.time && VOUCH((d / (b.time - a.time)) * 3600, a, b)) continue;
       const before = pts[i - 1];
-      // (the piece before keeps the time its own few metres need: a report 90 m back, borrowed to a second, made a dash
-      // at 333 km/h)
-      const stood = before ? metres(before, a) : Infinity;
-      if (a.t0 - before?.t0 <= MAX_GAP_MS && stood < STAND_M) a.time = Math.max(before.time + Math.max(1000, (stood * TOP_WAY / TOP) * 1000), b.time - need);
-      if (b.time - a.time < need) b.time = a.time + need;
+      a.time = b.time - need;
+      if (before && a.t0 - before.t0 > MAX_GAP_MS) a.time = Math.max(a.time, before.time + 1000);
     }
     return pts;
   }
@@ -373,6 +373,9 @@ export function createDayTrains({ net = null } = {}) {
     tailOf: (id, T, L, minM = 0, thinDeg = 0) => (trains.has(id) ? tailOf(trains.get(id), T, L, minM, thinDeg) : null),
     // The time of the train's last point at or before T (null: none): its trail up to there changes only when it changes.
     pointBefore(id, T) { const tr = trains.get(id), i = tr ? lastAtOrBefore(tr.points, T, 'time') : -1; return i < 0 ? null : tr.points[i].time; },
+    // The points a train is drawn through ({ time (as drawn, TOP may have moved it), t0 (its report's), lon, lat, ... }),
+    // for the tools (tools/history-check.mjs).
+    pointsOf: id => trains.get(id)?.points ?? [],
     has: slot => slots.has(slot),
     get slots() { return [...slots].sort((a, b) => a - b); },
     get size() { return trains.size; },
