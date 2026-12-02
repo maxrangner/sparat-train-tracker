@@ -1267,7 +1267,28 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   function labelGap() {
     const model = selShown ? selEl.classList.contains('model') : modelsAt(map.getZoom());
     if (model) return { dy: LABEL_DY, dx: SIDE_DX };
-    return selShown ? { dy: selEl.offsetHeight / 2 + 8, dx: selEl.offsetWidth / 2 + 8 } : { dy: 19, dx: 19 };
+    if (!selShown) return { dy: 19, dx: 19 };
+    const [w, h] = selElSize();
+    return { dy: h / 2 + 8, dx: w / 2 + 8 };
+  }
+  // (the marker's and the label's sizes read once per look, not in every frame: each read made the page lay itself out
+  // again after the frame's moves, twice a frame; 2026-12-02. The marker's box by its class and ring size, its box on the
+  // screen also by the camera's tilt and turn (it lies on the map); the label's by its words and side, and a watcher for
+  // anything else (the font coming, the text size))
+  let selElKey = null, selElDims = null, selRectKey = null, selRectDims = null, selLabelDims = null;
+  const selElSize = () => {
+    const key = `${selEl.className}|${selEl.style.width}|${selEl.style.height}`;
+    if (key !== selElKey) { selElKey = key; selElDims = [selEl.offsetWidth, selEl.offsetHeight]; }
+    return selElDims;
+  };
+  const selRectSize = () => {
+    const key = `${selEl.className}|${selEl.style.width}|${selEl.style.height}|${map.getPitch()}|${map.getBearing()}`;
+    if (key !== selRectKey) { selRectKey = key; const r = selEl.getBoundingClientRect(); selRectDims = [r.width, r.height]; }
+    return selRectDims;
+  };
+  const selLabelSize = () => (selLabelDims ??= [selLabel.offsetWidth, selLabel.offsetHeight]);
+  if (typeof ResizeObserver === 'function') {
+    new ResizeObserver(() => { selLabelDims = null; selElKey = null; selRectKey = null; }).observe(selLabel);
   }
   // e: the map's 'move' event. That call comes before the station names are placed for the new view (after the map
   // draws), so there the label only moves with its train and keeps its side; the frame's own call chooses it (2026-12-01:
@@ -1275,8 +1296,8 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   // 0.2 s later; Max's pick A; tools/label-side-check.mjs).
   function holdLabel(e) {
     if (!selShown) return;
-    const w = selLabel.offsetWidth, h = selLabel.offsetHeight;
-    if (!w) return;
+    const [w, h] = selLabelSize();
+    if (!w) { selLabelDims = null; return; }
     if (selBg.parentNode !== selLabel) selLabel.prepend(selBg);
     const p = map.project(selMarker.getLngLat());   // where the map puts the marker's middle
     const { dy, dx } = labelGap(), was = selHold.side;
@@ -1284,6 +1305,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     if (selHold.side !== was) {
       selLabel.classList.remove(was);
       if (selHold.side !== 'down') selLabel.classList.add(selHold.side);
+      selLabelDims = null;
     }
     // The outline drawn round the label, its ring 2 px out from it as before (the path 1 px out, its stroke 2 px).
     // (no pointer while it glides round its train: it pointed the new way from the old place)
@@ -1659,7 +1681,8 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     }
     parted = partedNow;
     // (a label on its way round its train, or a name round its station: drawn again next frame, the map otherwise still)
-    if (glidingNow || namesGliding) map.triggerRepaint();
+    // (gliding: placed again at the page's frame's end, drawTrains; until 2026-12-02 the map was drawn again for it)
+    if (glidingNow || namesGliding) labelsSettling = true;
     // A bubble that goes fades out (round 4; it fades in by CSS), then is removed.
     for (const [key, n] of nearEls) if (!keep.has(key)) { n.el.classList.add('out'); setTimeout(() => n.el.remove(), 160); nearEls.delete(key); nearSince.delete(key); }
     if (partedAt.size > 400) for (const [key, w] of partedAt) if (now - w.since > LABEL_STAY_MS) partedAt.delete(key);
@@ -2630,7 +2653,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       // Moved only when the train moved (the map moves it with the camera itself).
       const ll = selMarker.getLngLat();
       if (!selShown || ll.lng !== place.lon || ll.lat !== place.lat) selMarker.setLngLat([place.lon, place.lat]);
-      if (!selShown) { selMarker.addTo(map); selShown = true; map.getCanvasContainer().appendChild(selLabel); selLabel.hidden = false; selHold.held = null; selHold.g = null; map.on('move', holdLabel); }
+      if (!selShown) { selMarker.addTo(map); selShown = true; map.getCanvasContainer().appendChild(selLabel); selLabel.hidden = false; selLabelDims = null; selHold.held = null; selHold.g = null; map.on('move', holdLabel); }
       // The same bubble as the others (company small above, the number, the minutes in their colour), ringed in the accent.
       const company = props.company && map.getZoom() >= modelZoom() ? props.company : '';
       const text = `${company}|${props.label}`;
@@ -2638,6 +2661,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
         selText = text;
         const { number, minutes, rest } = splitLabel(props.label);
         const el = (tag, cls, txt) => Object.assign(document.createElement(tag), { className: cls, textContent: txt });
+        selLabelDims = null;   // (its words changed: measured again)
         selLabel.replaceChildren(selBg, ...(company ? [el('span', 'co', company)] : []), el('b', '', number),
           ...(minutes === null ? [] : [el('span', `m ${lateClass(minutes)}`, minutesText(minutes))]), ...(rest ? [rest] : []));
       }
@@ -2648,7 +2672,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       selLate = props.late;
       // (a picked train held where it isn't running, Rewind: no model is drawn there, so its symbol and ring at every zoom)
       const cls =`sel-train late-${props.stale ? 'stale' : props.late}${modelsAt(map.getZoom()) && !props.held ? ' model' : ''}${tri ? ' tri' : ''} drop`;
-      if (cls !== selClass) { selEl.className = selClass = cls; selLabel.classList.toggle('stale', Boolean(props.stale)); }
+      if (cls !== selClass) { selEl.className = selClass = cls; selLabel.classList.toggle('stale', Boolean(props.stale)); selLabelDims = null; }
       // The triangle turned the way the train goes (the marker lies on the map and turns with it).
       const turn = tri ? `rotate(${(place.bearing ?? 0).toFixed(1)}deg)` : '';
       if (selDot.style.transform !== turn) selDot.style.transform = turn;
@@ -2722,7 +2746,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     labelAt(hold, lon, lat, w, h, ring = true, lookSide = true) {
       const p = map.project([lon, lat]);
       let { dy, dx } = labelGap();
-      if (ring && selShown) { const r = selEl.getBoundingClientRect(); dy = Math.max(dy, r.height / 2 + 6); dx = Math.max(dx, r.width / 2 + 6); }
+      if (ring && selShown) { const [rw, rh] = selRectSize(); dy = Math.max(dy, rh / 2 + 6); dx = Math.max(dx, rw / 2 + 6); }
       return placeBy(hold, p, w, h, dy, dx, true, lookSide);
     },
     // Rewind: the picked train's trip so far (src/day-view.js trail): lines [[lon, lat], ...] in the accent with a soft
