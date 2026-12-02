@@ -167,15 +167,17 @@
       transition: opacity .18s, visibility 0s .18s; }
     .day-open.day-aside:not(.sheet-high) #sheet { border-top-left-radius: var(--radius); border-top-right-radius: var(--radius); box-shadow: 0 -4px 24px rgba(0, 0, 0, 0.14); }
     .day-bare:not(.sheet-high) #chips { transform: translateY(calc(-1 * var(--day-h, 0px))); }
-    :is(.day-compact, .day-bare) .maplibregl-map .maplibregl-ctrl-bottom-right { bottom: calc(var(--day-h, 0px) + env(safe-area-inset-bottom, 0px)); }
-    :is(.day-compact, .day-bare) .scale { bottom: calc(var(--day-h, 0px) + 74px + env(safe-area-inset-bottom, 0px)); }
-    :is(.day-compact, .day-bare) #credit { bottom: calc(var(--day-h, 0px) + 10px + env(safe-area-inset-bottom, 0px)); }
+    /* (no safe area added here: --day-h is the bar's whole height, its bottom padding with the safe area in it; added
+       again, an iPhone's buttons stood 34 px over the bar; TODO 88, docs/perf-1201/inset-probe.mjs) */
+    :is(.day-compact, .day-bare) .maplibregl-map .maplibregl-ctrl-bottom-right { bottom: var(--day-h, 0px); }
+    :is(.day-compact, .day-bare) .scale { bottom: calc(var(--day-h, 0px) + 74px); }
+    :is(.day-compact, .day-bare) #credit { bottom: calc(var(--day-h, 0px) + 10px); }
     /* (bare: the chips stand on the bar, so the map's buttons, the scale and the credit stand on the chips, as at Home
        without Rewind: the 3D button hid behind Statistik's end; Max's question 6 of 2026-11-29. --chips-h: the row and
        the 10 px under it, 0 while it is hidden, src/start-chips.js) */
-    .day-bare:not(.day-compact) .maplibregl-map .maplibregl-ctrl-bottom-right { bottom: calc(var(--day-h, 0px) + var(--chips-h, 0px) + env(safe-area-inset-bottom, 0px)); }
-    .day-bare:not(.day-compact) .scale { bottom: calc(var(--day-h, 0px) + var(--chips-h, 0px) + 74px + env(safe-area-inset-bottom, 0px)); }
-    .day-bare:not(.day-compact) #credit { bottom: calc(var(--day-h, 0px) + var(--chips-h, 0px) + 10px + env(safe-area-inset-bottom, 0px)); }
+    .day-bare:not(.day-compact) .maplibregl-map .maplibregl-ctrl-bottom-right { bottom: calc(var(--day-h, 0px) + var(--chips-h, 0px)); }
+    .day-bare:not(.day-compact) .scale { bottom: calc(var(--day-h, 0px) + var(--chips-h, 0px) + 74px); }
+    .day-bare:not(.day-compact) #credit { bottom: calc(var(--day-h, 0px) + var(--chips-h, 0px) + 10px); }
     /* (the filter's pill above the bar over the sheet; bare, on the chips over the bar, or on the bar alone while it
        plays compact, the chips gone. A computer: under the sheet as ever, the bar is in it) */
     .day-open:not(.sheet-high) #line { bottom: calc(var(--sheet-shown, 80px) + var(--day-h, 0px) + 10px + var(--chips-h, 0px)); }
