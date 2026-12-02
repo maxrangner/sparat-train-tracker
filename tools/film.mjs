@@ -29,7 +29,8 @@ const emptyMap = p => p.evaluate(() => {
   const s = document.getElementById('sheet').getBoundingClientRect();
   for (const [x, y] of [[innerWidth - 160, 140], [innerWidth - 260, 220], [innerWidth / 2, 120], [innerWidth - 120, s.top - 60]]) {
     if (x > s.left && x < s.right && y > s.top && y < s.bottom) continue;
-    if (document.elementFromPoint(x, y)?.tagName === 'CANVAS' && !window.__map.queryRenderedFeatures([[x - 20, y - 20], [x + 20, y + 20]]).some(f => f.layer.type === 'symbol' || /train|station/.test(f.layer.id))) return { x, y };
+    const pageWords = [...document.querySelectorAll('.station-name, .past-label, .near-label')].some((e) => { const r = e.getBoundingClientRect(); return r.right > x - 20 && r.left < x + 20 && r.bottom > y - 20 && r.top < y + 20; });   // (the page's names and labels, 2026-12-02)
+    if (!pageWords && document.elementFromPoint(x, y)?.tagName === 'CANVAS' && !window.__map.queryRenderedFeatures([[x - 20, y - 20], [x + 20, y + 20]]).some(f => f.layer.type === 'symbol' || /train|station/.test(f.layer.id))) return { x, y };
   }
   return null;
 });

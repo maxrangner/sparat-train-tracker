@@ -300,17 +300,19 @@ try {
     await page.evaluate(z => window.__map.jumpTo({ center: [18.0, 59.35], zoom: z }), zoom);
     await sleep(2500);
     const bottom = await freeBottom(page);
-    const found = await page.evaluate(b => window.__map.queryRenderedFeatures({ layers: ['train-labels'] })
-      .filter(f => f.properties.point_count).map(f => ({ n: f.properties.point_count, q: window.__map.project(f.geometry.coordinates) }))
-      .filter(g => g.q.x > 40 && g.q.x < innerWidth - 40 && g.q.y > 90 && g.q.y < b - 20).slice(0, 3), bottom);
+    // (the labels further out are the page's since 2026-12-02, live too: "N trains" elements, tapped where they stand)
+    const groupLabels = () => [...document.querySelectorAll('.past-label.group')].map((e) => { const r = e.getBoundingClientRect(), m = document.querySelector('#map').getBoundingClientRect();
+      return { n: parseInt(e.textContent, 10), q: { x: (r.left + r.right) / 2 - m.left, y: (r.top + r.bottom) / 2 - m.top } }; });
+    const found = await page.evaluate((b, src) => (0, eval)(src)()
+      .filter(g => g.q.x > 40 && g.q.x < innerWidth - 40 && g.q.y > 90 && g.q.y < b - 20).slice(0, 3), bottom, `(${groupLabels})`);
     for (const g of found) {
       let rows = null, nAt = g.n, nAfter = g.n;
       // (the group's count read at the tap and again after it: the fetcher's batches regroup trains every few seconds,
       // and one read before toRest saw "2 trains" where the tap then listed 3; round check 2026-11-26)
-      const countNear = q => page.evaluate((p) => { const f = window.__map.queryRenderedFeatures({ layers: ['train-labels'] }).filter(x => x.properties.point_count)
-        .map(x => ({ n: x.properties.point_count, d: Math.hypot(window.__map.project(x.geometry.coordinates).x - p.x, window.__map.project(x.geometry.coordinates).y - p.y) }))
-        .sort((a, b) => a.d - b.d)[0]; return f && f.d < 30 ? f.n : null; }, q);
-      for (const dy of [15, 18, -15, 0]) {   // the label is under its point, or moved above it
+      const countNear = q => page.evaluate((p, src) => { const f = (0, eval)(src)()
+        .map(x => ({ n: x.n, d: Math.hypot(x.q.x - p.x, x.q.y - p.y) }))
+        .sort((a, b) => a.d - b.d)[0]; return f && f.d < 30 ? f.n : null; }, q, `(${groupLabels})`);
+      for (const dy of [0]) {   // (the label itself)
         await toRest(page);
         nAt = (await countNear(g.q)) ?? g.n;
         await page.evaluate((x, y) => { const m = window.__map; m.fire('click', { point: { x, y }, lngLat: m.unproject([x, y]), originalEvent: new MouseEvent('click') }); }, g.q.x, g.q.y + dy);

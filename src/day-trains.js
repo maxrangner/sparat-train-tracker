@@ -243,7 +243,7 @@ export function createDayTrains({ net = null } = {}) {
     // only the two ends change from frame to frame, and at ×600 a trail reaches 40 minutes back over many pieces)
     if (tr.tailPieces?.pts !== pts) tr.tailPieces = { pts, m: new Map() };
     const kept = tr.tailPieces.m;
-    if (kept.size > 400) for (const k of kept.keys()) if (k <= i || k >= end) kept.delete(k);   // (a whole day kept: only those in use)
+    if (kept.size > end - i + 32) for (const k of kept.keys()) if (k <= i || k >= end) kept.delete(k);   // (only those in use and a few more: a whole day's play kept them all; the review of 2026-12-02)
     for (let k = i + 1; k < end; k++) {
       let nums = kept.get(k);
       if (!nums) { const got = []; if (piece(k, 0, 1, (lon, lat) => got.push(lon, lat))) kept.set(k, got); nums = got; }

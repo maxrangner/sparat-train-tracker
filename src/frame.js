@@ -80,7 +80,10 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
     const moved = T !== dayDrawn, followed = moved && view.picked && map.following;
     // (paused, trails drawing back: as often as when it moves, so they draw back smoothly; src/day-view.js tailMs)
     const every = Math.max(1, Math.round(DAY_MOVED_MS / framePeriod));
-    if (moved || view.tailsFading ? followed || frameNo - drawnFrame >= every : ts - lastDraw >= Math.max(DAY_STILL_MS, map.trainsEvery())) {
+    // (paused, close in, the camera moving: in every frame too, so a pan shows the models at once; only those near the view
+    // are worked out since 2026-12-02, src/day-trains.js farOff; the review of 2026-12-02)
+    const panClose = !moved && map.moving && map.modelsShown;
+    if (moved || view.tailsFading || panClose ? followed || panClose || frameNo - drawnFrame >= every : ts - lastDraw >= Math.max(DAY_STILL_MS, map.trainsEvery())) {
       lastDraw = ts; drawnFrame = frameNo;
       dayDrawn = T;
       const near = map.nearView(), sun = settings.dayNight ? sunFor(T) : null, features = [];

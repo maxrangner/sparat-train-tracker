@@ -495,6 +495,7 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
     set(f) { features = f; },
     setTails(lines) { tails = lines ?? []; },
     setTrail(lines) { trail = lines?.length ? lines : null; },
+    tails: () => tails,
     trail: () => trail,
     hasTails: () => tails.length > 0,
     features: () => features,

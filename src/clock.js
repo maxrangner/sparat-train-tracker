@@ -16,10 +16,12 @@ const SWEDEN = 'Europe/Stockholm';
 const hhmmFmt = new Intl.DateTimeFormat('sv-SE', { hour: '2-digit', minute: '2-digit', timeZone: SWEDEN });
 const hhmmssFmt = new Intl.DateTimeFormat('sv-SE', { hour: 'numeric', minute: 'numeric', second: 'numeric', timeZone: SWEDEN });
 const dayFmt = new Intl.DateTimeFormat('sv-SE', { timeZone: SWEDEN });
-export const hhmm = t => hhmmFmt.format(t);
-export const hhmmss = t => hhmmssFmt.format(t);
+// (a time that isn't one gives 'Invalid Date' as toLocaleTimeString did, not an error; the review of 2026-12-02)
+const fmtOf = f => (t) => { const d = new Date(t); return Number.isNaN(d.getTime()) ? 'Invalid Date' : f.format(d); };
+export const hhmm = fmtOf(hhmmFmt);
+export const hhmmss = fmtOf(hhmmssFmt);
 // The Swedish day of moment t, as YYYY-MM-DD (the day a train number is looked up for).
-export const swedishDay = t => dayFmt.format(t);
+export const swedishDay = fmtOf(dayFmt);
 // Date passes (TODO 62, 2026-11-22): one copy of each, right on the 23- and 25-hour days and whatever the computer's
 // own time zone (the Linux PC's, a phone abroad).
 // Swedish midnight of moment t (ms). Swedish time is UTC+1 or +2, and the clock never changes at midnight.

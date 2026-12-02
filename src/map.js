@@ -540,8 +540,9 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     window.__dots = dotLayer;   // (the tools: what the drops hold, features(), and what is sent, set)
     // (tools/day-check.mjs asks the map's 'day-trail' source for the picked train's line: answered from the layer)
     const source = map.getSource.bind(map);
-    map.getSource = (id) => (id !== 'day-trail' ? source(id) : { serialize: () => ({ data: trailNow?.length
-      ? { type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: trailNow } } : empty() }) });
+    map.getSource = (id) => (id === 'day-tails' ? (dotLayer.tails().length ? { serialize: () => ({ data: { type: 'FeatureCollection', features: dotLayer.tails() } }) } : undefined)
+      : id !== 'day-trail' ? source(id) : { serialize: () => ({ data: trailNow?.length
+        ? { type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: trailNow } } : empty() }) });
     const ask = map.queryRenderedFeatures.bind(map), ours = ['train-dots', 'train-triangles'];
     map.queryRenderedFeatures = (a, b) => {
       const geo = Array.isArray(a) || (a && typeof a.x === 'number') ? a : undefined, opts = (geo === undefined ? a : b) ?? {};
@@ -1030,6 +1031,11 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       for (const n of nearEls.values()) {
         if (n.ids.length > 1 && n.ids.includes(id)) return n.ids.map(i => nearProps.get(i)).filter(Boolean);
       }
+      // (the page's labels further out, live too since 2026-12-02: a drop in a "3 trains" label lists the group; the
+      // review of 2026-12-02)
+      for (const n of pastEls.values()) {
+        if (n.ids?.length > 1 && n.ids.includes(id)) return n.ids.map(i => nearProps.get(i)).filter(Boolean);
+      }
       if (!map.getLayer('train-labels') || map.getLayoutProperty('train-labels', 'visibility') === 'none') return null;
       const r = LABEL_GROUP_PX * 3;
       const groups = map.queryRenderedFeatures([[pt.x - r, pt.y - r], [pt.x + r, pt.y + r]], { layers: ['train-labels'] })
@@ -1091,6 +1097,18 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     map.on('render', placeNearLabels);
     map.on('render', placePastLabels);
     map.on('zoom', groupsAtZoom);   // (the labels' groups held back further out: src setTrains)
+    // (the drawing context lost and back, or the map's workers restarted: MapLibre rebuilds the style from a snapshot that
+    // can't hold the page's own layers (the drops, the 3D trains): added again in their places once it is in; the review
+    // of 2026-12-02. Before, the drops were a map source and came back with it; the 3D trains never did)
+    map.on('webglcontextrestored', () => {
+      const again = () => {
+        if (!map.getLayer('train-dots')) map.addLayer(dotLayer, map.getLayer('trains-3d') ? 'trains-3d' : map.getLayer('train-labels') ? 'train-labels' : undefined);
+        if (createTrainLayer && !map.getLayer('trains-3d')) add3d();
+        dotsHeld = null;
+        map.triggerRepaint();
+      };
+      if (map.isStyleLoaded()) again(); else map.once('style.load', again);
+    });
     map.on('render', () => { mapDraws++; });
     // A mouse over a train's drop shows its label (Max, 2026-11-25: "Hovering over a drop or train should show it's
     // label"): where the map leaves labels out (further out, or overlapping) and close in alike; the selected train has
@@ -1252,7 +1270,10 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     const { clientWidth: W, clientHeight: H } = box;
     const fits = (s, b) => !onScreen || (s === 'down' || s === 'up' ? b.t >= 4 && b.b <= H - 4 : b.l >= 4 && b.r <= W - 4 && b.t >= 4 && b.b <= H - 4);
     const free = s => { const b = selBox(s, p, w, h, dy, dx); return fits(s, b) && selSideFree(b); };
-    if (!hold.held || (lookSide && now - hold.sideAt > SEL_SIDE_MS)) {
+    // (the page's station names placed for this very camera first: just after a jump they still stand where the last
+    // view had them, and a label looking for a free side hopped round its train; since 2026-12-02 they are the page's
+    // from zoom 11, label-side-check)
+    if (!hold.held || (lookSide && namesCurrent() && now - hold.sideAt > SEL_SIDE_MS)) {
       hold.sideAt = now;
       let side = hold.side;
       if (!free(side)) side = SIDES.find(free) ?? 'down';
@@ -1398,6 +1419,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       settings.nameSide, settings.pillSide];
     if (namesFor && !namesGliding && key.every((v, i) => v === namesFor[i])) return;
     namesFor = key;
+    namesCam = camNow();
     const now = performance.now();
     let still = true;
     const placed = [], keep = new Set(), onRoute = new Set(routeSigs), smallNow = map.getZoom() < SMALL_UNTIL;
@@ -1460,6 +1482,9 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   const LABEL_DY = 16;   // the bubble's top (its pointer's tip) below the train's point
   // A bubble never covers a station's name (they are placed first: placeStationNames; the Soft look, 2026-11-15).
   let nameBoxes = [];
+  let namesCam = null;   // the camera the page's names were last placed for
+  const camNow = () => { const c = map.getCenter(); return `${c.lng},${c.lat},${map.getZoom()},${map.getBearing()},${map.getPitch()}`; };
+  const namesCurrent = () => !nameEls.size || namesCam === camNow();
   // Where a bubble goes: under its train, else above it, else beside it (right, then left), its pointer towards the
   // train; never pushed further away (Max, 2026-11-15: bubbles pushed down past a name ended up far from their
   // trains). Where every place is taken: the one covering the least, the name still on top. A bubble keeps its place
@@ -1827,8 +1852,11 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       let n = pastEls.get(L.key);
       if (!n) { n = { el: document.createElement('div'), text: null }; pastBox.appendChild(n.el); pastEls.set(L.key, n); }
       n.ids = L.ids;
-      if (n.text !== L.text) {
-        n.text = L.text;
+      // (by its look, not only its words: a train going grey keeps its words, and colour-blind mode changes the colours;
+      // the review of 2026-12-02)
+      const look = L.one ? `${L.text}|${L.pr.stale}|${L.pr.late}|${dark}|${settings.colourBlind}` : L.text;
+      if (n.text !== look) {
+        n.text = look;
         if (L.one) {
           const pr = L.pr, T = tagSet(dark, settings.colourBlind), colour = (T[pr.late] ?? T.unknown)[1];
           n.el.className = `past-label${pr.stale === true || pr.stale === 'true' ? ' stale' : ''}`;
@@ -2561,7 +2589,10 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
           if (document.hidden || !isReady || !map.getLayer('path-abroad')) return;
           // (only while the leg is on the screen: each step lays it out again and draws the whole map; 2026-12-02)
           const b = map.getBounds(), pad = (b.getEast() - b.getWest()) * 0.05;
-          if (!shown.some(l => l.coords.some(([lo, la]) => lo > b.getWest() - pad && lo < b.getEast() + pad && la > b.getSouth() - pad && la < b.getNorth() + pad))) return;
+          // (by the leg's box: zoomed in on its middle neither end is on the screen; the review of 2026-12-02)
+          const onScreen = l => { const lo = l.coords.map(c => c[0]), la = l.coords.map(c => c[1]);
+            return Math.max(...lo) > b.getWest() - pad && Math.min(...lo) < b.getEast() + pad && Math.max(...la) > b.getSouth() - pad && Math.min(...la) < b.getNorth() + pad; };
+          if (!shown.some(onScreen)) return;
           marchStep = (marchStep + 1) % MARCH.length;
           map.setPaintProperty('path-abroad', 'line-dasharray', MARCH[marchStep]);
         }, 100);

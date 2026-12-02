@@ -44,6 +44,8 @@ try {
       for (let y = 110; y < yMax; y += 21) for (let x = wide ? 480 : 30; x < innerWidth - 90; x += 27) {
         const f = m.queryRenderedFeatures([[x - 40, y - 40], [x + 40, y + 40]]).filter(g => /train|station|disruption/.test(g.layer.id));
         if (f.length) continue;
+        // (the page's station names (from zoom 11 since 2026-12-02) and train labels: page elements the map doesn't know)
+        if ([...document.querySelectorAll('.station-name, .past-label, .near-label')].some((e) => { const r = e.getBoundingClientRect(); return r.right > x - 40 && r.left < x + 40 && r.bottom > y - 40 && r.top < y + 40; })) continue;
         const ok = [[0, 0], [-30, -30], [30, 30], [-30, 30], [30, -30]].every(([dx, dy]) => document.elementFromPoint(x + dx, y + dy)?.tagName === 'CANVAS');
         if (ok) return { x, y };
       }
