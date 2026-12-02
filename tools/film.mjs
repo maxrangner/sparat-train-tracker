@@ -249,6 +249,10 @@ const SCENES = [
   { name: 'drops rewind far pan', files: true, setup: async (p) => { await dayBack(p); await speedTo(p, 2);
     await p.evaluate(() => window.__map.jumpTo({ center: [16, 59], zoom: 6.3, pitch: 0, bearing: 0 })); await sleep(2500); await playClick(p); await sleep(800); p.__q = await emptyMap(p); },
     act: async (p) => { if (p.__q) await fingerDrag(p, p.__q, { x: p.__q.x - 90, y: p.__q.y + 50 }); }, ms: 1600, frames: 60 },
+  // (live at middle zoom, the train numbers the page's since 2026-12-02 (Max: "1"): a finger's pan; every number stays
+  // under its drop and none blinks)
+  { name: 'labels live pan', setup: async (p) => { await p.evaluate(() => window.__map.jumpTo({ center: [17.95, 59.37], zoom: 9.5, pitch: 0, bearing: 0 })); await sleep(3000); p.__q = await emptyMap(p); },
+    act: async (p) => { if (p.__q) await fingerDrag(p, p.__q, { x: p.__q.x - 80, y: p.__q.y + 60 }); }, ms: 1600, frames: 60 },
   // (live, tilted and turning: the drops lying flat on the map, turned with it, the nearer ones larger)
   { name: 'drops live tilted turn', setup: async (p) => { await p.evaluate(() => window.__map.jumpTo({ center: [17.95, 59.37], zoom: 10, pitch: 55, bearing: 20 })); await sleep(2500); },
     act: p => p.evaluate(() => window.__map.easeTo({ bearing: 60, duration: 1200 })), ms: 1500, frames: 60 },
