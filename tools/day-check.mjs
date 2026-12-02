@@ -817,6 +817,44 @@ try {
     await page.evaluate(() => window.__day.live()); await sleep(800);
   }
 
+  // ---- Rewind's labels further out, the page's own (Max, 2026-12-02: "all the labels är suuuuper stuttery"; "DO it
+  // correctly"): playing ×60 over Stockholm at zoom 11, every frame: the map's own labels hidden, each label on its dot
+  // as the map drew it (within a pixel), and none in the middle of the screen gone within 100 ms of coming (the map's
+  // labels trailed their trains by 52 px and, sent more often, blinked: a label for a frame). ----
+  {
+    await page.evaluate(t => window.__day.seek(t), pick.p.time);
+    await page.evaluate(() => window.__map.jumpTo({ center: [18.06, 59.33], zoom: 11, pitch: 0, bearing: 0 }));
+    await page.evaluate(() => { const el = document.querySelector('#day .day-speed'); el.value = '2'; el.dispatchEvent(new Event('input', { bubbles: true })); if (!window.__day.rate) window.__day.play(); });   // (×60)
+    await sleep(1500);
+    const r = await page.evaluate(() => new Promise((done) => {
+      const t0 = performance.now(), off = [], since = new Map(), short = [];
+      let frames = 0;
+      const f = () => {
+        frames++;
+        const m = window.__map, c = m.getCanvas().getBoundingClientRect(), now = performance.now();
+        const dots = m.queryRenderedFeatures({ layers: ['train-dots'] }).map(o => m.project(o.geometry.coordinates));
+        const seen = new Set(document.querySelectorAll('.past-label'));
+        for (const el of seen) {
+          if (!since.has(el)) since.set(el, now);
+          if (el.classList.contains('group')) continue;
+          const b = el.getBoundingClientRect(), x = b.left + b.width / 2 - c.left, y = b.top - c.top - 11;
+          off.push(Math.min(...dots.map(q => Math.hypot(q.x - x, q.y - y))));
+        }
+        for (const [el, t] of since) if (!seen.has(el)) {
+          since.delete(el);
+          if (now - t < 100 && el.isConnected === false) short.push(Math.round(now - t));
+        }
+        if (now - t0 < 3000) requestAnimationFrame(f);
+        else done({ frames, off: off.sort((a, b) => a - b), short, shown: seen.size, mapLabels: m.getLayoutProperty('train-labels', 'visibility') });
+      };
+      requestAnimationFrame(f);
+    }));
+    await page.evaluate(() => { if (window.__day.rate) window.__day.play(); });   // (paused)
+    const worst = r.off.length ? r.off[Math.floor(r.off.length * 0.99)] : null;
+    expect(r.mapLabels === 'none', `Rewind ×60, zoom 11: the map's own labels ${r.mapLabels} (none wanted: the page draws them)`);
+    expect(r.off.length > 20 && worst <= 1, `Rewind ×60, zoom 11: a label from its dot ${worst?.toFixed(2)} px (99 %; ${r.off.length} label-frames in ${r.frames} frames; want 1 or less)`);
+    expect(r.short.length <= 2, `Rewind ×60, zoom 11: ${r.short.length} labels gone within 100 ms of coming (${r.short.join(', ')} ms; at the screen's edge or a trip's end at most 2)`);
+  }
   // ---- The bubble keeps its side in the map's 'move' call (2026-12-02, the live label's hop of 2026-12-01 in Rewind;
   // Max: "Fix all"): as tools/label-side-check.mjs, the camera let go of the train (dragged off the screen; Rewind keeps
   // it picked) and put back, then the page held past the bubble's 200 ms look and moved in one jump so the bubble's place
