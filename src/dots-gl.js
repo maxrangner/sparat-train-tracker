@@ -65,16 +65,17 @@ void main() { color = texture(u_tex, v_tex) * v_alpha; }`;
 const TAIL_VERTEX = `#version 300 es
 in vec4 a_pos; in vec4 a_colour;
 out vec3 v_rgb; out float v_along; out float v_side;
-void main() { gl_Position = a_pos; v_rgb = a_colour.rgb; v_along = abs(a_colour.a) - 1.0; v_side = sign(a_colour.a); }`;
+uniform float u_flat;
+void main() { gl_Position = a_pos; v_rgb = a_colour.rgb; v_along = u_flat > 0.5 ? 1.0 : abs(a_colour.a) - 1.0; v_side = u_flat > 0.5 ? a_colour.a : sign(a_colour.a); }`;
 const TAIL_FRAGMENT = `#version 300 es
 precision mediump float;
-uniform float u_half; uniform float u_px;
+uniform float u_half; uniform float u_px; uniform float u_opacity;
 in vec3 v_rgb; in float v_along; in float v_side;
 out vec4 color;
 void main() {
   float a = v_along < 0.5 ? v_along * 0.9 : 0.45 + (v_along - 0.5) * 1.1;
   float edge = clamp((u_half - abs(v_side) * (u_half + u_px)) / u_px + 0.5, 0.0, 1.0);
-  color = vec4(v_rgb, 1.0) * a * edge;
+  color = vec4(v_rgb, 1.0) * a * edge * u_opacity;
 }`;
 const TAIL_FLOATS = 8;
 
@@ -83,10 +84,14 @@ const mercY = lat => (1 - Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360)
 const R = Math.PI / 180;
 
 export function createDotLayer({ pictures, hidden = () => false, off = () => false, light = () => false, onLost = null, size = () => 1,
-  tailColour = () => '#888888', tailWidth = () => 3 }) {
+  tailColour = () => '#888888', tailWidth = () => 3, trailLook = () => ({ edge: '#ffffff', edgeOpacity: 0.55, edgeWidth: 8, colour: '#3399ff', width: 4.5 }) }) {
   let map = null;
   let features = [];
   let tails = [];             // Rewind's trails (setTails)
+  let trail = null;           // Rewind's picked train's line (setTrail): [[[lon, lat], ...], ...]
+  // its two strips (the soft edge, the line), each { buf, len, idx, idxLen, half }, as last placed
+  const strips = [{ buf: new Float32Array(TAIL_FLOATS * 1024), len: 0, idx: new Uint32Array(6 * 1024), idxLen: 0, half: 4 },
+    { buf: new Float32Array(TAIL_FLOATS * 1024), len: 0, idx: new Uint32Array(6 * 1024), idxLen: 0, half: 2.25 }];
   let tailHalf = 1.5;         // their half width as last placed
   let pictureVersion = 0;
   let last = null;            // the map's last frame: { matrix, key, own }
@@ -129,7 +134,8 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
     gl.attachShader(tp, shader(gl.FRAGMENT_SHADER, TAIL_FRAGMENT));
     gl.linkProgram(tp);
     r.tail = { program: tp, pos: gl.getAttribLocation(tp, 'a_pos'), colour: gl.getAttribLocation(tp, 'a_colour'),
-      half: gl.getUniformLocation(tp, 'u_half'), px: gl.getUniformLocation(tp, 'u_px'), vao: gl.createVertexArray(), data: gl.createBuffer(), index: gl.createBuffer() };
+      half: gl.getUniformLocation(tp, 'u_half'), px: gl.getUniformLocation(tp, 'u_px'), flat: gl.getUniformLocation(tp, 'u_flat'), opacity: gl.getUniformLocation(tp, 'u_opacity'),
+      vao: gl.createVertexArray(), data: gl.createBuffer(), index: gl.createBuffer() };
     gl.bindVertexArray(r.tail.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, r.tail.data);
     gl.enableVertexAttribArray(r.tail.pos);
@@ -205,6 +211,76 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
     }
     order.sort((a, b) => a.y - b.y);   // (the lower on the screen over the higher, as the map's symbols)
     placeTails(matrix, W, H, z);
+    placeTrail(matrix, W, H);
+  }
+
+  // Rewind's picked train's line (as the map's two line layers had it: a soft edge 8 px at 0.55 under the line 4.5 px in
+  // the accent, round ends; its bends mitred, not rounded: Max, 2026-12-02, "3": "a hair different" accepted), on the
+  // screen: two strips, the same corners as the trails' (placeTails), and a half circle at each end.
+  const rgbOf = (hex) => { const n = parseInt(String(hex).slice(1), 16); return [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; };
+  function placeTrail(matrix, W, H) {
+    for (const st of strips) { st.len = 0; st.idxLen = 0; }
+    if (!trail?.length) return;
+    const m = matrix, look = trailLook(), dpr = map.getCanvas().width / Math.max(1, W);
+    strips[0].half = look.edgeWidth / 2; strips[0].rgb = rgbOf(look.edge); strips[0].opacity = look.edgeOpacity;
+    strips[1].half = look.width / 2; strips[1].rgb = rgbOf(look.colour); strips[1].opacity = 1;
+    for (const line of trail) {
+      if (!line || line.length < 2) continue;
+      pt = grow(pt, line.length * 5);
+      let n = 0, behind = false;
+      for (const [lon, lat] of line) {
+        const mx = mercX(lon), my = mercY(lat), w = m[3] * mx + m[7] * my + m[15];
+        if (w <= 0) { behind = true; break; }
+        const x = ((m[0] * mx + m[4] * my + m[12]) / w + 1) / 2 * W, y = (1 - (m[1] * mx + m[5] * my + m[13]) / w) / 2 * H;
+        if (n && Math.abs(pt[(n - 1) * 5] - x) < 0.01 && Math.abs(pt[(n - 1) * 5 + 1] - y) < 0.01) continue;
+        const o = n * 5; pt[o] = x; pt[o + 1] = y; pt[o + 2] = (m[2] * mx + m[6] * my + m[14]) / w; pt[o + 3] = w; n++;
+      }
+      if (behind || n < 2) continue;
+      for (const st of strips) stripInto(st, n, W, H, st.half + 1 / dpr);
+    }
+  }
+  // One strip of the n points in pt into st: two corners a point, mitred (at most twice out), and a half circle at each end
+  // (side 0 at its middle, 1 at its rim: the edge smoothed the same).
+  function stripInto(st, n, W, H, out) {
+    const CAP = 8;
+    st.buf = grow(st.buf, st.len + (n * 2 + 2 * (CAP + 2)) * TAIL_FLOATS);
+    st.idx = grow(st.idx, st.idxLen + n * 6 + 2 * CAP * 3);
+    const push = (x, y, i, side) => {
+      const w = pt[i * 5 + 3], b = st.buf;
+      b[st.len++] = (x / W * 2 - 1) * w; b[st.len++] = (1 - y / H * 2) * w; b[st.len++] = pt[i * 5 + 2] * w; b[st.len++] = w;
+      b[st.len++] = st.rgb[0]; b[st.len++] = st.rgb[1]; b[st.len++] = st.rgb[2]; b[st.len++] = side;
+      return st.len / TAIL_FLOATS - 1;
+    };
+    let n0x = 0, n0y = 0, nLx = 0, nLy = 0;
+    for (let i = 0; i < n; i++) {
+      const o = i * 5, x0 = pt[o], y0 = pt[o + 1];
+      const ia = i > 0 ? i - 1 : i, ib = i < n - 1 ? i + 1 : i;
+      let ax = x0 - pt[ia * 5], ay = y0 - pt[ia * 5 + 1], bx = pt[ib * 5] - x0, by = pt[ib * 5 + 1] - y0;
+      if (i === 0) { ax = bx; ay = by; } else if (i === n - 1) { bx = ax; by = ay; }
+      const la = Math.hypot(ax, ay) || 1, lb = Math.hypot(bx, by) || 1;
+      const pax = -ay / la, pay = ax / la, pbx = -by / lb, pby = bx / lb;
+      let mx = pax + pbx, my = pay + pby;
+      const ml = Math.hypot(mx, my) || 1;
+      mx /= ml; my /= ml;
+      const k = out / Math.max(0.5, mx * pax + my * pay);
+      const v = push(x0 - mx * k, y0 - my * k, i, -1);
+      push(x0 + mx * k, y0 + my * k, i, 1);
+      if (i === 0) { n0x = pax; n0y = pay; }
+      if (i === n - 1) { nLx = pax; nLy = pay; }
+      if (i > 0) { const I = st.idx; I[st.idxLen++] = v - 2; I[st.idxLen++] = v - 1; I[st.idxLen++] = v; I[st.idxLen++] = v - 1; I[st.idxLen++] = v + 1; I[st.idxLen++] = v; }
+    }
+    // the round ends: from one side round the outside to the other
+    for (const [i, nx, ny, dir] of [[0, n0x, n0y, 1], [n - 1, nLx, nLy, -1]]) {   // (the start's round backwards, the end's forwards)
+      const x0 = pt[i * 5], y0 = pt[i * 5 + 1], c = push(x0, y0, i, 0);
+      const fx = -ny * dir, fy = nx * dir;   // (outwards along the line)
+      let prev = -1;
+      for (let s = 0; s <= CAP; s++) {
+        const a = Math.PI * s / CAP, ux = nx * Math.cos(a) + fx * Math.sin(a), uy = ny * Math.cos(a) + fy * Math.sin(a);
+        const v = push(x0 + ux * out, y0 + uy * out, i, 1);
+        if (prev >= 0) { const I = st.idx; I[st.idxLen++] = c; I[st.idxLen++] = prev; I[st.idxLen++] = v; }
+        prev = v;
+      }
+    }
   }
 
   // The trails' corners for the camera given by matrix: on the screen, each side half the width out from the line (where
@@ -271,7 +347,7 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
 
   // The drops drawn into gl (the map's, in its frame, or the own canvas's), as placed.
   function drawInto(gl) {
-    if (!order.length && !idxLen) return;
+    if (!order.length && !idxLen && !strips[1].idxLen) return;
     const r = resourcesOf(gl);
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.STENCIL_TEST);
@@ -288,7 +364,25 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
       gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idxBuf.subarray(0, idxLen), gl.DYNAMIC_DRAW);
       gl.uniform1f(t.half, tailHalf);
       gl.uniform1f(t.px, 1 / dpr);
+      gl.uniform1f(t.flat, 0);
+      gl.uniform1f(t.opacity, 1);
       gl.drawElements(gl.TRIANGLES, idxLen, gl.UNSIGNED_INT, 0);
+      gl.bindVertexArray(null);
+    }
+    for (const st of strips) {   // (the picked train's line over the trails, under the drops, as the map's layers lay)
+      if (!st.idxLen) continue;
+      const t = r.tail, dpr = map.getCanvas().width / Math.max(1, map.getCanvas().clientWidth);
+      gl.useProgram(t.program);
+      gl.bindVertexArray(t.vao);
+      gl.bindBuffer(gl.ARRAY_BUFFER, t.data);
+      gl.bufferData(gl.ARRAY_BUFFER, st.buf.subarray(0, st.len), gl.DYNAMIC_DRAW);
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, t.index);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, st.idx.subarray(0, st.idxLen), gl.DYNAMIC_DRAW);
+      gl.uniform1f(t.half, st.half);
+      gl.uniform1f(t.px, 1 / dpr);
+      gl.uniform1f(t.flat, 1);
+      gl.uniform1f(t.opacity, st.opacity);
+      gl.drawElements(gl.TRIANGLES, st.idxLen, gl.UNSIGNED_INT, 0);
       gl.bindVertexArray(null);
     }
     if (!order.length) { draws++; return; }
@@ -353,7 +447,7 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
     gl.viewport(0, 0, c.width, c.height);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    if (!order.length && !idxLen) { if (o.dirty) { o.dirty = false; c.style.display = 'none'; } return; }
+    if (!order.length && !idxLen && !strips[1].idxLen) { if (o.dirty) { o.dirty = false; c.style.display = 'none'; } return; }
     drawInto(gl);
     o.dirty = true;
     if (c.style.display) c.style.display = '';
@@ -400,6 +494,8 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
     },
     set(f) { features = f; },
     setTails(lines) { tails = lines ?? []; },
+    setTrail(lines) { trail = lines?.length ? lines : null; },
+    trail: () => trail,
     hasTails: () => tails.length > 0,
     features: () => features,
     // The drops moved, the camera not: drawn on their own canvas alone (the map's last frame put them there).

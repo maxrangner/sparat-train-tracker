@@ -318,7 +318,10 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     light: () => lightNow('train-dots'), onLost: () => map.triggerRepaint(), size: symbolSize,
     // Rewind's trails: as the map's own trails layers had them (line-width by zoom; their lateness's colour now)
     tailColour: k => dotColours(dark)[k] ?? dotColours(dark).unknown,
-    tailWidth: z => (z <= 5 ? 2.5 : z <= 10 ? 2.5 + (z - 5) / 5 : z <= 14 ? 3.5 + 1.5 * (z - 10) / 4 : 5) });
+    tailWidth: z => (z <= 5 ? 2.5 : z <= 10 ? 2.5 + (z - 5) / 5 : z <= 14 ? 3.5 + 1.5 * (z - 10) / 4 : 5),
+    // Rewind's picked train's line: as the map's layers had it (a soft edge under the line in the accent, as the live
+    // train's route line)
+    trailLook: () => ({ edge: dark ? '#0b1220' : '#ffffff', edgeOpacity: 0.55, edgeWidth: 8, colour: accentOf(dark).c, width: 4.5 }) });
   function add3d() {
     if (!getTrains3d || !createTrainLayer) return;
     layer3d = createTrainLayer({ getTrains: getTrains3d, along: alongTrack, light: lightNow, onLost: () => map.triggerRepaint(),
@@ -535,6 +538,10 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   // drops, src/dots-gl.js dotsIn, the same as taps use; the dev page only)
   if (import.meta.env.DEV) {
     window.__dots = dotLayer;   // (the tools: what the drops hold, features(), and what is sent, set)
+    // (tools/day-check.mjs asks the map's 'day-trail' source for the picked train's line: answered from the layer)
+    const source = map.getSource.bind(map);
+    map.getSource = (id) => (id !== 'day-trail' ? source(id) : { serialize: () => ({ data: trailNow?.length
+      ? { type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: trailNow } } : empty() }) });
     const ask = map.queryRenderedFeatures.bind(map), ours = ['train-dots', 'train-triangles'];
     map.queryRenderedFeatures = (a, b) => {
       const geo = Array.isArray(a) || (a && typeof a.x === 'number') ? a : undefined, opts = (geo === undefined ? a : b) ?? {};
@@ -2237,18 +2244,12 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   // Rewind's line (setTrail), kept so it is put back after a look change: it wasn't one of our layers, so it stayed under
   // the sea's cover and the rails, in its old colour; the code review of 2026-11-28.
   let trailNow = null;
+  // (since 2026-12-02 drawn with the drops, src/dots-gl.js: the whole trip went to the map's worker in every frame it
+  // played; Max, "3")
   function putTrail() {
     if (!isReady) return;
-    const lines = trailNow;
-    const data = lines?.length ? { type: 'Feature', properties: {}, geometry: { type: 'MultiLineString', coordinates: lines } } : empty();
-    if (map.getSource('day-trail')) map.getSource('day-trail').setData(data);
-    else if (lines?.length) map.addSource('day-trail', { type: 'geojson', data });
-    if (!lines?.length || map.getLayer('day-trail')) return;
-    const before = ['train-glow', 'train-dots', 'trains-3d'].find(id => map.getLayer(id));
-    const accent = accentOf(dark).c;   // (as the live train's route line)
-    const round = { 'line-cap': 'round', 'line-join': 'round' };
-    map.addLayer({ id: 'day-trail-edge', type: 'line', source: 'day-trail', layout: round, paint: { 'line-color': dark ? '#0b1220' : '#ffffff', 'line-width': 8, 'line-opacity': 0.55 } }, before);
-    map.addLayer({ id: 'day-trail', type: 'line', source: 'day-trail', layout: round, paint: { 'line-color': accent, 'line-width': 4.5 } }, before);
+    dotLayer.setTrail(trailNow);
+    if (modelsAt(map.getZoom())) map.triggerRepaint(); else trainsWanted ??= 'soon';
   }
 
   return {
