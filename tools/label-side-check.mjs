@@ -68,23 +68,29 @@ try {
         const c = m.getCanvas(), mid = [c.clientWidth / 2, c.clientHeight / 2];
         m.jumpTo({ center: m.unproject([mid[0] - dx, mid[1] - dy]) });   // everything on the map moves by (dx, dy)
         const after = l.className, namesMoved = tf0 !== [...document.querySelectorAll('.station-name')].map(e => e.style.transform).join();
-        // then the map drawn at once (its names placed for the new view, as in a drag's own frame) and the next three
-        // frames watched: the side chosen then is a real one, not a hop (the code review of 2026-12-01)
+        // then the map drawn at once (its names placed for the new view, as in a drag's own frame) and the frames of the
+        // next 0.6 s watched: a side chosen then is a real one, not a hop (the code review of 2026-12-01). A hop is a
+        // change that goes back, or more than one change: the fault was a hop round the train and back 0.2 s later.
+        // (until 2026-12-02 any change in the three frames after counted: on a busy PC the frame placing the names comes
+        // a frame late and the label's real move off a name fell inside them, "up" -> "down" and staying; the 0.10.0
+        // release's check)
         m.redraw();
         const later = [];
-        for (let f = 0; f < 3; f++) { await new Promise(r => requestAnimationFrame(r)); later.push(l.className); }
-        return { before, after, later, dx: Math.round(dx), dy: Math.round(dy), namesMoved };
+        for (const t1 = performance.now(); performance.now() - t1 < 600 || later.length < 3;) { await new Promise(r => requestAnimationFrame(r)); later.push(l.className); }
+        const seq = [after, ...later].filter((c, k, a) => !k || c !== a[k - 1]);
+        return { before, after, later: seq.slice(1), hop: seq.length > 2 || (seq.length === 2 && seq[1] === before && before !== after), dx: Math.round(dx), dy: Math.round(dy), namesMoved };
       }, i);
       if (!r) continue;
       runs.push(r);
       await sleep(900);   // names placed again, the label's look in the frame
     }
-    const hops = runs.filter(r => r.before !== r.after || r.later.some(c => c !== r.after));
+    const hops = runs.filter(r => r.before !== r.after || r.hop);
+    const moved = runs.filter(r => r.later.length).length;
     expect(runs.length >= 3, `${runs.length} jumps onto a name's place made`);
     expect(runs.every(r => !r.namesMoved), 'in each jump the names were still where the frame before put them (the moment made)');
     expect(!hops.length, hops.length
-      ? `the label changed side in the map's move call or the three frames after it ${hops.length} of ${runs.length} times (${hops.map(h => `"${h.before}" -> "${h.after}" -> ${h.later.map(c => `"${c}"`).join(' ')}`).join(', ')})`
-      : `the label kept its side in the map's move call and the three frames after it, in all ${runs.length} jumps`);
+      ? `the label changed side in the map's move call, or hopped in the 0.6 s after it, ${hops.length} of ${runs.length} times (${hops.map(h => `"${h.before}" -> "${h.after}" -> ${h.later.map(c => `"${c}"`).join(' -> ') || 'kept'}`).join(', ')})`
+      : `the label kept its side in the map's move call and never hopped in the 0.6 s after it, in all ${runs.length} jumps (${moved} moved once off a name, in the frame)`);
 
     // Once the names are placed for the view, the label is clear of them (its side is still chosen, in the frame).
     const clear = await page.evaluate(() => {
