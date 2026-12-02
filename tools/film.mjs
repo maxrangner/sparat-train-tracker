@@ -43,7 +43,7 @@ const clickMap = async (p) => { const q = await emptyMap(p); if (q) await p.mous
 const station = p => p.evaluate(() => window.__stack.open('station:Cst', { go: true, fromMap: true }));
 // A train's card at full with its status box (Läget), its messages open or shut: the first train in view that has one
 async function trainWithStatus(p, open) {
-  const nums = await p.evaluate(() => [...new Set(window.__map.queryRenderedFeatures({ layers: ['train-dots'] }).map(f => String(window.__trains.get(f.properties.id)?.number ?? '')).filter(Boolean))].slice(0, 10));
+  const nums = await p.evaluate(() => [...new Set(window.__map.queryRenderedFeatures({ layers: ['train-dots'] }).map(f => String(window.__trains.get(f.properties.id)?.number ?? '')).filter(Boolean))].slice(0, 30));   // (30: few trains have a status, and the order the drops are listed in decides which come first; 10 found none on 2026-12-02)
   for (const n of nums) {
     await toRest(p);
     if (!(await openTrainByNumber(p, n))) continue;

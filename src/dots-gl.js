@@ -92,6 +92,16 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
   let last = null;            // the map's last frame: { matrix, key, own }
   let draws = 0;
   let placedNow = new Map();  // id -> { x, y, f }
+  let placedFrom = null;      // the trains placedNow was worked out for
+  // (asked for between drawings, placedNow brought up to date first: close in, with the camera still, the map is hardly
+  // drawn, and the drops' places for taps, the hover and the labels went stale; found 2026-12-02 by a film)
+  function fresh() {
+    if (!map || (placedFrom === features && last?.key === cameraKey())) return;
+    if (last && last.key === cameraKey()) { place(last.matrix); return; }
+    placedNow = new Map();   // (the camera moved since the map last drew: from its own projection)
+    for (const f of features) { const q = map.project(f.geometry.coordinates); placedNow.set(f.properties.id, { x: q.x, y: q.y, f }); }
+    placedFrom = null;
+  }
   let order = [];             // the drops drawn, in drawing order: { f, x, y, kind, alpha, corners }
   let own = null;             // { canvas, gl, lost, dirty, idle }
   const res = new WeakMap();  // a drawing context -> its program, buffers, picture sheet
@@ -173,6 +183,7 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
     const px = (PICTURE_PX / PICTURE_RATIO) * size(z) / 2;   // half the drop's side, page px at the middle's distance
     const shown = !off();
     placedNow = new Map();
+    placedFrom = features;
     order = [];
     corners = grow(corners, features.length * 16);
     for (const f of features) {
@@ -403,6 +414,7 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
     dotsIn(box) {
       const cv = map?.getCanvas();
       if (!cv) return [];
+      fresh();
       const [[x0, y0], [x1, y1]] = box ?? [[0, 0], [cv.clientWidth, cv.clientHeight]], r = tapRadius(map.getZoom());
       const hits = [];
       for (const [, q] of placedNow) {
@@ -411,7 +423,7 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
       }
       return hits.sort((a, b) => b.y - a.y).map(q => q.f);   // (topmost first)
     },
-    placed: () => placedNow,
+    placed: () => { fresh(); return placedNow; },
     setPictures() { pictureVersion++; },
     drawCount: () => draws,
     onOwn: () => Boolean(own?.dirty),
