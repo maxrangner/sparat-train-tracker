@@ -87,7 +87,7 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
   let map = null;
   let features = [];
   let tails = [];             // Rewind's trails (setTails)
-  let tailData = null, tailIdx = null, tailHalf = 1.5;   // their corners as last placed
+  let tailHalf = 1.5;         // their half width as last placed
   let pictureVersion = 0;
   let last = null;            // the map's last frame: { matrix, key, own }
   let draws = 0;
@@ -150,42 +150,60 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
   const kindOf = p => (p.stale ? 'unknown' : KINDS.includes(p.late) ? p.late : 'unknown');
   const project = (m, x, y) => [m[0] * x + m[4] * y + m[12], m[1] * x + m[5] * y + m[13], m[2] * x + m[6] * y + m[14], m[3] * x + m[7] * y + m[15]];
 
+  // (number buffers kept and grown, not made anew per drop or point in every drawing: 2026-12-02)
+  let corners = new Float64Array(16 * 512);   // each drop's four corners in the drawing's space (x, y, z, w)
+  let dropData = new Float32Array(28 * 512);  // what the drops' drawing is handed
+  let tailBuf = new Float32Array(TAIL_FLOATS * 4096), tailLen = 0;
+  let idxBuf = new Uint32Array(6 * 4096), idxLen = 0;
+  let pt = new Float64Array(6 * 1024);        // a trail's points on the screen: x, y, z, w, along (one trail at a time)
+  const grow = (buf, need) => { if (buf.length >= need) return buf; const n = new buf.constructor(Math.max(need, buf.length * 2)); n.set(buf); return n; };
+  const UV = [];   // each picture's four corners in the sheet
+  for (let kind = 0; kind < KINDS.length; kind++) {
+    const sheetW = CELL * KINDS.length, u0 = (kind * CELL + PAD) / sheetW, u1 = (kind * CELL + PAD + PICTURE_PX) / sheetW, v0 = PAD / CELL, v1 = (PAD + PICTURE_PX) / CELL;
+    UV.push([u0, v0, u1, v0, u1, v1, u0, v1]);
+  }
+  const CORNER_U = [-1, 1, 1, -1], CORNER_V = [-1, -1, 1, 1];
+
   // Every drop's place for the camera given by matrix (the map's own, from its frame): on the screen (placed, for the
   // labels and taps) and its four corners on the map, ready to draw.
   function place(matrix) {
     const z = map.getZoom(), cv = map.getCanvas(), W = cv.clientWidth, H = cv.clientHeight;
-    const world = 512 * 2 ** z, c = map.getCenter();
+    const world = 512 * 2 ** z, c = map.getCenter(), m = matrix;
     const wMid = project(matrix, mercX(c.lng), mercY(c.lat))[3];
     const px = (PICTURE_PX / PICTURE_RATIO) * size(z) / 2;   // half the drop's side, page px at the middle's distance
     const shown = !off();
     placedNow = new Map();
     order = [];
+    corners = grow(corners, features.length * 16);
     for (const f of features) {
       const p = f.properties, [lon, lat] = f.geometry.coordinates, mx = mercX(lon), my = mercY(lat);
-      const a = project(matrix, mx, my);
-      if (a[3] <= 0) continue;
-      const x = (a[0] / a[3] + 1) / 2 * W, y = (1 - a[1] / a[3]) / 2 * H;
+      const aw = m[3] * mx + m[7] * my + m[15];
+      if (aw <= 0) continue;
+      const x = ((m[0] * mx + m[4] * my + m[12]) / aw + 1) / 2 * W, y = (1 - (m[1] * mx + m[5] * my + m[13]) / aw) / 2 * H;
       placedNow.set(p.id, { x, y, f });
       if (!shown || hidden(p.id)) continue;
-      const alpha = p.stale ? 0.4 : 1;
       // lying flat on the map, turned to its bearing (clockwise from north; the map's y runs south as the picture's down)
-      const k = Math.min(4, Math.max(0, 0.5 + 0.5 * a[3] / wMid)) * px / world;
-      const t = (p.bearing ?? 0) * R, cos = Math.cos(t) * k, sin = Math.sin(t) * k;
-      const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([u, v]) => project(matrix, mx + u * cos - v * sin, my + u * sin + v * cos));
-      order.push({ f, y, kind: KINDS.indexOf(kindOf(p)), alpha, corners });
+      const k = Math.min(4, Math.max(0, 0.5 + 0.5 * aw / wMid)) * px / world;
+      const t = (p.bearing ?? 0) * R, cos = Math.cos(t) * k, sin = Math.sin(t) * k, at = order.length * 16;
+      for (let q = 0; q < 4; q++) {
+        const u = CORNER_U[q], v = CORNER_V[q], cx = mx + u * cos - v * sin, cy = my + u * sin + v * cos, o = at + q * 4;
+        corners[o] = m[0] * cx + m[4] * cy + m[12]; corners[o + 1] = m[1] * cx + m[5] * cy + m[13];
+        corners[o + 2] = m[2] * cx + m[6] * cy + m[14]; corners[o + 3] = m[3] * cx + m[7] * cy + m[15];
+      }
+      order.push({ f, y, kind: KINDS.indexOf(kindOf(p)), alpha: p.stale ? 0.4 : 1, at });
     }
-    order.sort((m, n) => m.y - n.y);   // (the lower on the screen over the higher, as the map's symbols)
+    order.sort((a, b) => a.y - b.y);   // (the lower on the screen over the higher, as the map's symbols)
     placeTails(matrix, W, H, z);
   }
 
   // The trails' corners for the camera given by matrix: on the screen, each side half the width out from the line (where
   // it bends, along the two pieces' mean, at most twice as far), back into the drawing's space.
   function placeTails(matrix, W, H, z) {
-    tailData = null; tailIdx = null;
+    tailLen = 0; idxLen = 0;
     if (!tails.length) return;
+    const m = matrix;
     tailHalf = tailWidth(z) / 2;
     const dpr = map.getCanvas().width / Math.max(1, W), out = tailHalf + 1 / dpr;
-    const data = [], idx = [];
     const colourOf = new Map();
     // (a point closer than half a pixel to the last one kept is left out before any work: the trails follow the rails'
     // points, often every 50-200 m, dozens to a pixel far out; the line then strays less than half a pixel)
@@ -193,87 +211,92 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
     for (const f of tails) {
       const cs = f.geometry?.coordinates;
       if (!cs || cs.length < 2) continue;
-      const k = f.properties?.late ?? 'unknown';
-      let rgb = colourOf.get(k);
-      if (!rgb) { const n = parseInt(String(tailColour(k)).slice(1), 16); rgb = [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; colourOf.set(k, rgb); }
+      const kind = f.properties?.late ?? 'unknown';
+      let rgb = colourOf.get(kind);
+      if (!rgb) { const n = parseInt(String(tailColour(kind)).slice(1), 16); rgb = [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; colourOf.set(kind, rgb); }
       // on the screen, with the distance along the line on the map (line-progress); repeats out
-      const pts = [];
-      let along = 0, px = null, py = null;
-      let kLon = null, kLat = null;
+      pt = grow(pt, cs.length * 5);
+      let n = 0, along = 0, px = null, py = null, kLon = null, kLat = null, behind = false;
       const kx = Math.cos(cs[cs.length - 1][1] * R);
       for (let j = 0; j < cs.length; j++) {
-        const [lon, lat] = cs[j];
+        const lon = cs[j][0], lat = cs[j][1];
         if (kLon !== null && j < cs.length - 1 && Math.abs(lon - kLon) < halfPxDeg && Math.abs(lat - kLat) < halfPxDeg * kx) continue;   // (a degree north is 1/cos(lat) times the pixels of one east)
         kLon = lon; kLat = lat;
-        const mx = mercX(lon), my = mercY(lat), a = project(matrix, mx, my);
-        if (a[3] <= 0) { pts.length = 0; break; }
+        const mx = mercX(lon), my = mercY(lat), w = m[3] * mx + m[7] * my + m[15];
+        if (w <= 0) { behind = true; break; }
         if (px !== null) along += Math.hypot(mx - px, my - py);
         px = mx; py = my;
-        const x = (a[0] / a[3] + 1) / 2 * W, y = (1 - a[1] / a[3]) / 2 * H;
-        const q = pts.at(-1);
-        if (q && Math.abs(q.x - x) < 0.01 && Math.abs(q.y - y) < 0.01) { q.along = along; continue; }
-        pts.push({ x, y, z: a[2] / a[3], w: a[3], along });
+        const x = ((m[0] * mx + m[4] * my + m[12]) / w + 1) / 2 * W, y = (1 - (m[1] * mx + m[5] * my + m[13]) / w) / 2 * H;
+        if (n && Math.abs(pt[(n - 1) * 5] - x) < 0.01 && Math.abs(pt[(n - 1) * 5 + 1] - y) < 0.01) { pt[(n - 1) * 5 + 4] = along; continue; }
+        const o = n * 5;
+        pt[o] = x; pt[o + 1] = y; pt[o + 2] = (m[2] * mx + m[6] * my + m[14]) / w; pt[o + 3] = w; pt[o + 4] = along;
+        n++;
       }
-      if (pts.length < 2 || !(along > 0)) continue;
-      const first = data.length / TAIL_FLOATS;
-      for (let i = 0; i < pts.length; i++) {
-        const p = pts[i], a = pts[Math.max(0, i - 1)], b = pts[Math.min(pts.length - 1, i + 1)];
-        const n0 = i > 0 ? normal(a, p) : normal(p, b), n1 = i < pts.length - 1 ? normal(p, b) : n0;
-        let mx = n0[0] + n1[0], my = n0[1] + n1[1];
+      if (behind || n < 2 || !(along > 0)) continue;
+      tailBuf = grow(tailBuf, tailLen + n * 2 * TAIL_FLOATS);
+      idxBuf = grow(idxBuf, idxLen + n * 6);
+      const first = tailLen / TAIL_FLOATS;
+      for (let i = 0; i < n; i++) {
+        const o = i * 5, x0 = pt[o], y0 = pt[o + 1];
+        // the pieces' normals before and after the point (the ends: their one piece's)
+        const ia = i > 0 ? i - 1 : i, ib = i < n - 1 ? i + 1 : i;
+        let ax = x0 - pt[ia * 5], ay = y0 - pt[ia * 5 + 1], bx = pt[ib * 5] - x0, by = pt[ib * 5 + 1] - y0;
+        if (i === 0) { ax = bx; ay = by; } else if (i === n - 1) { bx = ax; by = ay; }
+        const la = Math.hypot(ax, ay) || 1, lb = Math.hypot(bx, by) || 1;
+        const n0x = -ay / la, n0y = ax / la, n1x = -by / lb, n1y = bx / lb;
+        let mx = n0x + n1x, my = n0y + n1y;
         const ml = Math.hypot(mx, my) || 1;
         mx /= ml; my /= ml;
-        const k = out / Math.max(0.5, mx * n0[0] + my * n0[1]);
-        const t = p.along / along;
-        for (const s of [-1, 1]) {
-          const x = p.x + mx * k * s, y = p.y + my * k * s;
-          data.push((x / W * 2 - 1) * p.w, (1 - y / H * 2) * p.w, p.z * p.w, p.w, rgb[0], rgb[1], rgb[2], s * (1 + t));
+        const k = out / Math.max(0.5, mx * n0x + my * n0y), t = pt[o + 4] / along, w = pt[o + 3], zz = pt[o + 2] * w;
+        for (let s = -1; s <= 1; s += 2) {
+          const x = x0 + mx * k * s, y = y0 + my * k * s;
+          tailBuf[tailLen++] = (x / W * 2 - 1) * w; tailBuf[tailLen++] = (1 - y / H * 2) * w; tailBuf[tailLen++] = zz; tailBuf[tailLen++] = w;
+          tailBuf[tailLen++] = rgb[0]; tailBuf[tailLen++] = rgb[1]; tailBuf[tailLen++] = rgb[2]; tailBuf[tailLen++] = s * (1 + t);
         }
-        if (i > 0) { const v = first + 2 * i; idx.push(v - 2, v - 1, v, v - 1, v + 1, v); }
+        if (i > 0) { const v = first + 2 * i; idxBuf[idxLen++] = v - 2; idxBuf[idxLen++] = v - 1; idxBuf[idxLen++] = v; idxBuf[idxLen++] = v - 1; idxBuf[idxLen++] = v + 1; idxBuf[idxLen++] = v; }
       }
     }
-    if (idx.length) { tailData = new Float32Array(data); tailIdx = new Uint32Array(idx); }
   }
-  const normal = (a, b) => { const dx = b.x - a.x, dy = b.y - a.y, l = Math.hypot(dx, dy) || 1; return [-dy / l, dx / l]; };
 
   // The drops drawn into gl (the map's, in its frame, or the own canvas's), as placed.
   function drawInto(gl) {
-    if (!order.length && !tailData) return;
+    if (!order.length && !idxLen) return;
     const r = resourcesOf(gl);
     gl.disable(gl.DEPTH_TEST);
     gl.disable(gl.STENCIL_TEST);
     gl.disable(gl.CULL_FACE);
     gl.enable(gl.BLEND);
     gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
-    if (tailData) {   // (the trails under the drops)
+    if (idxLen) {   // (the trails under the drops)
       const t = r.tail, dpr = map.getCanvas().width / Math.max(1, map.getCanvas().clientWidth);
       gl.useProgram(t.program);
       gl.bindVertexArray(t.vao);
       gl.bindBuffer(gl.ARRAY_BUFFER, t.data);
-      gl.bufferData(gl.ARRAY_BUFFER, tailData, gl.DYNAMIC_DRAW);
+      gl.bufferData(gl.ARRAY_BUFFER, tailBuf.subarray(0, tailLen), gl.DYNAMIC_DRAW);
       gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, t.index);
-      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, tailIdx, gl.DYNAMIC_DRAW);
+      gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, idxBuf.subarray(0, idxLen), gl.DYNAMIC_DRAW);
       gl.uniform1f(t.half, tailHalf);
       gl.uniform1f(t.px, 1 / dpr);
-      gl.drawElements(gl.TRIANGLES, tailIdx.length, gl.UNSIGNED_INT, 0);
+      gl.drawElements(gl.TRIANGLES, idxLen, gl.UNSIGNED_INT, 0);
       gl.bindVertexArray(null);
     }
     if (!order.length) { draws++; return; }
     if (r.pictures !== pictureVersion) sheetInto(gl, r);
-    const n = order.length, data = new Float32Array(n * 4 * 7), sheetW = CELL * KINDS.length;
+    const n = order.length;
+    dropData = grow(dropData, n * 28);
     let i = 0;
     for (const d of order) {
-      const u0 = (d.kind * CELL + PAD) / sheetW, u1 = (d.kind * CELL + PAD + PICTURE_PX) / sheetW, v0 = PAD / CELL, v1 = (PAD + PICTURE_PX) / CELL;
-      const uv = [[u0, v0], [u1, v0], [u1, v1], [u0, v1]];
+      const uv = UV[d.kind];
       for (let k = 0; k < 4; k++) {
-        const q = d.corners[k];
-        data[i++] = q[0]; data[i++] = q[1]; data[i++] = 0; data[i++] = q[3];
-        data[i++] = uv[k][0]; data[i++] = uv[k][1]; data[i++] = d.alpha;
+        const o = d.at + k * 4;
+        dropData[i++] = corners[o]; dropData[i++] = corners[o + 1]; dropData[i++] = 0; dropData[i++] = corners[o + 3];
+        dropData[i++] = uv[k * 2]; dropData[i++] = uv[k * 2 + 1]; dropData[i++] = d.alpha;
       }
     }
     gl.useProgram(r.program);
     gl.bindVertexArray(r.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, r.data);
-    gl.bufferData(gl.ARRAY_BUFFER, data, gl.DYNAMIC_DRAW);
+    gl.bufferData(gl.ARRAY_BUFFER, dropData.subarray(0, n * 28), gl.DYNAMIC_DRAW);
     gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, r.index);
     if (r.indexFor < n) {
       r.indexFor = Math.max(n, 2 * r.indexFor, 512);
@@ -319,7 +342,7 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
     gl.viewport(0, 0, c.width, c.height);
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
-    if (!order.length && !tailData) { if (o.dirty) { o.dirty = false; c.style.display = 'none'; } return; }
+    if (!order.length && !idxLen) { if (o.dirty) { o.dirty = false; c.style.display = 'none'; } return; }
     drawInto(gl);
     o.dirty = true;
     if (c.style.display) c.style.display = '';
@@ -366,6 +389,7 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
     },
     set(f) { features = f; },
     setTails(lines) { tails = lines ?? []; },
+    hasTails: () => tails.length > 0,
     features: () => features,
     // The drops moved, the camera not: drawn on their own canvas alone (the map's last frame put them there).
     drawAlone() {

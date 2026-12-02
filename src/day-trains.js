@@ -203,26 +203,41 @@ export function createDayTrains({ net = null } = {}) {
     for (let k = end - 1; k >= i; k--) if (pts[k + 1].time - pts[k].time > MAX_GAP_MS) { i = k + 1; break; }   // (after a gap)
     const out = [];
     let m = 0;
-    const add = (lon, lat) => {
-      const q = out.at(-1);
-      if (q) { if (q[0] === lon && q[1] === lat) return; if (m < minM) m += metres({ lon: q[0], lat: q[1] }, { lon, lat }); }   // (only whether it reaches minM)
-      out.push([lon, lat]);
+    const put = (q) => {
+      const p = out.at(-1);
+      if (p) { if (p[0] === q[0] && p[1] === q[1]) return; if (m < minM) m += metres({ lon: p[0], lat: p[1] }, { lon: q[0], lat: q[1] }); }   // (only whether it reaches minM)
+      out.push(q);
     };
-    for (let k = i; k <= end; k++) {
+    // One piece, from f0 to f1 of the way from point k to k + 1: its places, in order, to add(); false when its way along
+    // the rails isn't worked out yet (straight meanwhile).
+    const piece = (k, f0, f1, add) => {
       const a = pts[k], b = pts[k + 1];
-      const f0 = from > a.time ? along(tr, k, from).f : 0, f1 = k === end ? along(tr, k, T).f : 1;
-      const w = wayKey(a, b), poly = tr.way.has(w) ? tr.way.get(w) : performance.now() < deadline ? wayOf(tr, k, a, b) : null;
+      const w = wayKey(a, b), known = tr.way.has(w), poly = known ? tr.way.get(w) : performance.now() < deadline ? wayOf(tr, k, a, b) : null;
       if (poly) {
         const len = poly.cum.at(-1), l0 = f0 * len, l1 = f1 * len, p0 = polyAt(poly, l0);
-        add(p0.lon, p0.lat);
-        for (let v = 1; v < poly.lon.length && poly.cum[v] < l1; v++) if (poly.cum[v] > l0) add(poly.lon[v], poly.lat[v]);
+        add([p0.lon, p0.lat]);
+        for (let v = 1; v < poly.lon.length && poly.cum[v] < l1; v++) if (poly.cum[v] > l0) add([poly.lon[v], poly.lat[v]]);
         const p1 = polyAt(poly, l1);
-        add(p1.lon, p1.lat);
+        add([p1.lon, p1.lat]);
       } else {
-        add(a.lon + (b.lon - a.lon) * f0, a.lat + (b.lat - a.lat) * f0);
-        add(a.lon + (b.lon - a.lon) * f1, a.lat + (b.lat - a.lat) * f1);
+        add([a.lon + (b.lon - a.lon) * f0, a.lat + (b.lat - a.lat) * f0]);
+        add([a.lon + (b.lon - a.lon) * f1, a.lat + (b.lat - a.lat) * f1]);
       }
+      return known || tr.way.has(w);
+    };
+    piece(i, from > pts[i].time ? along(tr, i, from).f : 0, i === end ? along(tr, i, T).f : 1, put);   // (in the same order as ever: the ways worked out in the time left come in the same order)
+    // (the whole pieces between its two ends, kept per train while they and the ways known stay the same: only the two
+    // ends change from frame to frame; at ×600 a trail reaches 40 minutes back. The same places, 2026-12-02)
+    let mid = tr.tailMid;
+    if (!mid || mid.i !== i || mid.end !== end || mid.pts !== pts || mid.n !== pts.length || mid.ways !== tr.way.size) {
+      const adds = [];
+      let whole = true;
+      for (let k = i + 1; k < end; k++) whole = piece(k, 0, 1, q => adds.push(q)) && whole;
+      mid = { i, end, pts, n: pts.length, ways: tr.way.size, adds };
+      tr.tailMid = whole ? mid : null;
     }
+    for (const q of mid.adds) put(q);
+    if (end > i) piece(end, 0, along(tr, end, T).f, put);
     return out.length > 1 && m >= minM ? out : null;
   }
 

@@ -1697,6 +1697,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   // Is a station's or route's name in box q ([l, t, r, b])? The answer kept while the camera stays, at most a second (a
   // name whose tile comes later is then seen): Rewind's labels asked the map 39 times a frame, mostly the same boxes.
   let nameCam = '', nameAsked = new globalThis.Map(), nameAt = 0;
+  const NAME_SOURCES = new Set(['openmaptiles', 'stations', 'route-names']);   // (where the names asked about come from)
   function onName(q, names) {
     const c = map.getCenter(), cam = `${c.lng},${c.lat},${map.getZoom()},${map.getBearing()},${map.getPitch()},${names.join()}`, t = performance.now();
     if (cam !== nameCam || nameAsked.size > 3000 || t - nameAt > 1000) { nameCam = cam; nameAsked = new globalThis.Map(); nameAt = t; }
@@ -1707,7 +1708,8 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   }
   // (forgotten when the map takes in tiles or a style: a name not there yet was answered "none" just after a jump, and a
   // label that came then stayed on the name; found 2026-12-02 comparing with the map's own labels, Stockholm zoom 11)
-  map.on('data', () => { if (nameAsked.size) nameAsked = new globalThis.Map(); });
+  // (not for the page's own lines and trains: Rewind's picked train's line was sent in every frame and threw them away)
+  map.on('data', (e) => { if (nameAsked.size && (e.dataType === 'style' || !e.sourceId || NAME_SOURCES.has(e.sourceId))) nameAsked = new globalThis.Map(); });
   function placePastLabels() {
     const z = map.getZoom();
     if (!isReady || !pastPage() || labelsOnPage() || z < 6 || !map.getLayer('train-dots')) {
@@ -2673,6 +2675,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     // every frame: Rewind with trails at 8-9 frames a second on Max's Moto). Since then over the picked train's line.
     setTails(fc) {
       if (!isReady) return;
+      if (!fc?.features.length && !dotLayer.hasTails()) return;   // (none before, none now: nothing to draw again; paused, every 250 ms)
       dotLayer.setTails(fc?.features ?? []);
       // (drawn with the drops: alone on their own canvas where they can be, at the frame's end; close in, where the models
       // show, into the map's frame, which then draws the models with them)

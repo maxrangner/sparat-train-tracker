@@ -33,6 +33,7 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
   let dayById = new Map();   // The day's trains as last drawn (id -> place)
   let trailShown = null;     // the picked train's trip so far as on the map (Rewind)
   let headShown = false;     // ... and its last piece up to the train, drawn every frame
+  let headAt = null;         // ... as of this moment
   let tailsShown = false;    // Rewind's trails on the map
 
   // The sun's line (Settings → Day and night): night where the sun is below the horizon; its place once a minute.
@@ -123,9 +124,11 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
     if (one) map.drawIfMoved(one);
     view.placeBubble();
     // (its last piece up to the train every frame, joined to the rest as one line: no seam where they meet)
+    // (sent only when the trip or the moment changed: its last piece is made anew each frame, and the whole trip went to
+    // the map's worker in every frame, paused too; 2026-12-02)
     const trail = view.trail(), head = trail ? view.trailHead() : null;
-    if (trail !== trailShown || head || headShown) {
-      trailShown = trail; headShown = Boolean(head);
+    if (trail !== trailShown || (head ? view.moment !== headAt : headShown)) {
+      trailShown = trail; headShown = Boolean(head); headAt = view.moment;
       let lines = trail;
       if (head) {
         const last = trail.at(-1)?.at(-1), joins = last && last[0] === head[0][0] && last[1] === head[0][1];
