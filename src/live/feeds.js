@@ -57,17 +57,17 @@ export function createFeeds({ mode: { replay, fromFiles, filesBase }, trains, ro
     trains.addPassings(list);
   }
   const positionHandlers = {
-    onRecords(records) {
+    // (frozen: a stopped fetcher's last file, src/files-source.js findLast: drawn, not counted as news)
+    onRecords(records, { frozen = false } = {}) {
       lastDataAt = now();
       onBatch(records.length);
-      stats.onRecords(records, now());
-      speedLog.add(records, now());
+      if (!frozen) { stats.onRecords(records, now()); speedLog.add(records, now()); }
       if (!netIn) {
         early.push(...records);
         for (const r of records) if (r.gone) earlyAt.delete(r.id); else earlyAt.set(r.id, r);
         return;
       }
-      if (trains.halted) trains.setHalted(false);
+      if (trains.halted && !frozen) trains.setHalted(false);
       trains.update(records, now());
     },
     onStatus(s) {
@@ -99,7 +99,11 @@ export function createFeeds({ mode: { replay, fromFiles, filesBase }, trains, ro
     positionsFeed = startFilesSource(filesBase, { ...positionHandlers, onPassings, onPlanned: gotPlanned, onStations: gotStations,
       // (when the fetcher last got a report, not when the file came: files keep coming while Trafikverket is silent; an
       // age on the fetcher's own clock, so a phone clock that is off doesn't matter)
-      onFile: (fileT, lastRecordAt) => { lastFileAt = Date.now(); lastDataAt = now() - (lastRecordAt ? Math.max(0, fileT - lastRecordAt) : 0); } });
+      onFile: (fileT, lastRecordAt, frozen = false) => {
+        // (a stopped fetcher's last file: "no data" at once, so its trains brake where they are and turn grey)
+        if (frozen) { lastFileAt = Date.now() - (now() - fileT); lastDataAt = now() - NO_DATA_MS - 1000; return; }
+        lastFileAt = Date.now(); lastDataAt = now() - (lastRecordAt ? Math.max(0, fileT - lastRecordAt) : 0);
+      } });
   } else if (!replay) positionsFeed = startTrainSource(positionHandlers);
   else startReplaySource(replay, { ...positionHandlers, onPlanned: rows => routes.add(rows), onPassings });   // (its own timetable, when recorded)
 
@@ -160,8 +164,11 @@ export function createFeeds({ mode: { replay, fromFiles, filesBase }, trains, ro
     hiddenAt = null;
     if (now() - was < AWAY_MS) return;
     trains.resume(was, now());
-    if (lastDataAt !== null) lastDataAt = Math.max(lastDataAt, now());
-    if (trains.halted) trains.setHalted(false);
+    // (not while the data was paused before: the trains, standing grey, would run on for a minute)
+    if (state.positions !== 'paused') {
+      if (lastDataAt !== null) lastDataAt = Math.max(lastDataAt, now());
+      if (trains.halted) trains.setHalted(false);
+    }
     positionsFeed?.restart?.();
     passingsFeed?.restart?.();
   });
@@ -191,7 +198,9 @@ export function createFeeds({ mode: { replay, fromFiles, filesBase }, trains, ro
     // Each second: no data for a minute, every train brakes; trains gone are let go of.
     tick(t) {
       if (noData(t) && !trains.halted) trains.setHalted(true);
-      trains.prune(t);
+      // (not while the data is paused: the trains stay, grey, as they last were; until 2026-12-02 they went after 15
+      // minutes and a stopped server left an empty map)
+      if (state.positions !== 'paused') trains.prune(t);
     },
   };
 }
