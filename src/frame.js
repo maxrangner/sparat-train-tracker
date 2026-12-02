@@ -102,9 +102,10 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
       // Trails (Rewind only): every moving train in and near the view, but the picked one (its whole trip is drawn)
       if (view.trails) {
         const L = view.tailMs(), tails = [];
+        const thinDeg = 0.5 * 360 / (512 * 2 ** map.zoom);   // (half a pixel: src/day-trains.js tailOf)
         for (const x of drawn) {
           if (x.id === view.picked || !near(x.lon, x.lat)) continue;
-          const line = view.tailOf(x.id, L);
+          const line = view.tailOf(x.id, L, thinDeg);
           if (line) tails.push({ type: 'Feature', properties: { late: lateClass(x.late) }, geometry: { type: 'LineString', coordinates: line } });
         }
         map.setTails({ type: 'FeatureCollection', features: tails });

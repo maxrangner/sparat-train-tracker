@@ -731,7 +731,7 @@ export function createDayView({ history, overview = async () => null, stationNam
     tailMs,
     // (paused with trails still drawing back: src/frame.js draws them each frame then, not 4 times a second)
     get tailsFading() { return Boolean(settings.dayTrails && T !== null && !rate && stillFrom !== null && performance.now() - stillFrom < TAIL_FADE_MS && stillLen > 0); },
-    tailOf: (id, L) => (day && T !== null ? day.tailOf(id, T, L, TAIL_MIN_M) : null),
+    tailOf: (id, L, thinDeg = 0) => (day && T !== null ? day.tailOf(id, T, L, TAIL_MIN_M, thinDeg) : null),
     get stationShown() { return Boolean(station); },
     at: (at, near) => (day ? day.at(at, { near, budgetMs: 6 }) : []),   // (6 ms a frame for new ways along the rails)
     placeOf: id => (day && T !== null ? placeAt(id) : null),     // (one train at the moment shown; the picked one held where it isn't running)

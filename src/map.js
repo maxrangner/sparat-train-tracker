@@ -2376,6 +2376,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     },
     // Whether trains are drawn as models at the zoom shown now.
     get modelsShown() { return modelsAt(map.getZoom()); },
+    get zoom() { return map.getZoom(); },
     // Called every drawing frame: move the camera along with the followed train.
     tick(now) {
       stepSlide(performance.now());   // a route stretch sliding to its new place (setPath)
