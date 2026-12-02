@@ -32,6 +32,7 @@
 //   day.station(st) / day.hideStation() / day.stationShown: a station's bubble (its name, its board live only)
 //   day.trails / day.tailMs() / day.tailOf(id, L): trails behind the moving trains (the bar's button; drawn by
 //   src/frame.js, src/map.js setTails)
+//   day.rowAt(x, y): the group bubble's row (or "+6") there, { id } or { all: true }, or null
 //   day.bubble(ids, picked) / day.hideBubble() / day.placeBubble(place) / day.picked: the small bubble by a tapped
 //   train (picked: that train is ringed and its bubble has Follow); place(hold, lon, lat, w, h): src/map.js labelAt
 import { createDayTrains } from './day-trains.js';
@@ -554,7 +555,9 @@ export function createDayView({ history, overview = async () => null, stationNam
     // (written and measured again only when its words changed: at ×600 the minute turns 10 times a second, 2026-12-02)
     const html = (picked ? `<div class="db-row">${row(rows[0])}</div>${ends ? `<div class="db-ends">${esc(ends)}</div>` : ''}`
       : rows.map(p => `<button type="button" class="db-row db-pick" data-id="${esc(String(p.id))}">${row(p)}</button>`).join('')) +
-      (ids.length > bubbleIds.length ? `<div class="db-more">+${ids.length - bubbleIds.length}</div>` : '');
+      // (the rest: "+6" opens them all in a list, src/day.js tapBubble; Max's phone, 2026-12-02: "+6, and those trains
+      // are not selectable", groups of 30 seen)
+      (ids.length > bubbleIds.length ? `<button type="button" class="db-more db-all">+${ids.length - bubbleIds.length}</button>` : '');
     const sameWords = html === bubbleHtml && bubbleEl.classList.contains('picked') === Boolean(picked) && !bubbleEl.hidden;
     if (!sameWords) { bubbleEl.innerHTML = html; bubbleHtml = html; }
     bubbleEl.classList.toggle('picked', Boolean(picked));
@@ -628,6 +631,18 @@ export function createDayView({ history, overview = async () => null, stationNam
     if (row) onPick(bubbleIds.find(id => String(id) === row.dataset.id) ?? row.dataset.id);
   });
   for (const type of ['pointerdown', 'wheel', 'touchstart']) bubbleEl.addEventListener(type, e => e.stopPropagation(), { passive: true });
+  // The bubble's row (or its "+6") at a point on the screen: { id } or { all: true }, or null. Its rows let the fingers
+  // through to the map (a pinch on them zooms the map; Max's phone, 2026-12-02: "finger zooming on the card is not
+  // possible, so the pill blocks most of the map view"): the map's tap asks here first (src/day.js tapBubble).
+  function rowAt(x, y) {
+    if (bubbleEl.hidden || picked || !bubbleIds) return null;
+    for (const b of bubbleEl.querySelectorAll('button')) {
+      const r = b.getBoundingClientRect();
+      if (x < r.left || x > r.right || y < r.top || y > r.bottom) continue;
+      return b.classList.contains('db-all') ? { all: true } : { id: bubbleIds.find(id => String(id) === b.dataset.id) ?? b.dataset.id };
+    }
+    return null;
+  }
   // Each frame and each camera move: by its (first) train's place now, as the live map's label sits by its train (under
   // it first, else above or beside it, where no station's name is; held still on whole device pixels: src/map.js
   // labelAt), its words as of the moment. Kept on the screen across (up or down) by moving along, its arrow still at
@@ -725,7 +740,7 @@ export function createDayView({ history, overview = async () => null, stationNam
   }
 
   return {
-    el, open, close, live, seek, play, setSpeed, tick, relabel, draw, bubble, hideBubble, placeBubble, trail, trailHead, whenLetGo,
+    el, open, close, live, seek, play, setSpeed, tick, relabel, draw, bubble, hideBubble, placeBubble, trail, trailHead, whenLetGo, rowAt,
     get pressed() { return pressing > 0; },
     station: showStation, hideStation,
     refreshBubble() { if (bubbleIds) { bubble(bubbleAll, picked); placeBubble(); } },

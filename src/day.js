@@ -20,7 +20,7 @@ import { t } from './i18n.js';
 
 const SQUEEZE = { over: 74, slider: 190, room: 52 };   // the scale slider (74 px over the sheet, 190 tall) goes when it would reach the live mark
 
-export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromFiles, now, drawDelay, buzz = () => {}, openTrain = () => false, stationName = sig => sig, stationAt = () => null, liveOf = () => null, routeOf = async () => null }) {
+export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromFiles, now, drawDelay, buzz = () => {}, openTrain = () => false, openList = () => {}, stationName = sig => sig, stationAt = () => null, liveOf = () => null, routeOf = async () => null }) {
   let view = null, sheetPad = 0;
   // Its taps: at an earlier moment, and on a phone also at live while the bar is open (Max's phone, 2026-11-29:
   // "Rewind mode is total, even if not rewinded yet"; src/day-view.js setMode). A computer at live: the live map's own.
@@ -87,6 +87,7 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
   // only stops following, as live: a tap on the train or its bubble follows it again; Max's phone, 2026-11-30: a picked
   // train "zoomed in, it disappeared")
   let last = null;   // { id, p }
+  let groupList = null;   // the group bubble's trains: [{ id, label, company }] (its "+6": all of them in a list)
   const follow = (id) => {
     map.follow(() => { const p = frame.placeNow(id) ?? view?.heldLive(id); if (p) last = { id, p }; return p ?? (view?.waiting && last?.id === id ? last.p : null); },
       (why) => { if (why === 'lost') unpick(); }, { jumpFar: true });
@@ -216,8 +217,22 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
       stack().guard();   // (the browser's back takes it away: src/back.js)
       return true;
     },
-    // A group tapped at an earlier moment: a row each in the bubble (a row picks that train).
-    bubble(ids) { unpick(); view.bubble(ids); stack().guard(); },
+    // A group tapped at an earlier moment: a row each in the bubble (a row picks that train), four at most and "+6": all
+    // of them in the list live's "N trains" opens (list: [{ id, label, company }], src/map.js onGroupTap).
+    bubble(list) { unpick(); groupList = list; view.bubble(list.map(x => x.id)); stack().guard(); },
+    // A tap on the map where the group bubble's row is (its rows let the fingers through, for a pinch: src/day-view.js
+    // rowAt): that train picked, or "+6": the whole list. false: not on a row.
+    tapBubble(at) {
+      if (!mine() || !at || !view?.bubbleShown || stack()?.pinching) return false;
+      const hit = view.rowAt(at.x, at.y);
+      if (!hit) return false;
+      if (!hit.all) { pick(hit.id); return true; }
+      const list = groupList;
+      unpick();
+      // (a row: the list goes, the train picked; Rewind closed meanwhile: its live card)
+      if (list?.length) openList(list, (id) => { stack().home(0); if (mine()) pick(id); else openTrain(id); });
+      return true;
+    },
     back() {
       if (view?.stationShown) { view.hideStation(); return true; }
       if (view?.bubbleShown) { unpick(); return true; }

@@ -93,7 +93,8 @@
   #day-station .db-ends { font-size: 13px; font-weight: 750; }
   .day-bubble small { display: block; margin-top: 2px; color: var(--muted); font-size: 11px; font-weight: 600; }
   .day-bubble .db-more { color: var(--muted); font-size: 11.5px; }
-  .day-bubble button { pointer-events: auto; }
+  /* (its rows too let the fingers through to the map: a pinch on them zooms it; a tap is the map's, src/day.js tapBubble) */
+  .day-bubble .db-all { display: block; width: 100%; padding: 0; border: 0; background: none; font: inherit; font-size: 11.5px; color: var(--muted); }
   .day-bubble .db-pick { width: 100%; min-height: 32px; padding: 2px 4px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; cursor: pointer; align-items: center; }
   .day-bubble .db-pick:active { background: var(--hover); }
   /* (the picked train's own label: the bubble over it says it) */

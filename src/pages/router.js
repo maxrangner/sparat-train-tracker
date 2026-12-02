@@ -28,7 +28,8 @@ export function createRouter({ home, own, train, station, picker, dis, group, he
   }
   return function defineNow(key) {
     const def = define(key);
-    if (!def || !day.past || !LIVE_ONLY.has(key.split(':')[0])) return def;
+    // (a list of Rewind's own, its "+6": its rows pick the trains at the moment shown; src/day.js tapBubble)
+    if (!def || def.rewind || !day.past || !LIVE_ONLY.has(key.split(':')[0])) return def;
     return {
       name: def.name, kind: 'onlylive',
       show(el) {

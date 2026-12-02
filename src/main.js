@@ -133,8 +133,9 @@ const mapEl = document.getElementById('map');
 const panelEl = document.getElementById('panel');
 const map = createMap('map', {
   // A plain tap on the map: ☰'s menu closes in the same tap, and the tap goes on to what is under it (src/stack.js R1, R2).
-  onMapTap() {
+  onMapTap(e) {
     if (peek?.ate()) return true;   // (the finger lifted after a peek)
+    if (day.tapBubble(e?.point)) return true;   // (Rewind's group bubble: its rows let the fingers through; src/day.js)
     nav.dismiss();
     return false;
   },
@@ -157,7 +158,7 @@ const map = createMap('map', {
   },
   onStationTap(sig) { if (!day.station(sig)) stationPages.open(sig, { fromMap: true }); },   // (at an earlier moment: a bubble, src/day.js)
   onDisruptionTap(id) { disPages.open(id, { fromMap: true }); },
-  onGroupTap(list) { if (day.taps) day.bubble(list.map(x => x.id)); else picker.show(list, { fromMap: true }); },   // (Rewind's: src/day.js taps)
+  onGroupTap(list) { if (day.taps) day.bubble(list); else picker.show(list, { fromMap: true }); },   // (Rewind's: src/day.js taps)
 });
 // #meter in the address: the frame meter (src/meter.js), loaded only then.
 if (hash.has('meter')) import('./meter.js').then(m => m.startMeter(() => map.drawCounts()));
@@ -230,6 +231,7 @@ const about = createAbout({ map, panel, trains, lateness, mode: modeName, debugA
 // ---- ☰'s menu, The day, the way back ----
 const day = createDay({ map, panel, panelEl, stack: () => stack, frame, feeds: () => feeds, net: () => net, fromFiles, now, drawDelay: DRAW_DELAY_MS,
   buzz, openTrain: id => trainPages.open(id), stationName: sig => stations.name(sig),
+  openList: (list, pick) => picker.show(list, { fromMap: true, pick }),   // (Rewind's "+6": src/day.js tapBubble)
   stationAt: (sig) => { const st = stations.get(sig); return st ? stations.shownAt(st) : null; },
   // (a live train for Rewind's bubble at live: its number, company, lateness and where it is drawn; its trip's ends from its route)
   liveOf: (id) => { const r = trains.get(id), p = frame.placeNow(id); return r && p ? { id, number: r.number, brand: lateness.brand(id) ?? '', late: lateOf(id), lon: p.lon, lat: p.lat } : null; },
