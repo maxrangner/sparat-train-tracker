@@ -1,7 +1,9 @@
 // A release in one command (Max, 2026-11-18: yes to "one release command"; nothing automatic: a session runs it only
 // after his yes, and asks him first whether the app goes with it). It stops at the first problem.
 //   1. main, with nothing uncommitted;
-//   2. the full check (tools/check.mjs): a failure stops everything, nothing goes online;
+//   2. the check (tools/check.mjs): what has changed since it last passed (seconds right after the check before main;
+//      since 2026-12-03, docs/test-system.md: it ran everything again, ~30 minutes); the screens must run (a page
+//      answering, this folder's); a failure stops everything, nothing goes online;
 //   3. the version (docs/versions.md): --feature the middle number (something he can see or use), --fix the last;
 //      its own branch chore/version-X.Y.Z, merged --no-ff, tag vX.Y.Z;
 //   4. the page online (tools/deploy.mjs page), then the site is read to see it serves the new version;
@@ -64,8 +66,9 @@ if (dry) {
 }
 
 // The screen checks must run for a release (SPARAT_RELEASE: tools/check.mjs fails, instead of skipping them, when no
-// dev page answers; Codex's beta review point 8).
-step('the full check');
+// dev page answers, and fails a check that had nothing to check with; Codex's beta review point 8). Not --full: a
+// check that passed on these very files is not run again (2026-12-03).
+step('the check');
 if (spawnSync(process.execPath, ['tools/check.mjs'], { stdio: 'inherit', env: { ...process.env, SPARAT_RELEASE: '1' } }).status !== 0)
   stop('the check did not pass (or no dev page ran for the screen checks: start npm run dev)');
 

@@ -45,12 +45,26 @@ export function filesIn(...paths) {
   return out.sort();
 }
 
+// A file's contents for a stamp. The project's own version number is left out (2026-12-03, the test review): a
+// release changes it in package.json and package-lock.json, an input of every screen check, so the first check after
+// every release ran ~20 minutes on code that had not changed.
+function contentOf(f, abs) {
+  const raw = readFileSync(abs);
+  if (f !== 'package.json' && f !== 'package-lock.json') return raw;
+  try {
+    const j = JSON.parse(raw.toString('utf8'));
+    delete j.version;
+    if (j.packages?.['']) delete j.packages[''].version;
+    return JSON.stringify(j);
+  } catch { return raw; }
+}
+
 export function stampOf(files, extra = '') {
   const h = createHash('sha256').update(extra);
   for (const f of [...new Set(files)].sort()) {
     const abs = join(ROOT, f);
     h.update(`\n${f}:`);
-    h.update(existsSync(abs) ? createHash('sha256').update(readFileSync(abs)).digest('hex') : 'none');
+    h.update(existsSync(abs) ? createHash('sha256').update(contentOf(f, abs)).digest('hex') : 'none');
   }
   return h.digest('hex');
 }
