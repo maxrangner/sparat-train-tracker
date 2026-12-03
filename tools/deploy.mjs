@@ -74,6 +74,8 @@ RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
 Require all denied
 </Files>
 <IfModule mod_headers.c>
+# Not listed by search engines (not announced, public-plan step 9); the chats' link previews may still read the page
+Header always set X-Robots-Tag "noindex, nofollow"
 <FilesMatch "^(index\\.html)?$">
 Header set Cache-Control "no-cache"
 </FilesMatch>
@@ -134,7 +136,9 @@ h1{font-size:28px;margin:0 0 12px}p{margin:4px 0}.en{color:#6b7090}
 @media (prefers-color-scheme:dark){body{background:#15172a;color:#e6e8f5}.en{color:#9a9fc0}}</style></head>
 <body><div><h1>Spårat</h1><p>Spårat är pausat just nu.</p><p class="en" lang="en">Spårat is paused for now.</p></div></body></html>
 `;
-const ROBOTS ='# Spårat is not announced yet (public-plan step 9): please don\'t list it.\nUser-agent: *\nDisallow: /\n';
+// Search engines are kept off by noindex (HT_ROOT, the page's meta), not here: a chat's link preview reader that obeys
+// robots.txt must reach the page and its picture (2026-12-03). The heavy folders stay shut to every reader.
+const ROBOTS = '# Spårat is not announced yet (public-plan step 9): not listed (noindex).\nUser-agent: *\nDisallow: /data/\nDisallow: /tiles/\nDisallow: /count/\n';
 
 const sha = b => createHash('sha256').update(b).digest('hex');
 const mapFiles = () => readdirSync(join(ROOT, 'data/map')).filter(f => /^sweden-\d{4}-\d\d-\d\d\.pmtiles$/.test(f)).sort();
@@ -260,7 +264,7 @@ async function page() {
   const name = mapFiles().at(-1);
   if (!name || (await stat(`${SITE}/tiles/${name}`))?.size !== statSync(join(ROOT, 'data/map', name)).size)
     throw new Error(`the map file ${name} is not on the site yet: run tiles first`);
-  const b = spawnSync(process.execPath, ['tools/build-public.mjs', '--data', `${URL_}/data/`, '--map', `${URL_}/tiles/${name}`,
+  const b = spawnSync(process.execPath, ['tools/build-public.mjs', '--data', `${URL_}/data/`, '--map', `${URL_}/tiles/${name}`, '--site', PAGE_URL,
     ...(SUB ? ['--base', `/${SUB}/`] : ['--count', `${URL_}/${COUNT_PHP}`])],
     { cwd: ROOT, stdio: 'inherit' });
   if (b.status !== 0) throw new Error('build:public failed (or the key search found the key): nothing uploaded');
