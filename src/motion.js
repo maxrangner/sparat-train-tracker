@@ -37,7 +37,11 @@ export const easing = (name = '') => token(name ? `--ez-${name}` : '--ez');
 // sheet moves with it, so the two are one move).
 export function glideHeight(el, from, to = el?.offsetHeight, { time = 'fold', curve = 'ui' } = {}) {
   if (!el || !from || !to || from === to || reduceMotion()) return Promise.resolve();
+  // (clip, not hidden: a hidden box is a scroll box, so a sticky part inside it (Filter's "Fewer", bottom: 4px) stuck to
+  // the gliding box's bottom 4 px above its place and dropped there when the glide ended; TODO 104, 2026-12-03. A
+  // browser without clip (Safari before 16) keeps hidden)
   el.style.overflow = 'hidden';
+  el.style.overflow = 'clip';
   return el.animate([{ height: `${from}px`, boxSizing: 'border-box' }, { height: `${to}px`, boxSizing: 'border-box' }], { duration: ms(time), easing: easing(curve) })
     .finished.catch(() => {}).then(() => { el.style.overflow = ''; });
 }
