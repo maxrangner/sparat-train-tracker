@@ -48,6 +48,10 @@ const head = [
 ];
 if (!html.includes('</title>')) { console.log(`${PAGE} has no </title>`); process.exit(1); }
 html = html.replace('</title>', `</title>\n  ${head.join('\n  ')}`);
+// The project's notes in index.html's comments (names, dates, links to working pages) stay out of the public page
+// (2026-12-03); a comment inside a script or style would be cut short, so the build stops on one there.
+if (/<(script|style)\b[^>]*>(?:(?!<\/\1>)[\s\S])*<!--/i.test(html)) { console.log(`${PAGE}: a <!-- inside a script or style: not stripped`); process.exit(1); }
+html = html.replace(/[ \t]*<!--[\s\S]*?-->[ \t]*\r?\n?/g, '');
 writeFileSync(PAGE, html);
 console.log(`built dist-public/: data ${data}, map ${mapFile || 'OpenFreeMap'}${base ? `, in ${base}` : ''}, viewer count ${countUrl || 'off'}`);
 // Every secret, and a search that can't run is a failure too (plan to beta phase B, 2026-11-17: exit 2 used to pass).
