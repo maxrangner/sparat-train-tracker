@@ -49,7 +49,26 @@
         var lang = new URLSearchParams(location.hash.slice(1)).get('lang');
         try { lang = lang || (JSON.parse(localStorage.getItem('settings') || '{}') || {}).language; } catch (e) { /* storage blocked */ }
         lang = lang || ((navigator.languages && navigator.languages[0]) || navigator.language || '');
-        if (String(lang).toLowerCase().indexOf('sv') === 0) document.querySelector('#splash .splash-loading').textContent = 'Laddar…';
+        var sv = String(lang).toLowerCase().indexOf('sv') === 0;
+        if (sv) document.querySelector('#splash .splash-loading').textContent = 'Laddar…';
+        // A browser that can't run the map (soft launch, 2026-12-03): a plain line on the start screen instead of a raw
+        // error. Said only when something breaks before the map shows (the error catcher below): a WebGL error (none, or
+        // blocked graphics), or any error in a browser that lacks what the program uses (WebGL2 for the map library,
+        // AbortSignal.timeout, Object.hasOwn, color-mix: window.__oldBrowser, checked here cheaply; checked alone it
+        // would also stop browsers that mostly work). Later errors are then not shown (the line stays).
+        window.__cantRun = function () {
+          if (window.__unsupported) return;
+          window.__unsupported = true;
+          var el = document.querySelector('#splash .splash-loading');
+          el.removeAttribute('data-t');   // (the program's translation would put "Loading…" back)
+          el.textContent = sv ? 'Spårat kan inte köras i den här webbläsaren. Prova en uppdaterad Chrome, Safari eller Firefox.'
+            : 'Spårat can\'t run in this browser. Try an up-to-date Chrome, Safari or Firefox.';
+          el.style.cssText = 'opacity:1;max-width:min(340px,86vw);text-align:center;line-height:1.45';
+          document.getElementById('splash').classList.remove('gone');
+        };
+        var css = window.CSS && CSS.supports;
+        window.__oldBrowser = typeof WebGL2RenderingContext === 'undefined' || !window.AbortSignal || !AbortSignal.timeout ||
+          !Object.hasOwn || !css || !CSS.supports('color', 'color-mix(in srgb, red, blue)');
       })();
     </script>
     <script>
@@ -231,7 +250,10 @@
       var shown = false;
       window.__pageErrors = [];
       function show(text) {
+        if (window.__unsupported) return;   // "can't run in this browser" already said (the start screen's script)
         var splash = document.getElementById('splash');   // the start screen would hide the error
+        if (splash && !splash.hidden && !splash.classList.contains('gone') && window.__cantRun &&
+          (/webgl/i.test(String(text)) || window.__oldBrowser)) { window.__cantRun(); return; }   // (before the map shows)
         if (window.__started && (!splash || splash.hidden || splash.classList.contains('gone')) && document.querySelector('#status .count')) {
           window.__pageErrors.push({ text: String(text), at: Date.now() });
           if (window.__pageErrors.length > 5) window.__pageErrors.shift();
