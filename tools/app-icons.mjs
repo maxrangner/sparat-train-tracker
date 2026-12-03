@@ -32,6 +32,7 @@ function icon({ view = '0 0 1024 1024', clip = '', back = true, front = true, h 
 }
 const SQUARE = icon({ clip: '<rect width="1024" height="1024" rx="240"/>' });
 const ROUND = icon({ clip: '<circle cx="512" cy="512" r="512"/>', h: 720 * 0.85 });
+const FULL = icon({});   // the whole square: an iPhone rounds its own corners (public/apple-touch-icon.png, 2026-12-03)
 const LAYER = '-256 -256 1536 1536';   // 108 units, the visible 72 = the design's 1024
 const BACK = icon({ view: LAYER, front: false }), FORE = icon({ view: LAYER, back: false });
 
@@ -50,6 +51,7 @@ for (const [dpi, px] of Object.entries(SIZES)) {
   await shot(BACK, px * 108 / 48, `${RES}/mipmap-${dpi}/ic_launcher_background.png`);
   await shot(FORE, px * 108 / 48, `${RES}/mipmap-${dpi}/ic_launcher_foreground.png`);
 }
+await shot(FULL, 180, 'public/apple-touch-icon.png');   // an iPhone's home screen (180 px)
 const adaptive = '<?xml version="1.0" encoding="utf-8"?>\n<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">\n' +
   '    <background android:drawable="@mipmap/ic_launcher_background"/>\n    <foreground android:drawable="@mipmap/ic_launcher_foreground"/>\n</adaptive-icon>\n';
 for (const f of ['ic_launcher', 'ic_launcher_round']) writeFileSync(`${RES}/mipmap-anydpi-v26/${f}.xml`, adaptive);
@@ -59,4 +61,4 @@ const html = readFileSync('index.html', 'utf8'), line = /<link rel="icon"[^>]*>/
 if (!line.test(html)) throw new Error('index.html has no <link rel="icon">');
 writeFileSync('index.html', html.replace(line, `<link rel="icon" type="image/png" href="data:image/png;base64,${tab}">`));
 await browser.close();
-console.log(`icons: ${Object.keys(SIZES).length} sizes × 4 into ${RES}, the tab icon into index.html (${Math.round(tab.length / 1024)} kB)`);
+console.log(`icons: ${Object.keys(SIZES).length} sizes × 4 into ${RES}, public/apple-touch-icon.png, the tab icon into index.html (${Math.round(tab.length / 1024)} kB)`);
