@@ -40,6 +40,7 @@ export function createAbout({ map, panel, trains, lateness, mode, debugAsked }) 
   window.__bugMail = bugMail;   // (tools: the mail a tap would open)
   document.getElementById('bug-button').onclick = () => { window.location.href = bugMail(); };
   el.querySelector('.about-soon').hidden = true;
+  document.getElementById('bug-address').textContent = bugAddress();
 
   // The version and the commit it was built from (vite.config.js): a report names its build; "dev" on the PC's page.
   const versionEl = document.getElementById('about-version');
