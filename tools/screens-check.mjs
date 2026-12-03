@@ -100,6 +100,13 @@ try {
     // (Settings came from the menu: backed out of, the menu opens again by itself (Max, 2026-11-24, src/nav-menu.js
     // reopenOnHome), so ☰ answering is ☰ shutting it; until 2026-11-25 this step expected ☰ to open it and failed)
     const reopened = await page.evaluate(() => document.getElementById('nav-button').getAttribute('aria-expanded') === 'true');
+    // (☰ tapped the moment it stands: it rides the sheet down, and a tap at once landed where it was a frame ago, on the
+    // map; since Settings opens at full on a phone too (2026-12-03) its glide is longer and the tap missed every time.
+    // Still well inside the ~0.4 s after the swipe this step is about.)
+    await page.evaluate(() => new Promise(done => { let last = null, still = 0;
+      const step = () => { const y = document.getElementById('nav-button').getBoundingClientRect().top;
+        still = y === last ? still + 1 : 0; last = y; if (still >= 2) done(); else requestAnimationFrame(step); };
+      requestAnimationFrame(step); setTimeout(done, 1500); }));
     await touchTap('#nav-button');
     await sleep(300);
     const s = await sheetState(page);

@@ -634,7 +634,7 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
       head(train, route.product) +
       (stops.length
         ? `<div class="cd"></div><div class="way-row-slot"></div><div class="cd cd-tb"></div>` +
-          `<button class="panel-more" type="button"><span class="more"><span class="more-sign"></span>${t('allStops')}${icon('chevronUp', 16)}</span><span class="less">${t('fewerStops')}${icon('chevronDown', 16)}</span></button>` +
+          `<button class="panel-more" type="button"><span class="more"><span class="more-sign"></span>${t('allStops')}${icon('chevronDown', 16)}</span><span class="less">${t('fewerStops')}${icon('chevronDown', 16)}</span></button>` +
           '<div class="way-slot"></div><div class="tv-slot"></div>' +
           `<div class="panel-table tl"><div class="tl-head">` +
           // ("All places" back on the card, left of "Track": Max, 2026-11-23; the same setting as Settings → All places)
