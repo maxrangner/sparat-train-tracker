@@ -298,7 +298,7 @@ setInterval(() => {
 // ---- The one sheet ----
 const held = createHeldPages({ holder, pages: {
   // (a computer: full, as tall as it is; Max, 2026-11-26: "Settings should start expanded on pc")
-  settings: { el: settingsPage.el, name: () => t('settings'), kind: 'settings', onShow: settingsPage.onShow, startLevel: () => (isWide() ? 2 : 1) },
+  settings: { el: settingsPage.el, name: () => t('settings'), kind: 'settings', onShow: settingsPage.onShow, startLevel: 2 },
   help: { el: about.el, name: () => t('aboutApp'), kind: 'help', startLevel: 2 },   // (opens full, as tall as it is)
   conn: { el: status.connPage, name: () => t('connTitle'), kind: 'conn', onShow: () => status.showConn() },
 } });
