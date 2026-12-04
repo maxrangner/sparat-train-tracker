@@ -278,7 +278,10 @@ export function viewersLine(v, end) {
   if (!v || !v.days?.length) return null;
   const today = end ? new Date(end).toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm' }) : null;
   const y = v.days.filter(x => x.day < today).at(-1), t = v.days.find(x => x.day === today);
-  return `Viewers: ${y ? `${y.day} ${y.people} people (app ${y.app}, site ${y.site}), most at once ${y.peak}${y.peakAt ? ` at ${hm(y.peakAt)}` : ''}` : 'none counted yesterday'}${t ? `; today so far ${t.people}` : ''}.`;
+  // "at least": the fetcher stopped counting new ids at its limit for a day, or the day's file on one.com was full
+  // (fetcher/viewers.mjs atLeast; 2026-12-05, v1 review r7-6: such a day read low without a word).
+  const n = x => `${x.atLeast ? 'at least ' : ''}${x.people}`;
+  return `Viewers: ${y ? `${y.day} ${n(y)} people (app ${y.app}, site ${y.site}), most at once ${y.peak}${y.peakAt ? ` at ${hm(y.peakAt)}` : ''}` : 'none counted yesterday'}${t ? `; today so far ${n(t)}` : ''}.`;
 }
 
 export function summary(rows, mails, openKeys, ctx = {}) {

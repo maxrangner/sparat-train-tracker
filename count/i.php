@@ -20,8 +20,10 @@ $day = date('Y-m-d');
 $file = "$dir/$day.txt";
 clearstatcache();
 $new = !is_file($file);
-if (!$new && filesize($file) > 2000000) { http_response_code(507); exit; }
-file_put_contents($file, time() . " {$m[1]} {$m[2]}\n", FILE_APPEND | LOCK_EX);
+if (!$new && filesize($file) > 2000000) { http_response_code(507); exit; }   // (fetcher/viewers.mjs FILE_FULL is this number: a full day is counted as "at least")
+// A line that could not be written answers 500, not 204 (2026-12-05, v1 review codex 19: the result was ignored).
+// The page ignores the answer either way; the web host's log and a test by hand now tell the two apart.
+if (@file_put_contents($file, time() . " {$m[1]} {$m[2]}\n", FILE_APPEND | LOCK_EX) === false) { http_response_code(500); exit; }
 if ($new) {
   // The first call of a day: day files older than 8 days go.
   foreach (glob("$dir/*.txt") ?: [] as $f) {

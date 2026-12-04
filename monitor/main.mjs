@@ -119,7 +119,8 @@ function cleanViewers(v) {
   const list = (a, n) => (Array.isArray(a) ? a.slice(-n) : []);
   return {
     at: num(v.at), error: text(v.error),
-    days: list(v.days, 10).filter(d => /^\d{4}-\d\d-\d\d$/.test(obj(d).day ?? '')).map(d => ({ day: d.day, ...pick(d, ['people', 'app', 'site', 'peak', 'peakAt']) })),
+    days: list(v.days, 10).filter(d => /^\d{4}-\d\d-\d\d$/.test(obj(d).day ?? '')).map(d => ({ day: d.day, ...pick(d, ['people', 'app', 'site', 'peak', 'peakAt']),
+      ...(obj(d).atLeast === true ? { atLeast: true } : {}) })),   // (a day not counted to its end: the id limit or a full file, fetcher/viewers.mjs; 2026-12-05)
     hours: list(v.hours, 30).map(h => pick(obj(h), ['t', 'people', 'peak'])).filter(h => h.t !== null),
   };
 }
@@ -207,7 +208,7 @@ function writeDay(dayRows, partial = false) {
     mkdirSync(DAY_DIR, { recursive: true });
     const v = cur?.viewers?.days?.find(d => d.day === day) ?? null;
     appendFileSync(join(DAY_DIR, 'days.jsonl'), JSON.stringify({ day, partial: partial || dayRows.length < 1380, ...dayNumbers(dayRows), problems, ver: dayRows.at(-1).ver ?? null,
-      viewers: v && { people: v.people, app: v.app, site: v.site, peak: v.peak } }) + '\n');
+      viewers: v && { people: v.people, app: v.app, site: v.site, peak: v.peak, ...(v.atLeast ? { atLeast: true } : {}) } }) + '\n');
   } catch (e) { log(`day file: ${e.message}`); }
 }
 function readDays() {

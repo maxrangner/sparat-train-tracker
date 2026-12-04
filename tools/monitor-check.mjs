@@ -229,6 +229,12 @@ else console.log('ok   the summary after a restart lists the problem mailed befo
   check(`the summary page: ${kb.toFixed(1)} kB, every number in it, the days before (the whole day's line, not the part one)`,
     kb < 90 && !missing.length && !s.html.includes('>1<') && /Viewers: 2026-11-23 412 people \(app 96, site 316\), most at once 23 at 17:35/.test(s.text),
     `missing: ${missing.join(' | ')}`);
+  // A day the fetcher could not count to its end (fetcher/viewers.mjs atLeast: the day's id limit, or a full day file;
+  // 2026-12-05, v1 review r7-6): the mail says "at least", the page shows a plus.
+  const capped = summary(rows, mails, [], { ...ctx, viewers: { ...viewers, days: [{ ...viewers.days[0], people: 20000, app: 0, site: 20000, atLeast: true }] } });
+  check('the summary: a day counted only up to the limit says "at least 20000 people", the page "20 000+"; a whole day has neither',
+    /Viewers: 2026-11-23 at least 20000 people \(/.test(capped.text) && />20\s000\+</.test(capped.html) && !/at least/.test(s.text) && !s.html.includes('412+'),
+    capped.text.split('\n').find(l => l.startsWith('Viewers')));
   const none = summary(rows.slice(0, 600), [], [], { versionText: 'Spårat 0.7.0' });
   check('the summary page without the viewer count (before the release): says so, no viewer graphs, no empty week',
     none.html.includes('counted from the next release') && !none.html.includes('People at once') && none.html.includes('No days kept yet') && none.html.includes('watched 10 h of 24'));
@@ -250,7 +256,7 @@ async function live() {
     res.end(JSON.stringify({ now, up: 600, pid: 1, startedAt: now - 600000, memoryMB: 90,
       feeds: { positions: { mode: 'stream' }, passings: { mode: 'stream' }, newestReport: now - 3000 }, state: { trains: 100 },
       load: { asks: 1, askBytes: 1, streamBytes: 1 }, sizes: {}, cpu: { user: 0, system: 0 },
-      viewers: { at: now, error: null, days: [{ day: swedishParts(now).day, people: 5, app: 2, site: 3, peak: 4, peakAt: now }, { day: '<b>x', people: 9 }],
+      viewers: { at: now, error: null, days: [{ day: swedishParts(now).day, people: 5, app: 2, site: 3, peak: 4, peakAt: now, atLeast: true }, { day: '<b>x', people: 9 }],
         hours: [{ t: now - (now % 3600000), people: 5, peak: 4 }] } }));
   });
   let pings = 0;
@@ -272,8 +278,8 @@ async function live() {
     check(`the monitor live: ${r1.length} rows kept, ${pings} calls to the warning address, version "${r1[0]?.ver}"`,
       a.code === 0 && r1.length >= 5 && Math.abs(pings - r1.length) <= 1 && r1.every(r => r.ver === 'dev' && r.up) && /started \(Spårat dev;/.test(a.out), a.out);
     const dayLine = JSON.parse(readFileSync(join(dir, 'days.jsonl'), 'utf8').trim().split('\n').at(-1));
-    check(`the day file keeps the viewer count (${JSON.stringify(dayLine.viewers)}), an odd day name from the fetcher dropped`,
-      dayLine.viewers?.people === 5 && dayLine.viewers.app === 2 && dayLine.viewers.peak === 4 && !readFileSync(join(dir, 'days.jsonl'), 'utf8').includes('<b>'));
+    check(`the day file keeps the viewer count and its "at least" (${JSON.stringify(dayLine.viewers)}), an odd day name from the fetcher dropped`,
+      dayLine.viewers?.people === 5 && dayLine.viewers.app === 2 && dayLine.viewers.peak === 4 && dayLine.viewers.atLeast === true && !readFileSync(join(dir, 'days.jsonl'), 'utf8').includes('<b>'));
     const b = await runMonitor('http://127.0.0.1:1/ping', 6);
     const r2 = lines();
     check(`after a restart: ${r1.length} rows read back, ${r2.length - r1.length} more; a dead warning address logged once, no mail`,
