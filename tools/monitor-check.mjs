@@ -306,6 +306,27 @@ else console.log('ok   the summary after a restart lists the problem mailed befo
       && dayNumbers(rows.slice(0, 90)).siteDownMin === 0 && !/website/.test(quiet.text) && !quiet.html.includes('website down'),
     `siteDownMin ${d.siteDownMin}, offlineMin ${d.offlineMin}; ${line}`);
 }
+// The daily mail says how many quarters of the day Rewind has no history for (2026-12-05, v1 review r7-10; the
+// fetcher's status counts them, fetcher/history.mjs, and the rows carry its newest word: historyMissing). A fetcher
+// stopped for longer than a quarter left a hole in the day and nothing said so.
+{
+  const t0 = at('2026-11-23T07:01');
+  const day = (missing, over = () => ({})) => Array.from({ length: 600 }, (_, i) => {
+    const r = normal(t0 + i * MIN, { ver: '0.8.0', ...(missing === null ? {} : { historyMissing: i < 300 ? 0 : missing, historyQuarters: 96 }), ...over(i) });
+    r.offline = isOffline(r);
+    return r;
+  });
+  const holes = summary(day(2), [], [], {}), none = summary(day(0), [], [], {}), old = summary(day(null), [], [], {});
+  // (the fetcher not answering in the last minutes: its newest word still counts)
+  const down = summary(day(3, i => (i >= 590 ? { up: false, historyMissing: null, historyQuarters: null } : {})), [], [], {});
+  const line = s => s.text.split('\n').find(l => l.startsWith('Fetcher')) ?? '';
+  check('the daily mail says how many quarters of an hour Rewind has no history for (2 of the last 96); not on a whole day, nor for a fetcher that does not tell',
+    /; Rewind has no history for 2 quarter\(s\) of an hour of the last 96\.$/.test(line(holes)) && holes.html.includes('Rewind: no history for 2 quarter(s) of an hour')
+      && dayNumbers(day(2)).historyMissing === 2 && dayNumbers(day(0)).historyMissing === 0 && dayNumbers(day(null)).historyMissing === null
+      && !/Rewind/.test(none.text) && !none.html.includes('Rewind') && !/Rewind/.test(old.text) && !old.html.includes('Rewind')
+      && /Rewind has no history for 3 quarter\(s\)/.test(line(down)),
+    `${line(holes)} | ${line(none)} | ${line(old)} | ${line(down)}`);
+}
 // The waiting mails over a restart (2026-12-05, v1 review, Codex's point 14; decisions C17): the mailer kept them in
 // memory only, so a mail made while the mail server could not be reached was lost when the monitor restarted, and the
 // rules' memory (kept) already said it was mailed. Now they are kept in a file beside the monitor's other files
@@ -371,6 +392,7 @@ async function live() {
     res.end(JSON.stringify({ now, up: 600, pid: 1, startedAt: now - 600000, memoryMB: 90,
       feeds: { positions: { mode: 'stream' }, passings: { mode: 'stream' }, newestReport: now - 3000 }, state: { trains: 100 },
       load: { asks: 1, askBytes: 1, streamBytes: 1 }, sizes: {}, cpu: { user: 0, system: 0 },
+      history: { quarters: 96, missing: 2, since: now - 3 * 86400000, more: '<b>' },   // (Rewind's holes, fetcher/history.mjs status; 2026-12-05)
       // (the kinds the fetcher calls late, fetcher/files.mjs lateKinds: until 2026-11-28 the monitor dropped them on the
       // way in and the "data stopped updating" mail never went; this pretend status had none, so nothing would have
       // caught it. An odd kind name is dropped. Not mailed here: the pretend fetcher has run only 10 minutes.)
@@ -421,6 +443,8 @@ async function live() {
     check(`the monitor live: the fetcher's late kinds reach the rows (${JSON.stringify(r1.at(-1)?.late)}), an odd kind name dropped`,
       JSON.stringify(r1.at(-1)?.late) === JSON.stringify([{ kind: 'stations', age: 1500, every: 86400, never: true }, { kind: 'disruptions', age: 960, every: 300 }])
         && !/part of the map's data stopped updating/.test(a.out), a.out);
+    check(`the monitor live: the fetcher's count of quarters without history reaches the rows (${r1.at(-1)?.historyMissing} of ${r1.at(-1)?.historyQuarters}) and the day file`,
+      r1.at(-1)?.historyMissing === 2 && r1.at(-1).historyQuarters === 96 && dayLine.historyMissing === 2, JSON.stringify(r1.at(-1)));
     // The website's file is read, not only asked for: an error page sent as "found" is told in the rows and mailed.
     check(`the monitor live: the website answers 200 with an error page: the rows say the file can't be read ("${r1.at(-1)?.one?.bad}") and it is mailed`,
       siteGets > 0 && r1.slice(-3).every(r => r.one?.status === 200 && r.one.bad === 'not JSON') && /problem: the map's data on one\.com cannot be read/.test(a.out), a.out);

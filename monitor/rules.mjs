@@ -9,6 +9,8 @@ import { summaryHtml } from './summary-mail.mjs';
 //   asks, refused (Trafikverket "too many requests"), trvFailed, bytesIn, streamsOpened, feeds ('stream/stream')
 //   uploads (uploading at all), upOk, upFailed, reconnects, bytesOut, upAgo (s since the last good upload, null: none)
 //   reportAge (s since the newest position report, null: none yet), trains
+//   historyMissing, historyQuarters (Rewind: of the last day's quarters of an hour, how many have no history file, as
+//          the fetcher counts them, fetcher/history.mjs status; null: not told, a fetcher before 2026-12-05 or not up)
 //   one: { status: 200 | 404 | 429 | 'error' | 'off' (not set), age (s, null: no file found),
 //          bad (only with 200: why what came is not the live file, liveFileProblem below) }
 //   offline (the monitor couldn't reach the internet: its read of one.com failed with no answer at all)
@@ -280,6 +282,7 @@ const MB = b => `${(b / 1e6).toFixed(1)} MB`;
 // One day's (or the last 24 hours') numbers: for the summary mail and the day file.
 export function dayNumbers(rows) {
   const n = rows.length;
+  const hist = rows.findLast(x => typeof x.historyMissing === 'number');   // the newest word from the fetcher
   const kinds = [...new Set(rows.flatMap(x => Object.keys(x.sizes ?? {})))].sort((p, q) => order(p) - order(q));   // (a kind not in the list after those that are: review 2026-11-28)
   return {
     from: rows[0]?.t ?? null, to: rows.at(-1)?.t ?? null, minutes: n,
@@ -293,6 +296,9 @@ export function dayNumbers(rows) {
     // the minutes the website did not answer, as the site-down rule judges a row (2026-12-05, TODO 114 "the daily
     // mail": only the 429 and 404 minutes were counted, so a day with the site down read like any other)
     siteDownMin: rows.filter(x => siteDown(x)).length,
+    // Rewind's holes (2026-12-05, v1 review r7-10): the quarters of the last day with no history file, as the fetcher
+    // said last (it counts the day up to then itself: the fetcher was stopped over the whole of such a quarter)
+    historyMissing: hist?.historyMissing ?? null, historyQuarters: hist?.historyQuarters ?? null,
     reportAgeMed: med(rows.map(x => x.reportAge)), reportAgeMax: max(rows.map(x => x.reportAge)),
     trainsMax: max(rows.map(x => x.trains)),
     sizes: Object.fromEntries(kinds.map(k => [k, { med: med(rows.map(x => x.sizes?.[k])), max: max(rows.map(x => x.sizes?.[k])) }])),
@@ -337,7 +343,7 @@ export function summary(rows, mails, openKeys, ctx = {}) {
     rows.length < 1380 ? `(The monitor has watched for ${Math.round(rows.length / 60 * 10) / 10} h of the last 24.)` : 'The last 24 hours:',
     versionLine(rows, ctx),
     '',
-    `Fetcher: running ${d.upPct} % of the time, ${d.restarts} restart(s)${d.offlineMin ? `; internet out ${d.offlineMin} min in all` : ''}.`,
+    `Fetcher: running ${d.upPct} % of the time, ${d.restarts} restart(s)${d.offlineMin ? `; internet out ${d.offlineMin} min in all` : ''}${d.historyMissing ? `; Rewind has no history for ${d.historyMissing} quarter(s) of an hour${d.historyQuarters ? ` of the last ${d.historyQuarters}` : ''}` : ''}.`,
     `Trafikverket: ${d.asks} questions (${(d.asks / Math.max(1, d.minutes)).toFixed(1)} a minute, most ${d.asksMax} in one minute), ${d.streamsOpened} stream(s) opened, ${d.refused} "too many requests", ${d.trvFailed} failed, ${MB(d.bytesIn)} received.`,
     `one.com: ${d.upOk} uploads, ${d.upFailed} failed, ${d.reconnects} reconnects, ${MB(d.bytesOut)} sent; the file viewers read was ${d.fileAgeMed ?? '-'} s old in the middle, ${d.fileAgeMax ?? '-'} s at worst when found${d.fileMissingMin ? `, none recent in ${d.fileMissingMin} minute(s)` : ''}${d.siteDownMin ? `, the website did not answer in ${d.siteDownMin} minute(s)` : ''}${d.oneRefused ? `; "too many requests" ${d.oneRefused} time(s)` : ''}.`,
     `Train positions: the newest report ${d.reportAgeMed ?? '-'} s old in the middle, ${d.reportAgeMax === null ? '-' : d.reportAgeMax < 120 ? d.reportAgeMax + ' s' : Math.round(d.reportAgeMax / 60) + ' min'} at worst; up to ${d.trainsMax ?? '-'} trains at once.`,

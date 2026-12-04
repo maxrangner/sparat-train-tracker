@@ -110,6 +110,9 @@ function cleanStatus(s) {
       .map(([k, v]) => [k, { name: /^[a-z0-9.-]{1,60}$/.test(obj(v).name ?? '') ? v.name : null, bytes: num(obj(v).bytes), gz: num(obj(v).gz) }])),
     cpu: pick(obj(s.cpu), ['user', 'system']),
     viewers: cleanViewers(s.viewers),
+    // Rewind: the last day's quarters and how many of them have no history file (fetcher/history.mjs status;
+    // 2026-12-05, v1 review r7-10: a restart longer than a quarter leaves a hole in the day; the daily mail says it)
+    history: pick(obj(s.history), ['quarters', 'missing']),
     // the kinds whose newest file is late (fetcher/files.mjs lateKinds; until 2026-11-28 left out here, so the
     // "data stopped updating" mail never went: the code review of 2026-11-28, finding 1)
     late: (Array.isArray(s.late) ? s.late : []).slice(0, 40).filter(k => /^[a-z0-9-]{1,20}$/.test(obj(k).kind ?? ''))
@@ -203,6 +206,7 @@ async function minuteRow() {
     late: (fresh?.late ?? []).filter(k => typeof k?.kind === 'string').map(k => ({ kind: k.kind, age: Number(k.age) || 0, every: Number(k.every) || 0, ...(k.never === true ? { never: true } : {}) })),
     reportAge: fresh?.feeds.newestReport ? Math.max(0, Math.round((fresh.now - fresh.feeds.newestReport) / 1000)) : null,
     trains: fresh?.state.trains ?? null,
+    historyMissing: fresh?.history.missing ?? null, historyQuarters: fresh?.history.quarters ?? null,
     one,
     sizes: fresh ? Object.fromEntries(Object.entries(fresh.sizes ?? {}).map(([k, s]) => [k, s.gz])) : {},
     memMB: fresh?.memoryMB ?? null, cpuPct: elapsed > 0 ? Math.round(1000 * cpuMs / elapsed) / 10 : null,

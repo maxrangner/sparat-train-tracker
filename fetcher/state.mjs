@@ -128,6 +128,11 @@ export function createState() {
       for (const s of history.keys()) if (s < slot) history.delete(s);   // a slot never taken (a clock moved): let go
       return b ? [...b.values()] : [];
     },
+    // Over a restart (2026-12-05, v1 review r7-10; fetcher/history.mjs keeps the running slot on disk): a slot's trains
+    // so far, left where they are, and a slot's trains put back as they were gathered before the stop (the next
+    // sample goes on from them: a train's `until` moved on, a point only for a report newer than its last).
+    peekHistory: slot => [...(history.get(slot)?.values() ?? [])],
+    putHistory(slot, trains) { history.set(slot, new Map(trains.map(tr => [tr.id, tr]))); },
     historySlots: () => [...history.keys()],
     markAsked(ids, at) { for (const id of ids) { let t = planned.get(id); if (!t) planned.set(id, t = { rows: new Map(), until: 0, asked: 0, brand: null }); t.asked = at; } },
     // (count.passings, every passing seen, was spread over passings, the ones kept, until 2026-11-24: the status said 144523)

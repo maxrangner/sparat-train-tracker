@@ -11,13 +11,20 @@
 //   - the page's reader (src/files-source.js history()) on a pretend site: every slot asked by its name, a missing one
 //     a gap (rows null), the slot running now not asked;
 //   - src/day-trains.js: a train between its two points (its speed changing gently, from standing at its first), standing at its last point, gone after
-//     its slot, nothing in a gap; on the recording's files every train placed within its two points.
+//     its slot, nothing in a gap; on the recording's files every train placed within its two points;
+//   - a restart of the fetcher (fetcher/history.mjs, 2026-12-05): stopped mid-quarter and started again, the quarter's
+//     file and the day's overview are those of a fetcher never stopped; stopped over a quarter's end, that quarter
+//     goes out with what it had; how many quarters have no file (the monitor's daily mail); a kept file of no use.
 // Run: node tools/history-check.mjs     exit code 0: all hold; 1: one failed
 import { gzipSync } from 'node:zlib';
+import { mkdtempSync, rmSync, writeFileSync, readdirSync, statSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 import { historyOf, historyRow, historyName, historySlot, historyUntil, historyCounts, daySumOf, HISTORY_MS, HISTORY_EVERY_MS, FORMAT } from '../src/live-file.js';
 import { createState } from '../fetcher/state.mjs';
 import { buildHistory, buildDaySum, createShelf } from '../fetcher/files.mjs';
+import { createHistory, KEPT_NAME } from '../fetcher/history.mjs';
 import { createTimetable } from '../fetcher/timetable.mjs';
 import { ticksFor } from '../src/day-ticks.js';
 import { startFilesSource } from '../src/files-source.js';
@@ -259,6 +266,104 @@ if (files.length) {
   }
   const T = files[1]?.t ?? files[0].t, frame = performance.now(), list = day.at(T + 30000), ms = performance.now() - frame;
   ok(n > 1000 && out === 0 && lost === 0, `the recording's trains placed between their two points as drawn: ${n - out}/${n} (${moved} points moved by the top speed; trains missing a point: ${lost}); a frame of ${list.length} trains ${ms.toFixed(2)} ms`);
+}
+// ---------- 5. over a restart of the fetcher (fetcher/history.mjs) ----------
+// 2026-12-05, v1 review r7-10 (Codex's point 16): the samples of the quarter being gathered and the day's overview were
+// in memory only, so every restart lost the quarter so far (its file began at the restart) and the overview's bars
+// from before. Now they are kept in the fetcher's state folder after each sample and read at the start. Here: pretend
+// trains reporting every 20 s, the fetcher's own memory, shelf and history code, the clock stepped by hand (a live file
+// every 5 s), the kept file in a temporary folder.
+{
+  const dir = mkdtempSync(join(tmpdir(), 'sparat-history-check-'));
+  try {
+    const Q = Z('2026-11-22T15:00:00Z'), M = 60000, slotQ = historySlot(Q);   // a quarter's start (16:00 Swedish)
+    const ids = ['1/2026-11-22', '2/2026-11-22', '3/2026-11-22'];
+    const start = (now, file = null, logs = []) => {
+      const state = createState(), shelf = createShelf();
+      // (as the passings stream's first answer after a start: the trains' lateness)
+      state.addPassings(ids.map((id, k) => ({ key: id, station: 'Cst', activity: 'Avgang', time: Q - 30 * M, minutes: k * 4, brand: 'SJ' })), now, { first: true });
+      return { state, shelf, logs, hist: createHistory({ state, shelf, file, now, log: m => logs.push(m) }) };
+    };
+    // The clock from `from` up to `to`: a report from each train every 20 s, a live file's tick every 5 s (+50 ms).
+    const go = (run, from, to, which = ids) => {
+      for (let t = from; t < to; t += 5000) {
+        if (t % 20000 === 0) run.state.addRecords(which.map(id => ({ id, number: id.split('/')[0], lon: 18 + Number(id[0]) + (t - Q) / 6e7, lat: 59 + (t - Q) / 9e7, speed: 100, bearing: 45, time: t - 3000 })), t);
+        run.hist.tick(t + 50);
+      }
+    };
+    const fileOf = (run, slot) => { const f = run.shelf.get(historyName(slot)); return f ? JSON.parse(f.json) : null; };
+    const sumOf = run => { const n = run.shelf.names().daysum; return n ? JSON.parse(run.shelf.get(n).json) : null; };
+    const BEGIN = Q - 2 * M, STOP = Q + 7 * M + 20000;   // started 15:58, stopped 16:07:20
+
+    // A fetcher never stopped (no file kept: memory only, as before): what the quarter's file and the overview should be.
+    const whole = start(BEGIN);
+    go(whole, BEGIN, Q + 15 * M + 10000);
+    const want = fileOf(whole, slotQ), wantSum = sumOf(whole);
+    ok(want?.trains.length === 3 && want.trains.every(r => r.length === 13 && r[5].length === 15) && wantSum?.slots.length === 2,
+      `a fetcher never stopped: the quarter's file has each train's 15 points, the overview both quarters (${want?.trains.map(r => r[5].length).join(' ')}; ${wantSum?.slots.length})`);
+
+    // Stopped mid-quarter (16:07:20) and started again 20 s later.
+    const file = join(dir, KEPT_NAME);
+    const a = start(BEGIN, file);
+    go(a, BEGIN, STOP);
+    const size = statSync(file).size;
+    const b = start(STOP + 20000, file);
+    go(b, STOP + 20000, Q + 15 * M + 10000);
+    const got = fileOf(b, slotQ), gotSum = sumOf(b);
+    ok(isDeepStrictEqual(got, want), `stopped mid-quarter and started again: the quarter's file holds the samples from before the stop, exactly the file of a fetcher never stopped (${got?.trains.map(r => r[5].length).join(' ')} points; first at ${got ? new Date(got.t + got.trains[0]?.[5][0] * 1000).toISOString().slice(11, 19) : '-'}Z)`);
+    ok(isDeepStrictEqual(gotSum, wantSum), `... and the day's overview holds the quarters from before the stop (${gotSum?.slots.map(r => r[0] - slotQ).join(' ')})`);
+    ok(fileOf(b, slotQ - 1) === null && readdirSync(dir).join() === KEPT_NAME && b.logs.some(l => /goes on from before the restart/.test(l)),
+      `... a quarter already made is not made again, no temporary file is left, the log says it goes on (${readdirSync(dir).join(', ')}; ${size} bytes kept for 3 trains)`);
+
+    // A train that left the map before the stop is still in the quarter's file.
+    const dir2 = mkdtempSync(join(tmpdir(), 'sparat-history-check-'));
+    try {
+      const f2 = join(dir2, KEPT_NAME);
+      const c = start(BEGIN, f2);
+      go(c, BEGIN, STOP);
+      const d = start(STOP + 20000, f2);
+      go(d, STOP + 20000, Q + 15 * M + 10000, ids.slice(0, 2));   // train 3 reports nothing after the restart
+      const gone = fileOf(d, slotQ)?.trains.find(r => r[0] === ids[2]);
+      ok(gone && gone[5].length === 8 && historyOf(gone, Q).until === Q + 7 * M, `a train not heard of after the restart keeps its points from before (${gone?.[5].length} points, on the map until ${gone ? new Date(historyOf(gone, Q).until).toISOString().slice(11, 16) : '-'}Z)`);
+
+      // Stopped over the quarter's end (16:07:20 to 16:16:30): that quarter's file was never made; at the start it goes
+      // out with what it had. Then on: the next quarter (started midway) and the overview with all three.
+      const e = start(BEGIN, f2);
+      go(e, BEGIN, STOP);
+      const g = start(Q + 16 * M + 30000, f2);
+      const early = fileOf(g, slotQ);
+      go(g, Q + 16 * M + 30000, Q + 30 * M + 10000);
+      const st = g.hist.status(Q + 31 * M + 30000);
+      ok(early?.trains.length === 3 && early.trains.every(r => r[5].length === 8) && early.t === Q && early.slot === slotQ && early.kind === 'history' && early.v === FORMAT && early.every === HISTORY_EVERY_MS,
+        `stopped over the quarter's end: at the start that quarter goes out with what it had (${early?.trains.map(r => r[5].length).join(' ')} points)`);
+      ok(sumOf(g)?.slots.map(r => r[0] - slotQ).join() === '-1,0,1' && st.missing === 0 && st.quarters === 2,
+        `... the overview has the quarter before, that one and the next; no quarter without a file (${sumOf(g)?.slots.map(r => r[0] - slotQ).join(' ')}; ${st.missing} of ${st.quarters})`);
+
+      // Stopped for more than a quarter (16:07:20 to 16:40:30): 16:15-16:30 has no file, and the status says so.
+      const h = start(BEGIN, f2);
+      go(h, BEGIN, STOP);
+      const k = start(Q + 40 * M + 30000, f2);
+      go(k, Q + 40 * M + 30000, Q + 45 * M + 10000);
+      const st2 = k.hist.status(Q + 46 * M + 30000);
+      ok(fileOf(k, slotQ) && !fileOf(k, slotQ + 1) && fileOf(k, slotQ + 2) && st2.missing === 1 && st2.quarters === 3 && st2.since === BEGIN,
+        `stopped for 33 minutes: one quarter has no history file, and the status counts it (${st2.missing} of ${st2.quarters})`);
+      ok(whole.hist.status(Q + 16 * M + 30000).missing === 0 && whole.hist.status(Q + 16 * M + 30000).quarters === 1, `a fetcher never stopped: none missing (${JSON.stringify(whole.hist.status(Q + 16 * M + 30000))})`);
+
+      // Stopped for more than a day: nothing from the kept file is used; every quarter of the last day counts as missing.
+      const late = start(Q + 26 * 60 * M, f2);
+      const st3 = late.hist.status(Q + 26 * 60 * M);
+      ok(late.shelf.all().length === 0 && late.hist.sums().size === 0 && st3.missing === 96 && st3.quarters === 96,
+        `stopped for 26 hours: the kept quarter and counts are too old to use (${late.shelf.all().length} files, ${late.hist.sums().size} counts; ${st3.missing} of ${st3.quarters} quarters without a file)`);
+
+      // A kept file that is not what the fetcher writes: started without it, said in the log, nothing thrown.
+      let threw = null, junk = null;
+      for (const body of [Buffer.from('not packed'), gzipSync('{"v":1,"since":"x"}'), gzipSync('[1,2]'), gzipSync(JSON.stringify({ v: 1, at: Q, since: BEGIN, sums: [[slotQ - 1, 'a']], history: { slot: slotQ, t: Q, trains: [[1, 2], null] } }))]) {
+        writeFileSync(f2, body);
+        try { junk = start(Q + 5 * M, f2); go(junk, Q + 5 * M, Q + 6 * M); } catch (err) { threw = err; }
+      }
+      ok(!threw && junk.hist.sums().size === 0 && junk.state.peekHistory(slotQ).length === 3, `a kept file of another shape: started without it, nothing thrown${threw ? ` (${threw.message})` : ''}`);
+    } finally { rmSync(dir2, { recursive: true, force: true }); }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 console.log(failed ? `history-check FAILED: ${failed} (${((Date.now() - T0) / 1000).toFixed(1)} s)` : `history-check ok (${((Date.now() - T0) / 1000).toFixed(1)} s)`);
 process.exit(failed ? 1 : 0);
