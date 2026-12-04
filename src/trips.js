@@ -41,13 +41,29 @@ export function nextTwo(trains, now) {
   return { next: run[0] ?? null, after: run[1] ?? null };
 }
 
+// When a train gets to a row that Trafikverket gives no time for: with neither a real nor an expected time, on a train
+// late now (late: its minutes late on the map; null or undefined: not known, not on the map), the planned time plus that
+// lateness, a guess: the train card's own rule (src/panel.js whenAt, 'guess', its "≈"). Else when(r). { at, guess }.
+export function whenGuess(r, late) {
+  if (r.actual == null && r.estimated == null && late > 0) return { at: r.planned + late * 60000, guess: true };
+  return { at: when(r), guess: false };
+}
+
 // A change at C: how it looks for a first train arriving at C (arrC row) and a second leaving C (depC row).
 // { minutes: expected minutes between them, lost: under 0 (the second leaves before the first arrives), tight: under
-// MIN_CHANGE_MIN, tracks: [arrival track, departure track] }.
-export function change(arrC, depC) {
-  const minutes = Math.round((when(depC) - when(arrC)) / 60000);
-  return { minutes, lost: depC.canceled || arrC.canceled || minutes < 0, tight: minutes < MIN_CHANGE_MIN, tracks: [arrC.track || null, depC.track || null] };
+// MIN_CHANGE_MIN, tracks: [arrival track, departure track], guess }.
+// lateOf(row) -> the row's train's minutes late now, or null (v1 review r5-4, 2026-12-05): a first train 20 min late
+// with no expected time at C was counted from its planned arrival, "8 min to change" in green, while its card counted
+// down to 20 minutes later. Its arrival is then whenGuess's, and guess says so: shown with "≈", and never as fine
+// (changeLook). Only the arrival: the second train's departure stays at what Trafikverket says (a guess there would
+// give minutes that may not be there).
+export function change(arrC, depC, lateOf = null) {
+  const arr = whenGuess(arrC, lateOf?.(arrC));
+  const minutes = Math.round((when(depC) - arr.at) / 60000);
+  return { minutes, lost: depC.canceled || arrC.canceled || minutes < 0, tight: minutes < MIN_CHANGE_MIN, tracks: [arrC.track || null, depC.track || null], guess: arr.guess };
 }
+// How a change is shown: 'lost' (red), 'tight' (yellow) or 'ok' (green). A guess is yellow at best.
+export const changeLook = ch => (ch.lost ? 'lost' : ch.tight || ch.guess ? 'tight' : 'ok');
 
 // A pinned change's two rows at its station ("Add my change"; c: { a, b } with each train's public number and its run's
 // day): the first train's arrival among arrs, the second's departure among deps; null for one not there.
@@ -67,15 +83,17 @@ export const changePast = (c, dep, today, now) => Boolean(dep) && c.day < today
 // change as tight or lost instead of quietly pairing with a later train). Each { first, second, change, rescue } where
 // first and second are direct()'s rows; second is null when no train C → B leaves after it today; rescue, when the
 // change is lost: { second, change } with the first later train that works by expected times, or null.
-export function withChange(depA, arrC, depC, arrB) {
+// lateOf: change()'s (the first train's lateness now when its arrival at C has no expected time).
+export function withChange(depA, arrC, depC, arrB, lateOf = null) {
   const legs1 = direct(depA, arrC), legs2 = direct(depC, arrB);
   return legs1.map(first => {
     const second = legs2.find(x => !x.canceled && x.dep.planned >= first.arr.planned + MIN_CHANGE_MIN * 60000) ?? null;
-    const ch = second ? change(first.arr, second.dep) : null;
+    const ch = second ? change(first.arr, second.dep, lateOf) : null;
     // Lost: the first second train that still works by expected times (on 17 Nov's switch fault every change at
     // Hässleholm was lost; the trip page then says which later train to take).
-    const rescue = ch?.lost ? legs2.find(x => !x.canceled && x !== second && when(x.dep) >= when(first.arr) + MIN_CHANGE_MIN * 60000) ?? null : null;
-    return { first, second, change: ch, rescue: rescue && { second: rescue, change: change(first.arr, rescue.dep) } };
+    const arrAt = whenGuess(first.arr, lateOf?.(first.arr)).at;
+    const rescue = ch?.lost ? legs2.find(x => !x.canceled && x !== second && when(x.dep) >= arrAt + MIN_CHANGE_MIN * 60000) ?? null : null;
+    return { first, second, change: ch, rescue: rescue && { second: rescue, change: change(first.arr, rescue.dep, lateOf) } };
   });
 }
 

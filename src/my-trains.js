@@ -14,9 +14,9 @@
 // The rows: src/trafikverket.js fetchStationDay (whole-day boards, the files' day kind), each kept a minute; the trains
 // matched by src/trips.js. Refreshed about every minute while shown (the line, a trip's page), not while the page is
 // hidden.
-import { direct, nextTwo, withChange, change, when, lateAt, titleSpaces, pinnedRows, changePast } from './trips.js';
+import { direct, nextTwo, withChange, change, changeLook, when, lateAt, titleSpaces, pinnedRows, changePast } from './trips.js';
 import { favourites, tripKey } from './favourites.js';
-import { fetchStationDay, fetchRoute, boardGone } from './trafikverket.js';
+import { fetchStationDay, fetchRoute, boardGone, trainKey } from './trafikverket.js';
 import { now, hhmm, swedishDay, addDays } from './clock.js';
 import { t } from './i18n.js';
 import { esc } from './html.js';
@@ -35,7 +35,10 @@ const LIST_MAX = 14;            // trains on a trip's page
 // showStation(sig): the map shows that station above the sheet (a change tapped: Max, 2026-11-23, "the map should show
 // where it is").
 // showTrip({ sigs, trains }): a trip's page shown: the map on its stations (in order), its next train(s) by their ids.
-export function createMyTrains({ stack, line, stationName, findStations, openTrain, trainInfo, redrawHome, showStation = () => {}, showTrip = () => {} }) {
+// lateOf(key): a train's minutes late now, as on the map, by its id (a row's key); null when not known or not on the
+// map. For a change whose first train has no expected time at the change station (v1 review r5-4; src/trips.js change).
+export function createMyTrains({ stack, line, stationName, findStations, openTrain, trainInfo, redrawHome, showStation = () => {}, showTrip = () => {}, lateOf = () => null }) {
+  const lateNow = r => (r?.key ? lateOf(r.key) : null);
   // ---------- the stations' days, kept a minute ----------
   // Over midnight (v1 review r5-3, 2026-12-05): a day here is the day plus the next day's first hours (fetchStationDay's
   // over), so the 23:41 that arrives 00:19 is a train of today's and the 00:05 onward can be picked at 23:55; d: the
@@ -72,7 +75,7 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
         results.set(trip.key, { trains: direct(a, b), partial: [a, b].some(x => x.partial) });
       } else {
         const [a, c1, c2, b] = await Promise.all([day(trip.from, 'Avgang'), day(trip.via, 'Ankomst'), day(trip.via, 'Avgang'), day(trip.to, 'Ankomst')]);
-        results.set(trip.key, { pairs: withChange(a, c1, c2, b), partial: [a, c1, c2, b].some(x => x.partial) });
+        results.set(trip.key, { pairs: withChange(a, c1, c2, b, lateNow), partial: [a, c1, c2, b].some(x => x.partial) });
       }
     } catch (e) {
       console.warn('my trains:', e.message);
@@ -121,8 +124,11 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
   // "16:52" with the expected time under it when late.
   const timeHtml = r => `${hhmm(r.planned)}${!r.canceled && late(r) > 0 ? `<small class="m ${lateClass(late(r))}">${hhmm(when(r))}</small>` : ''}`;
   const tripName = trip => `${stationName(trip.from)} → ${stationName(trip.to)}`;
-  const changeClass = ch => (!ch ? '' : ch.lost ? 'lost' : ch.tight ? 'tight' : 'ok');
-  const changeWords = ch => (ch.lost ? t('changeLost') : t('changeMin', ch.minutes)) +
+  // (a guess, the first train's lateness now added where it has no expected time: "≈" before it, yellow at best; v1
+  // review r5-4)
+  const changeClass = ch => (ch ? changeLook(ch) : '');
+  const about = ch => (ch.guess ? '≈ ' : '');
+  const changeWords = ch => about(ch) + (ch.lost ? t('changeLost') : t('changeMin', ch.minutes)) +
     (ch.tracks[0] || ch.tracks[1] ? ` · ${t('trackShort')} ${ch.tracks[0] ?? '–'} → ${ch.tracks[1] ?? '–'}` : '');
   // What to say when no train is found. Only part of the day known (the site's files held only the stations' next
   // hours: a server without day files, its first minute after a start, a day file that didn't come): later trains not
@@ -144,7 +150,7 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
     if (!r) return { text: t('loading'), at: null };
     if (!r.dep) return { text: t('tripNoAnswer'), at: null };
     if (r.dep.actual && r.dep.actual < now()) return { text: t('changeDone'), at: null, done: true };
-    const ch = r.arr ? change(r.arr, r.dep) : null;
+    const ch = r.arr ? change(r.arr, r.dep, lateNow) : null;
     return { at: when(r.dep), ch, dep: r.dep, text: [t('changeAt', stationName(c.at)), ch ? changeWords(ch) : trackText(r.dep.track)].filter(Boolean).join(' · ') };
   }
 
@@ -329,11 +335,11 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
       if (!r) body = stateHtml('loading', t('loading'));
       else if (!r.arr || !r.dep) body = stateHtml('empty', t('tripNoAnswer'));
       else {
-        const ch = change(r.arr, r.dep);
+        const ch = change(r.arr, r.dep, lateNow);
         const row = (x, words) => `<button type="button" class="bd-row${x.canceled ? ' canceled' : ''}" data-train="${trainAttr(x)}"><span class="bd-time">${timeHtml(x)}</span>` +
           `<span class="bd-name"><b>${esc(words)}</b><small>${esc(`${x.number} ${x.product ?? ''}`)}</small></span>` +
           `<span class="bd-tag">${lateTag(x)}</span><span class="tl-trk">${esc(x.track || '')}</span></button>`;
-        body = `<div class="trip-next ${changeClass(ch)}"><small>${esc(t('toChangeAt', stationName(c.at)))}</small><b>${ch.lost ? esc(t('changeLost')) : esc(t('minutesN', ch.minutes))}</b>` +
+        body = `<div class="trip-next ${changeClass(ch)}"><small>${esc(t('toChangeAt', stationName(c.at)))}</small><b>${about(ch)}${ch.lost ? esc(t('changeLost')) : esc(t('minutesN', ch.minutes))}</b>` +
           `<span>${esc(`${t('trackShort')} ${ch.tracks[0] ?? '–'} → ${ch.tracks[1] ?? '–'}`)}</span></div>` +
           (ch.tight && !ch.lost ? `<p class="trip-fails">${esc(t('changeTight'))}</p>` : '') +
           `<h4 class="lab">${esc(t('todaysTrains'))}</h4>` +
@@ -554,7 +560,7 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
       const all = info.route?.stops ?? [], last = all.findLastIndex(s => s.actual);
       return all.filter((s, i) => i > 0 && i > last && s.advertised && s.activity === 'Ankomst' && !s.canceled && !s.actual);
     };
-    const arrAt = sig => { const s = stops().find(x => x.station === sig); return s ? { ...s, number: info.number } : null; };
+    const arrAt = sig => { const s = stops().find(x => x.station === sig); return s ? { ...s, number: info.number, key: info.operational && info.date ? trainKey(info.operational, info.date) : null } : null; };
     function draw() {
       if (!el) return;
       let body;
@@ -567,10 +573,10 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
         const a = arrAt(at);
         const list = deps === null ? stateHtml('loading', t('loading'))
           : deps.filter(d => String(d.number) !== String(info.number) && !boardGone(d, now()) && when(d) >= when(a) - 5 * 60000).slice(0, 16).map((d) => {
-            const ch = change(a, d);
+            const ch = change(a, d, lateNow);
             return `<button type="button" class="bd-row${d.canceled ? ' canceled' : ''}" data-dep="${esc(d.key)}"><span class="bd-time">${timeHtml(d)}</span>` +
               `<span class="bd-name"><b>${esc(d.to ? stationName(d.to) : '')}</b><small>${esc(`${d.number} ${d.product ?? ''}`)}</small></span>` +
-              `<span class="bd-tag"><span class="chg-min ${changeClass(ch)}">${esc(ch.lost ? t('lostShort') : t('minutesN', ch.minutes))}</span></span><span class="tl-trk">${esc(d.track || '')}</span></button>`;
+              `<span class="bd-tag"><span class="chg-min ${changeClass(ch)}">${esc(about(ch) + (ch.lost ? t('lostShort') : t('minutesN', ch.minutes)))}</span></span><span class="tl-trk">${esc(d.track || '')}</span></button>`;
           }).join('') || `<p class="empty">${esc(t('noDepartures'))}</p>`;
         body = `<p class="sub">${esc(t('arrivesAtTime', stationName(at), hhmm(when(a)), a.track || '–'))}</p><h4 class="lab">${esc(t('changeTo'))}</h4><div class="bd">${list}</div>`;
       }

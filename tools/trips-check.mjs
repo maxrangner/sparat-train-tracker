@@ -3,7 +3,7 @@
 // (Uppsala C → Malmö C), the next train and the one after, and changes worked out on made-up rows. Offline, seconds.
 // Run: node tools/trips-check.mjs
 import { readFileSync, readdirSync } from 'node:fs';
-import { direct, ahead, nextTwo, withChange, change, lineOf, MIN_CHANGE_MIN, titleSpaces, pinnedRows, changePast } from '../src/trips.js';
+import { direct, ahead, nextTwo, withChange, change, lineOf, MIN_CHANGE_MIN, titleSpaces, pinnedRows, changePast, changeLook } from '../src/trips.js';
 import { trainKey, fetchStationDay, useSavedBoards } from '../src/trafikverket.js';
 import { swedishDay, hhmm } from '../src/clock.js';
 
@@ -64,6 +64,28 @@ ok(change(arr(T, T + 5 * m), arr(T + 6 * m)).tight && !change(arr(T, T + 5 * m),
 ok(change(arr(T, T + 8 * m), arr(T + 6 * m)).lost, 'arrives 8 min late, the second leaves at 6: lost');
 ok(change(arr(T), arr(T + 10 * m, null, { canceled: true })).lost, 'the second train cancelled: lost');
 ok(change(arr(T), arr(T + 10 * m)).minutes === 10 && !change(arr(T), arr(T + 10 * m)).tight, 'on time with 10 minutes: fine');
+
+// No expected time at the change station, and the train is late now (v1 review r5-4): its lateness on the map is added
+// to the planned arrival, and the answer is a guess ("≈", yellow at best), never a plain green "8 min to change".
+{
+  const row = (number, planned, estimated = null) => ({ key: `${number}/${DAY}`, number, date: DAY, planned, estimated, actual: null, track: '3', canceled: false });
+  const lateNow = min => r => (r.number === '531' ? min : null);
+  // 531 is planned in at 10:00; the train onward leaves 10:08.
+  const in531 = row('531', T), on = row('77', T + 8 * m);
+  const g = change(in531, on, lateNow(20));
+  ok(g.guess === true && g.lost && changeLook(g) === 'lost', `20 min late now, no expected time, 8 min by the plan: a guess, and not fine (${changeLook(g)}, ${g.minutes} min)`);
+  const g3 = change(in531, on, lateNow(3));
+  ok(g3.guess === true && g3.minutes === 5 && !g3.lost && !g3.tight && changeLook(g3) === 'tight', `3 min late now, no expected time: about 5 min, yellow, never green (${changeLook(g3)})`);
+  const e = change(row('531', T, T + 2 * m), on, lateNow(20));
+  ok(e.guess === false && e.minutes === 6 && changeLook(e) === 'ok', `the same with an expected time (2 min late): as before, ${e.minutes} min, green`);
+  const n = change(in531, on, lateNow(null)), plain = change(in531, on);
+  ok(!n.guess && n.minutes === 8 && changeLook(n) === 'ok' && !plain.guess && plain.minutes === 8, 'a train with no known lateness: as before, 8 min');
+  ok(!change(in531, on, lateNow(-2)).guess && !change({ ...in531, actual: T + m }, on, lateNow(20)).guess, 'early now, or already arrived: no guess');
+  // In a trip with a change: A 09:30 → C 10:00 (531, 20 min late now, no expected times); onward from C 10:08 and 10:25.
+  const r = withChange([row('531', T - 30 * m)], [in531], [on, row('79', T + 25 * m)], [row('77', T + 60 * m), row('79', T + 80 * m)], lateNow(20));
+  ok(r[0].change.guess && r[0].change.lost && r[0].rescue?.second.number === '79' && r[0].rescue.change.guess && r[0].rescue.change.minutes === 5,
+    `a saved trip with a change: the 10:08 is lost by the guess, take 79 at 10:25 instead (about ${r[0].rescue?.change.minutes ?? '?'} min)`);
+}
 
 // A trip's title (v1 review r6-6): every space a non-breaking one except those beside "→", so the title breaks only at
 // an arrow; and written without a look-behind, which Safari 16.2-16.3 cannot read (the whole page then fails to load).

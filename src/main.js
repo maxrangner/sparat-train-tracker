@@ -401,6 +401,7 @@ const followOnly = id => map.follow(() => frame.placeNow(id), () => {});
 // My trains: saved trips, pinned changes, the line above the bar (src/my-trains.js).
 myTrains = createMyTrains({ stack, line, stationName: stations.name, findStations: text => stationsMatching(stations.all, text), openTrain: openTrainRow,
   trainInfo: id => trainPages.trainInfo(id),
+  lateOf: key => (trains.get(key) ? lateOf(key) : null),   // (a change's first train with no expected time: its lateness on the map)
   showStation: (sig) => { const st = stations.get(sig); if (!st) return; map.unfollow(); map.goTo(stations.shownAt(st), Math.max(12, map.camera().z)); },
   redrawHome: () => { start.redraw(); chips.draw(); },
   // A saved trip on the map: all its stations in view with their names, only its next train(s) lit while on the map.
