@@ -139,6 +139,31 @@ let maskFailed = false;
 const maskReady = fetch(MASK_URL).then(r => r.json())
   .then((g) => { swedenShape = g.features.find(f => f.properties.kind === 'sweden')?.geometry ?? null; })
   .catch((e) => { maskFailed = true; console.warn(`only Sweden: ${e.message} (run node tools/sweden-mask.mjs)`); });
+// Is a place in Sweden: inside its shape (swedenShape, its waters too) or within NEAR_SWEDEN_M of its outline (the
+// shape is about 1 km rough: Haparanda, Strömstad and the like lie that close to the border)? The shape not there (not
+// loaded yet, or its file failed): Sweden's box. For My location (below).
+const NEAR_SWEDEN_M = 3000;
+function inSweden(lon, lat) {
+  if (!swedenShape) return lon >= SWEDEN_BOUNDS[0][0] && lon <= SWEDEN_BOUNDS[1][0] && lat >= SWEDEN_BOUNDS[0][1] && lat <= SWEDEN_BOUNDS[1][1];
+  const polys = swedenShape.type === 'Polygon' ? [swedenShape.coordinates] : swedenShape.coordinates;
+  const inRing = (ring) => {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, yi] = ring[i], [xj, yj] = ring[j];
+      if ((yi > lat) !== (yj > lat) && lon < (xj - xi) * (lat - yi) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  };
+  if (polys.some(rings => inRing(rings[0]) && !rings.slice(1).some(inRing))) return true;
+  // (near its outline: metres on a flat map round the place, the nearest point of each piece of the outline)
+  const kx = 111195 * Math.cos(lat * Math.PI / 180), ky = 111195;
+  for (const rings of polys) for (const ring of rings) for (let i = 1; i < ring.length; i++) {
+    const ax = (ring[i - 1][0] - lon) * kx, ay = (ring[i - 1][1] - lat) * ky, bx = (ring[i][0] - lon) * kx, by = (ring[i][1] - lat) * ky;
+    const dx = bx - ax, dy = by - ay, len = dx * dx + dy * dy, f = len ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len)) : 0;
+    if (Math.hypot(ax + dx * f, ay + dy * f) <= NEAR_SWEDEN_M) return true;
+  }
+  return false;
+}
 // The start screen (index.html) stays until the first view shows only Sweden, or at most this long.
 const FIRST_VIEW_MAX_MS = 8000;
 
@@ -507,12 +532,36 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   }
   // Not on a secure address: the button greyed (round 4: a plain grey icon, not MapLibre's red slash), a tap explains.
   if (!window.isSecureContext) map.getContainer().classList.add('geo-off');
-  geoBox?.addEventListener('pointerdown', () => { if (!window.isSecureContext) showNote(t('noLocation')); }, true);
-  geolocate.on('error', () => { if (!window.isSecureContext) showNote(t('noLocation')); relabelControls(); here = null; });
+  // Location refused for this page, or switched off for it in the browser (the browser's answer 1, "permission denied"):
+  // a note says so (the review before version 1, r3-3; Max, 2026-12-05). The control switches its button off then, for
+  // as long as the page is open: a tap on the dead button says it again, and its name is that sentence, not "Show my
+  // location".
+  let geoRefused = false;
+  // (.geo-refused: the tap reaches the box, as .geo-off's does, src/css/map.css; the look is the control's own)
+  const refused = () => { geoRefused = true; map.getContainer().classList.add('geo-refused'); relabelControls(); };
+  geoBox?.addEventListener('pointerdown', () => { if (!window.isSecureContext) showNote(t('noLocation')); else if (geoRefused) showNote(t('locationOff')); }, true);
+  geolocate.on('error', (e) => {
+    if (!window.isSecureContext) showNote(t('noLocation'));
+    else if (e?.code === 1) { refused(); showNote(t('locationOff')); }
+    relabelControls(); here = null;
+  });
+  // (refused before the page opened: the control asks the browser as it starts and switches its button off without a
+  // word; asked here the same way, so the first tap says why)
+  if (window.isSecureContext) navigator.permissions?.query({ name: 'geolocation' }).then((p) => { if (p.state === 'denied') refused(); }).catch(() => {});
+  // Outside Sweden: a note, and the map stays where it is (r3-3; Max, 2026-12-05). The map flew there: everything
+  // outside Sweden is painted as the sea, so the screen was one flat colour with a blue dot, and a phone has no quick way
+  // back (case A: Helsinki, Copenhagen); a place outside the map's limits (MAX_BOUNDS; case B: New York) did nothing and
+  // said nothing: the control tells of it with 'outofmaxbounds' instead. The control moves the camera itself before it
+  // tells of the place ('geolocate' comes after its flight has begun, or with reduced motion after the jump is made;
+  // maplibre-gl 6.16.0 geolocate_control.ts _onSuccess), so its own camera step is the one held back.
+  const flyToPlace = geolocate._updateCamera;
+  if (typeof flyToPlace === 'function') geolocate._updateCamera = (position) => { if (inSweden(position.coords.longitude, position.coords.latitude)) flyToPlace(position); };
+  geolocate.on('outofmaxbounds', () => showNote(t('outsideSweden')));
   // Where this phone is while My location is on (Home's "Near you", src/home.js): never stored or sent.
   let here = null;
   const locationListeners = [];
   geolocate.on('geolocate', (e) => {
+    if (!inSweden(e.coords.longitude, e.coords.latitude)) showNote(t('outsideSweden'));
     here = { lon: e.coords.longitude, lat: e.coords.latitude, at: Date.now() };
     for (const fn of locationListeners) fn({ ...here, accuracy: e.coords.accuracy ?? 0 });
   });
@@ -520,7 +569,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   function relabelControls() {
     const b = geoBox?.querySelector('button');
     if (!b) return;
-    const text = window.isSecureContext ? t('myLocation') : t('noLocation');
+    const text = !window.isSecureContext ? t('noLocation') : geoRefused ? t('locationOff') : t('myLocation');
     b.title = text;
     b.setAttribute('aria-label', text);
   }

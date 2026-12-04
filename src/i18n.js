@@ -68,6 +68,7 @@ const EN = {
   close: 'Close',
   myLocation: 'Show my location',
   noLocation: 'My location needs a secure (https) address: it works on the computer itself (localhost) and in the app, not over the home wifi.',
+  outsideSweden: 'You are outside Sweden.', locationOff: 'Location is switched off for this page in the browser.',
   // Settings
   trains: 'Trains',
   toys: 'Compact',              // the enlarged trains (Max, 2026-11-12: "compact" and "realistic")
@@ -380,6 +381,7 @@ const SV = {
   close: 'Stäng',
   myLocation: 'Visa min plats',
   noLocation: 'Min plats kräver en säker (https) adress: den fungerar på själva datorn (localhost) och i appen, inte över hemmets wifi.',
+  outsideSweden: 'Du är utanför Sverige.', locationOff: 'Platsen är avstängd för den här sidan i webbläsaren.',
   trains: 'Tåg',
   toys: 'Kompakt',
   realSize: 'Realistisk',

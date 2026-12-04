@@ -153,6 +153,40 @@ const trailsWatch = async (p) => {
   }));
 };
 
+// My location for someone abroad, or with location refused (the review before version 1, r3-3; Max, 2026-12-05): the
+// browser's place faked (puppeteer's setGeolocation, the permission through the browser's context as
+// tools/ideas-check.mjs does). setup: the page loaded again for every part, the map over Stockholm; act: a tap on the
+// button, 3 s watched; what it says: the note's words, how far the map's middle moved, the button.
+//   where [lon, lat]: the browser allows and gives that place;
+//   'refused': the page loaded while the browser allowed, then it refuses (the answer a "no" to its question gives);
+//   'refused before': the browser refused before the page was loaded (a "no" given long ago: the button is off from
+//   the start, and a tap on it must still say why).
+// Loaded again each time: the control decides as the page loads whether its button works; and once the page watches
+// the place (src/ride.js, from the first fix on) the test browser answers the button's own question only when its
+// faked place changes, then with "not available" first (found 2026-12-05: New York's tap got no answer at all).
+const locationSetup = async (p, where) => {
+  await toRest(p);
+  const place = Array.isArray(where);
+  await p.browserContext().overridePermissions(new URL(p.url()).origin, where === 'refused before' ? [] : ['geolocation']);
+  if (place) await p.setGeolocation({ latitude: where[1], longitude: where[0], accuracy: 20 });
+  await p.reload({ waitUntil: 'domcontentloaded' });
+  await until(p, () => Boolean(window.__stack?.top()) && (window.__trains?.count ?? 0) > 0 && Boolean(document.querySelector('.maplibregl-ctrl-geolocate')), 30000);
+  await sleep(3000);
+  if (where === 'refused') await p.browserContext().overridePermissions(new URL(p.url()).origin, []);
+  await p.evaluate(() => window.__map.jumpTo({ center: [18.06, 59.33], zoom: 13, pitch: 0, bearing: 0 }));
+  await sleep(1200);
+};
+const locationTap = async (p) => {
+  const from = await p.evaluate(() => { const c = window.__map.getCenter(); return { lon: c.lng, lat: c.lat, zoom: window.__map.getZoom() }; });
+  await fingerTap(p, '.maplibregl-ctrl-geolocate');
+  await sleep(3000);
+  p.__said = await p.evaluate((from) => {
+    const m = window.__map, c = m.getCenter(), n = document.querySelector('#map .map-note'), b = document.querySelector('.maplibregl-ctrl-geolocate');
+    const km = Math.hypot((c.lng - from.lon) * Math.cos(from.lat * Math.PI / 180), c.lat - from.lat) * 111.195;
+    return `after 3 s: ${!n || n.hidden ? 'no note' : `the note "${n.textContent}"`}; the map's middle ${km < 0.001 ? 'has not moved' : `moved ${km.toFixed(1)} km`}, zoom ${from.zoom.toFixed(1)} then ${m.getZoom().toFixed(1)}; the button ${b.disabled ? 'switched off' : 'on'}`;
+  }, from);
+};
+
 // The open train's trip goes on under its next internal number (VR 2021 at Nässjö, 23001 -> 23002, 2026-11-28): the card
 // follows it and its line stays (src/route-overlay.js handover). setup: the card open, the new number's first report in
 // (the change comes at the next second's tick); act: until the card has changed.
@@ -444,6 +478,11 @@ const SCENES = [
   ...[1, 10, 60, 180, 600].map((x, i) => ({ name: `rewind trails at each speed ×${x}`, files: true, spread: true, whole: true, frames: 12,
     setup: p => trailsSetup(p, i), act: trailsWatch, ms: 0 })),
   { name: 'rewind close', files: true, setup: async (p) => { await dayBack(p); }, act: p => fingerTap(p, '#day .day-x'), ms: 1200 },
+  // (My location abroad: Helsinki, inside the map's limits, and New York, outside them: a note, "You are outside
+  // Sweden.", and the map stays; in Sweden, Göteborg: the map flies there as ever; location refused, now or before
+  // the page opened: a note that says so. Each part loads the page again: locationSetup)
+  ...[['Helsinki', [24.94, 60.17]], ['New York', [-74.0, 40.71]], ['in Sweden', [11.97, 57.71]], ['refused', 'refused'], ['refused before', 'refused before']].map(([word, where]) => (
+    { name: `my location abroad ${word}`, spread: true, whole: true, frames: 12, setup: p => locationSetup(p, where), act: locationTap, ms: 0 })),
   // ---- last, in Swedish (inSwedish loads the page again): the ride page, then the scenes that take the page's saved
   // answers away, so nothing may come after them. ----
   // (the ride page: the next stop, its minutes by the card's rule, "≈" for a late train with no expected time)
