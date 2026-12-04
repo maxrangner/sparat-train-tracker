@@ -12,8 +12,10 @@
 //   resume  undo pause: the normal rules back, the site as it was within seconds
 //   remove  undo: everything in the folder, the fetcher's data/ too; the address shows one.com's placeholder again.
 //           Stop the fetcher first (it writes into data/ on an open connection); its marker goes last, so a remove
-//           that stops halfway can be run again
-// --sub dev|dev-light (with page, list, remove): a test page in the site's folder dev/ (Max, 2026-11-24: the redesign at
+//           that stops halfway can be run again. Without --sub only with --yes <the site's address> (SITE_URL) typed out
+// Options: only --env, --sub, --yes (`--sub dev` or `--sub=dev`); an unknown one or one without its value stops the
+// run before anything is read or sent.
+// --sub dev|dev-light (with page, list, remove, pause, resume): a test page in the site's folder dev/ (Max, 2026-11-24: the redesign at
 //   sparat.rangner.com/dev/ "to test it away from home"): built for /dev/, it reads the site's own data/ and tiles/;
 //   page writes and deletes only inside dev/, remove deletes only dev/. The site's own page leaves dev/ alone.
 // Settings: the fetcher's (SFTP_HOST, SFTP_PORT, SFTP_USER, SFTP_PASS, SFTP_HOSTKEY) plus SITE_DIR (the address's
@@ -35,25 +37,51 @@ import { fileURLToPath } from 'node:url';
 import ssh2 from 'ssh2';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const arg = n => { const i = process.argv.indexOf('--' + n); return i > 0 ? process.argv[i + 1] : undefined; };
+// The options, read before anything else (2026-12-04, v1 review r7-4, Max: all ticked): until then only the exact word
+// was looked for and anything else ignored, so `--sub=dev`, `--sbu dev` or `--sub` with its value forgotten acted on
+// the whole real site, `remove` too. Now: only --env, --sub and --yes, each once and with its value (`--sub dev` and
+// `--sub=dev` both work); any other word stops the run here, before the settings are read or one.com is reached.
+const USAGE = 'node tools/deploy.mjs tiles|page|all|mark|list|pause|resume|remove --env <settings file> [--sub dev|dev-light] [--yes <the site\'s address>, for remove without --sub]';
+const stop = s => { console.log(`deploy: ${s}\n${USAGE}`); process.exit(2); };
 const what = process.argv[2];
+const opts = {};
+for (let i = 3; i < process.argv.length; i++) {
+  const a = process.argv[i], m = /^--([a-z-]+)(=(.*))?$/.exec(a);
+  if (!m) stop(`"${a}" is not an option`);
+  if (!['env', 'sub', 'yes'].includes(m[1])) stop(`unknown option --${m[1]}`);
+  if (m[1] in opts) stop(`--${m[1]} is given twice`);
+  const v = m[2] !== undefined ? m[3] : process.argv[++i];
+  if (v === undefined || v === '' || v.startsWith('-')) stop(`--${m[1]} has no value`);
+  opts[m[1]] = v;
+}
+const arg = n => opts[n];
 const SUBS = ['dev', 'dev-light'];   // test pages in a folder of the site (--sub); the site's own page never touches them
 // (dev-light: the lighter drawing tried beside /dev, Max 2026-12-01: "I don't want this to mess with the others")
 const SUB = arg('sub');
+if (!['tiles', 'page', 'all', 'mark', 'list', 'pause', 'resume', 'remove'].includes(what)) stop(`"${what ?? ''}" is not something it does`);
 if (SUB !== undefined && (!SUBS.includes(SUB) || !['page', 'list', 'remove', 'pause', 'resume'].includes(what))) {
-  console.log(`--sub takes ${SUBS.join(', ')}, with page, list, remove, pause or resume`); process.exit(2);
+  stop(`--sub takes ${SUBS.join(', ')}, with page, list, remove, pause or resume`);
 }
+// --yes: only for remove without --sub (the whole real site), and there it must be typed (checked against SITE_URL below).
+if (arg('yes') !== undefined && (what !== 'remove' || SUB !== undefined)) stop('--yes goes only with remove without --sub');
 const envPath = arg('env');
-if (!['tiles', 'page', 'all', 'mark', 'list', 'pause', 'resume', 'remove'].includes(what) || !envPath) {
-  console.log('node tools/deploy.mjs tiles|page|all|mark|list|pause|resume|remove --env <settings file>'); process.exit(2);
-}
-const cfg = Object.fromEntries(readFileSync(envPath, 'utf8').split(/\r?\n/).filter(l => /^[A-Z_]+=/.test(l))
+if (!envPath) stop('--env <settings file> is missing');
+let envText;
+try { envText = readFileSync(envPath, 'utf8'); } catch (e) { console.log(`deploy: can't read the settings file ${envPath}: ${e.message}`); process.exit(2); }
+const cfg = Object.fromEntries(envText.split(/\r?\n/).filter(l => /^[A-Z_]+=/.test(l))
   .map(l => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1).trim()]));
 for (const k of ['SFTP_HOST', 'SFTP_USER', 'SFTP_PASS', 'SFTP_HOSTKEY', 'SITE_DIR', 'SITE_URL'])
   if (!cfg[k]) { console.log(`${envPath} has no ${k}`); process.exit(2); }
 const SITE = cfg.SITE_DIR.replace(/\/$/, '');
 const URL_ = cfg.SITE_URL.replace(/\/$/, '');
 if (!/^\/webroots\/[0-9a-z]+$/.test(SITE)) { console.log(`SITE_DIR must be a one.com address folder like /webroots/4506cfb2 (got ${SITE})`); process.exit(2); }
+// remove without --sub deletes the whole site (page, data/, the map file, the count's days): only with its address typed.
+if (what === 'remove' && SUB === undefined && arg('yes')?.replace(/\/$/, '') !== URL_) {
+  console.log(`deploy: remove without --sub deletes EVERYTHING at ${URL_} (the page, data/, the map file, the count's days).`
+    + `${arg('yes') !== undefined ? ` --yes ${arg('yes')} is not that address.` : ''}\nIf that is meant, type:\n`
+    + `node tools/deploy.mjs remove --env ${envPath} --yes ${URL_}\n(only a test page: --sub dev or --sub dev-light instead)`);
+  process.exit(2);
+}
 const MARK = '.sparat-site';
 const DATA_MARK = '.sparat-data';   // the fetcher's folder marker (fetcher/upload.mjs MARK)
 const PAUSED_PAGE = 'paused.html';   // what every address answers while paused (pause)
@@ -258,7 +286,14 @@ async function tiles() {
   log(`tiles: ${name} uploaded in ${((Date.now() - t) / 1000).toFixed(0)} s`);
 }
 
-async function paused() { try { return (await call('readFile', inside(`${HOME}/.htaccess`))).toString().includes('Spårat is PAUSED'); } catch { return false; } }
+// Only "no such file" answers "not paused"; any other read error stops the run (2026-12-04, v1 review r7-4: it answered
+// false, and the page run then overwrote the paused rules: the site open again).
+async function paused() {
+  let b;
+  try { b = await call('readFile', inside(`${HOME}/.htaccess`)); }
+  catch (e) { if (e.code === 2) return false; throw new Error(`can't read ${HOME}/.htaccess to see whether it is paused: ${e.message}`); }
+  return b.toString().includes('Spårat is PAUSED');
+}
 async function page() {
   if (await paused()) throw new Error(`${PAGE_URL} is paused: node tools/deploy.mjs resume${SUB ? ` --sub ${SUB}` : ''} first`);
   const name = mapFiles().at(-1);
