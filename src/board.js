@@ -21,7 +21,7 @@ import { stateHtml } from './state.js';
 import { lateClass } from './lateness.js';
 import { icon } from './icons.js';
 import { hhmm, now } from './clock.js';
-import { t } from './i18n.js';
+import { t, failText } from './i18n.js';
 import { isWide } from './layout.js';
 import { ownList } from './own-list.js';
 
@@ -147,7 +147,7 @@ export function createBoard(el, { load, loadDay = null, stationName, onPickTrain
     try {
       rows = await load(station.sig, activity);
     } catch (e) {
-      if (n === asked && station) paint(() => frame(stateHtml('error', t('boardFailed', e.message))));
+      if (n === asked && station) { const why = failText('boardFailed', e); paint(() => frame(stateHtml('error', why))); }   // (a plain sentence, the raw text to the console; asked again in 30 s)
       return;
     }
     if (n !== asked || !station) return;
@@ -215,7 +215,7 @@ export function createBoard(el, { load, loadDay = null, stationName, onPickTrain
       if (n !== asked || !finding || station?.sig !== sig || act !== activity) return;
       dayRows = rows; dayFor = `${sig}|${act}`; dayAt = Date.now();
     } catch (e) {
-      if (n === asked && finding) { hold(false); const f = el.querySelector('.board-found'); if (f) f.innerHTML = stateHtml('error', t('boardFailed', e.message)); }
+      if (n === asked && finding) { hold(false); const f = el.querySelector('.board-found'); if (f) f.innerHTML = stateHtml('error', failText('boardFailed', e)); }
       return;
     }
     if (!el.querySelector('.board-q')) { frame(findHtml('')); wireFind(); }

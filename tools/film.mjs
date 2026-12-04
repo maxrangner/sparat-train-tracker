@@ -128,6 +128,46 @@ const handoverSetup = async (p) => {
 };
 const handoverAct = p => until(p, k => window.__stack.top() !== k, 4000, p.__from);
 
+// ---- The ride page, and loads that fail (2026-12-05; the review before version 1, r5-7 and r5-8) ----
+// The page loaded again, in Swedish (the texts' first language). A reload also brings back the replay's saved answers,
+// which some of these scenes take away: those stay last in SCENES.
+const inSwedish = async (p) => {
+  await p.evaluate(() => { const h = new URLSearchParams(location.hash.slice(1)); h.set('lang', 'sv'); history.replaceState(null, '', `#${h.toString().replace(/%2F/g, '/')}`); });
+  await p.reload({ waitUntil: 'domcontentloaded' });
+  await until(p, () => Boolean(window.__stack?.top()) && (window.__trains?.count ?? 0) > 0, 30000);
+  await sleep(3000);
+};
+// The page's own copy of src/trafikverket.js as window.__tv (the dev server stamps a file edited since it started,
+// "?t=…": a plain import would be a second copy, and the page's saved answers untouched)
+const ownTimetable = p => p.evaluate(async () => {
+  window.__tv = await import(performance.getEntriesByType('resource').map(e => e.name).findLast(u => new URL(u).pathname.endsWith('/src/trafikverket.js')) ?? '/src/trafikverket.js');
+});
+const publicTrains = p => p.evaluate(() => window.__trains.reports().filter(r => /^\d+$/.test(String(r.number))).map(r => r.id).slice(0, 12));
+// A train whose ride page counts down with "≈" (late, no expected time: the card's guess), else the first one
+const guessedTrain = async (p) => {
+  const ids = await publicTrains(p);
+  for (const id of ids) {
+    await p.evaluate(id => window.__stack.open(`ride:${id}`), id);
+    await until(p, () => Boolean(document.querySelector('.ride-next, .ride .state:not(.loading)')), 5000);
+    const guess = await p.evaluate(() => document.querySelector('.ride-min')?.textContent.includes('≈') ?? false);
+    await toRest(p);
+    if (guess) return id;
+  }
+  return ids[0];
+};
+// A trip made up for a train on the map, every stop cancelled (Malmö C → Lund C → Hässleholm C): its id
+const cancelledTrip = p => p.evaluate(() => {
+  const r = window.__trains.reports().find(x => /^\d+$/.test(String(x.number)));
+  const row = (sig, act, min) => ({ ActivityType: act, Advertised: true, AdvertisedTimeAtLocation: new Date(window.__now() + min * 60000).toISOString(), AdvertisedTrainIdent: String(r.number),
+    Canceled: true, Deleted: false, LocationSignature: sig, OperationalTrainNumber: r.operational, ScheduledDepartureDateTime: `${r.date}T00:00:00.000+01:00`, FromLocation: [{ LocationName: 'M' }], ToLocation: [{ LocationName: 'Hm' }] });
+  window.__tv.useSavedRoutes(async () => ({ TrainAnnouncement: [row('M', 'Avgang', 5), row('Lu', 'Ankomst', 17), row('Lu', 'Avgang', 19), row('Hm', 'Ankomst', 45)] }));
+  return r.id;
+});
+// The page's saved routes (useSavedRoutes) or boards (useSavedBoards) fail as a cut connection does (a TypeError,
+// "Failed to fetch") or as a server's bad answer ("card-17.json: 503")
+const failing = (p, what, cut) => p.evaluate((what, cut) => window.__tv[what](async () => { throw cut ? new TypeError('Failed to fetch') : new Error('card-17.json: 503'); }), what, cut);
+const openKey = (p, key) => p.evaluate(key => window.__stack.open(key, { fromMap: true }), key);
+
 // name, setup (to the moment before), act (the move filmed), ms (how long after it), live (only with --live), files
 // (only with --files), handover (only on the number change's replay), frames (most kept, 40 if not given)
 const SCENES = [
@@ -360,6 +400,17 @@ const SCENES = [
     if (await p.evaluate(() => document.querySelector('#day .day-trails').getAttribute('aria-pressed') !== 'true')) await fingerTap(p, '#day .day-trails');
     await playClick(p); await sleep(2500); }, act: p => playClick(p), ms: 4800, frames: 60 },
   { name: 'rewind close', files: true, setup: async (p) => { await dayBack(p); }, act: p => fingerTap(p, '#day .day-x'), ms: 1200 },
+  // ---- last, in Swedish (inSwedish loads the page again): the ride page, then the scenes that take the page's saved
+  // answers away, so nothing may come after them. ----
+  // (the ride page: the next stop, its minutes by the card's rule, "≈" for a late train with no expected time)
+  { name: 'ride page', setup: async (p) => { await inSwedish(p); p.__id = await guessedTrain(p); }, act: p => p.evaluate(id => window.__stack.open(`ride:${id}`), p.__id), ms: 1800 },
+  // (a trip with every stop cancelled: "Inställt", never "Framme")
+  { name: 'ride page cancelled trip', setup: async (p) => { await inSwedish(p); await ownTimetable(p); p.__id = await cancelledTrip(p); }, act: p => p.evaluate(id => window.__stack.open(`ride:${id}`), p.__id), ms: 1800 },
+  // (a card or a board that can't be loaded: one plain sentence in the page's language, no computer text after it;
+  // Max, 2026-12-05. The connection cut; a server's bad answer; a station's board)
+  { name: 'train card load fails', setup: async (p) => { await inSwedish(p); await ownTimetable(p); await failing(p, 'useSavedRoutes', true); p.__id = (await publicTrains(p))[0]; }, act: p => openKey(p, `train:${p.__id}`), ms: 1800 },
+  { name: 'train card load fails other', setup: async (p) => { await inSwedish(p); await ownTimetable(p); await failing(p, 'useSavedRoutes', false); p.__id = (await publicTrains(p))[0]; }, act: p => openKey(p, `train:${p.__id}`), ms: 1800 },
+  { name: 'station board load fails', setup: async (p) => { await inSwedish(p); await ownTimetable(p); await failing(p, 'useSavedBoards', true); }, act: station, ms: 1800 },
 ];
 
 const browser = await launch();

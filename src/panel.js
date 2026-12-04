@@ -13,7 +13,7 @@ import { minutesText } from './tag.js';
 import { roll, flash, reduceMotion, glideHeight } from './motion.js';
 import { stateHtml } from './state.js';
 import { icon } from './icons.js';
-import { t } from './i18n.js';
+import { t, failText } from './i18n.js';
 import { hhmm, now } from './clock.js';
 import { settings } from './settings.js';
 import { abroadEnds, flagSvg } from './abroad.js';
@@ -261,8 +261,10 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
       route = await fetchRoute(train.operational, train.date, train.number);
     } catch (e) {
       if (openId === train.id) {
-        if (swap) { el.innerHTML = head(train) + stateHtml('error', t('routeFailed', e.message)); wireHead(); }
-        else el.querySelector('.state').outerHTML = stateHtml('error', t('routeFailed', e.message));
+        // (one plain sentence, the raw text to the console: i18n.js failText; asked again by refreshLater)
+        const why = failText('routeFailed', e);
+        if (swap) { el.innerHTML = head(train) + stateHtml('error', why); wireHead(); }
+        else el.querySelector('.state').outerHTML = stateHtml('error', why);
         refreshLater(train);
       }
       return;
