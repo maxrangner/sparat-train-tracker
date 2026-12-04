@@ -2,8 +2,8 @@
 // answered at 15:15 that day): direct trains Lund C → Malmö C and Södertälje Syd → Stockholm C, a change at Stockholm C
 // (Uppsala C → Malmö C), the next train and the one after, and changes worked out on made-up rows. Offline, seconds.
 // Run: node tools/trips-check.mjs
-import { readFileSync } from 'node:fs';
-import { direct, ahead, nextTwo, withChange, change, lineOf, MIN_CHANGE_MIN } from '../src/trips.js';
+import { readFileSync, readdirSync } from 'node:fs';
+import { direct, ahead, nextTwo, withChange, change, lineOf, MIN_CHANGE_MIN, titleSpaces } from '../src/trips.js';
 import { trainKey } from '../src/trafikverket.js';
 import { swedishDay, hhmm } from '../src/clock.js';
 
@@ -64,5 +64,21 @@ ok(change(arr(T, T + 5 * m), arr(T + 6 * m)).tight && !change(arr(T, T + 5 * m),
 ok(change(arr(T, T + 8 * m), arr(T + 6 * m)).lost, 'arrives 8 min late, the second leaves at 6: lost');
 ok(change(arr(T), arr(T + 10 * m, null, { canceled: true })).lost, 'the second train cancelled: lost');
 ok(change(arr(T), arr(T + 10 * m)).minutes === 10 && !change(arr(T), arr(T + 10 * m)).tight, 'on time with 10 minutes: fine');
+
+// A trip's title (v1 review r6-6): every space a non-breaking one except those beside "→", so the title breaks only at
+// an arrow; and written without a look-behind, which Safari 16.2-16.3 cannot read (the whole page then fails to load).
+{
+  const N = ' ';
+  // The same rule spelled out letter by letter.
+  const byHand = s => [...s].map((c, i, a) => (c === ' ' && a[i + 1] !== '→' && a[i - 1] !== '→' ? N : c)).join('');
+  const titles = ['Lund C → Malmö C', 'Stockholm C → Upplands Väsby', 'Södertälje Syd övre → Göteborg C', 'A → B → C', 'Kil', 'Lund C →  Malmö C', 'Lund  C → Malmö', '→ Malmö C', 'Lund C →'];
+  ok(titleSpaces('Lund C → Malmö C') === `Lund${N}C → Malmö${N}C`, 'a title: "Lund C → Malmö C" breaks only at its arrow');
+  ok(titleSpaces('Södertälje Syd övre → Göteborg C') === `Södertälje${N}Syd${N}övre → Göteborg${N}C`, 'a name of several words stays together');
+  ok(titleSpaces('A → B → C') === 'A → B → C' && titleSpaces(`Lund C → Hässleholm C → Malmö C`) === `Lund${N}C → Hässleholm${N}C → Malmö${N}C`, 'a title with a change: both arrows keep their spaces');
+  ok(titles.every(s => titleSpaces(s) === byHand(s)), `${titles.length} titles: the same as the rule letter by letter`);
+  const files = dir => readdirSync(dir, { withFileTypes: true }).flatMap(f => (f.isDirectory() ? files(new URL(`${f.name}/`, dir)) : /\.(js|mjs)$/.test(f.name) ? [new URL(f.name, dir)] : []));
+  const behind = files(new URL('../src/', import.meta.url)).filter(f => /\(\?<[!=]/.test(readFileSync(f, 'utf8'))).map(f => f.pathname.split('/src/')[1]);
+  ok(!behind.length, `no look-behind in src/ (Safari 16.2-16.3 cannot read one)${behind.length ? `: ${behind.join(', ')}` : ''}`);
+}
 console.log(failed ? `${failed} failed` : 'trips-check: all good');
 process.exit(failed ? 1 : 0);

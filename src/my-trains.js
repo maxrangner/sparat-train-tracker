@@ -14,7 +14,7 @@
 // The rows: src/trafikverket.js fetchStationDay (whole-day boards, the files' day kind), each kept a minute; the trains
 // matched by src/trips.js. Refreshed about every minute while shown (the line, a trip's page), not while the page is
 // hidden.
-import { direct, nextTwo, withChange, change, when, lateAt } from './trips.js';
+import { direct, nextTwo, withChange, change, when, lateAt, titleSpaces } from './trips.js';
 import { favourites, tripKey } from './favourites.js';
 import { fetchStationDay, fetchRoute, boardGone } from './trafikverket.js';
 import { now, hhmm, swedishDay } from './clock.js';
@@ -247,7 +247,7 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
     function draw() {
       if (!el) return;
       const r = results.get(trip.key), n = nextOf(trip);
-      const head = `<div class="g-head"><span class="r-ic trip">${icon('trip', 18)}</span><b class="ttl">${esc(tripName(trip)).replace(/ (?!→)(?<!→ )/g, " ")}</b></div>` +
+      const head = `<div class="g-head"><span class="r-ic trip">${icon('trip', 18)}</span><b class="ttl">${esc(titleSpaces(tripName(trip)))}</b></div>` +
         `<p class="sub">${esc(trip.via ? t('tripVia', stationName(trip.via)) : t('tripToday'))}</p>`;
       let body;
       if (!r) body = stateHtml('loading', t('loading'));

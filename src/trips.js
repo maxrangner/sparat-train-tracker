@@ -65,6 +65,12 @@ export function withChange(depA, arrC, depC, arrB) {
   });
 }
 
+// A trip's title for its page ("Lund C → Malmö C"): every space a non-breaking one except those right before or after
+// "→", so a long title breaks only at an arrow, never inside a station's name. Written without a look-behind (until
+// 2026-12-05 one regular expression with one: Safari 16.2-16.3 cannot read that, and the whole page failed to load on
+// those iPhones; v1 review r6-6): a space after an arrow is taken together with its arrow and put back as it was.
+export const titleSpaces = s => String(s).replace(/(→?) (?!→)/g, (all, arrow) => (arrow ? all : ' '));
+
 // The line above the search bar for a saved trip: its next train, or null. { number, dep, late, track, to }.
 export function lineOf(trains, now) {
   const { next } = nextTwo(trains, now);
