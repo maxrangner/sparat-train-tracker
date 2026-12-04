@@ -7,8 +7,12 @@
 import { readFileSync, existsSync, statSync, readdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const ROOT = resolve(dirname(new URL(import.meta.url).pathname.replace(/^\/([A-Za-z]:)/, '$1')), '../..');
+// (fileURLToPath, not the URL's pathname: that one is percent-encoded, so in a folder with a space or å, ä, ö the
+// root named a folder that isn't there, every file counted as "none" and a check once passed was skipped for good;
+// v1 review r9-10)
+const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '../..');
 const rel = p => relative(ROOT, p).replaceAll('\\', '/');
 const CODE = /\.(m?js)$/;
 
