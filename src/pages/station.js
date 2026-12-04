@@ -42,6 +42,7 @@ export function createStationPages(ctx) {
     if (!st0) return null;
     const extra = Object.assign(document.createElement('div'), { className: 'st-extras' });
     extra.innerHTML = `<button type="button" class="chip" data-go="newtrip:${esc(sig)}">${icon('trip', 17)}${esc(t('saveTripHere'))}</button>`;
+    let myEl = null;   // this page's element: the one board moves to the holder only from here
     return {
       name: () => stations.get(sig)?.name ?? st0.name, kind: 'station', snap: false,
       // (a computer: it opens tall, its departures down the screen; half showed 4 (Max, 2026-11-28, UI review question 6))
@@ -49,6 +50,7 @@ export function createStationPages(ctx) {
       // (its full: the whole board, without a computer's own box for the rows; src/own-list.js)
       atFull: measure => board.measureWhole(measure),
       show(el, { prev, dir, again = false }) {
+        myEl = el;
         el.append(boardEl);
         // (a computer: under the name, as the rows scroll in their own box; a phone: under the rows, as before, so its half
         // shows departures, 2026-11-30)
@@ -65,8 +67,10 @@ export function createStationPages(ctx) {
         route.clearUnlessOpen();
         if (dir !== 0) map.goTo(stations.shownAt(st), dir > 0 ? 13 : 11);   // (lands above the sheet)
       },
-      hide() { if (board.openSig === sig) board.close(); holder.append(boardEl); },
-      unmount() { if (board.openSig === sig) board.close(); if (boardEl.parentElement !== holder && !ctx.stack.top()?.startsWith('station:')) holder.append(boardEl); },
+      // (only when this page holds the board: going back from a train over station B to station A hid B after A was
+      // shown, and B took A's board away: A came back empty; the review before version 1, 2026-12-04)
+      hide() { if (board.openSig === sig) board.close(); if (boardEl.parentElement === myEl) holder.append(boardEl); },
+      unmount() { if (board.openSig === sig) board.close(); if (boardEl.parentElement === myEl && !ctx.stack.top()?.startsWith('station:')) holder.append(boardEl); },
       star: { on: () => favourites.has('station', sig), toggle: () => favourites.toggle('station', sig) },
       redraw: () => board.relabel(),
     };
