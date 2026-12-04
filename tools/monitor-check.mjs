@@ -4,7 +4,8 @@ import { createRules, isOffline, summary, liveFileProblem, dayNumbers } from '..
 import { createServer } from 'node:http';
 import { gzipSync } from 'node:zlib';
 import { spawn } from 'node:child_process';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { createMailer } from '../monitor/mail.mjs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -304,6 +305,53 @@ else console.log('ok   the summary after a restart lists the problem mailed befo
     d.siteDownMin === 15 && d.offlineMin === 20 && /, the website did not answer in 15 minute\(s\)/.test(line) && s.html.includes('website down 15 min')
       && dayNumbers(rows.slice(0, 90)).siteDownMin === 0 && !/website/.test(quiet.text) && !quiet.html.includes('website down'),
     `siteDownMin ${d.siteDownMin}, offlineMin ${d.offlineMin}; ${line}`);
+}
+// The waiting mails over a restart (2026-12-05, v1 review, Codex's point 14; decisions C17): the mailer kept them in
+// memory only, so a mail made while the mail server could not be reached was lost when the monitor restarted, and the
+// rules' memory (kept) already said it was mailed. Now they are kept in a file beside the monitor's other files
+// (mail-queue.json). The mailer itself with a pretend mail server (nothing is sent anywhere) and a pretend restart.
+{
+  const dir = mkdtempSync(join(tmpdir(), 'monitor-check-mail-'));
+  const file = join(dir, 'mail-queue.json');
+  const wait = ms => new Promise(r => setTimeout(r, ms));
+  const settings = { MAIL_HOST: '127.0.0.1', MAIL_USER: 'monitor', MAIL_PASS: 'x', MAIL_TO: 'owner' };
+  let serverUp = false;
+  const got = [], logs = [];
+  const transport = { sendMail: async m => { if (!serverUp) throw new Error('the mail server refuses'); got.push(m.subject); }, close() {} };
+  const start = () => createMailer(settings, m => logs.push(m), { file, transport });
+  const more = () => `sent: ${got.join(' | ') || 'none'}\n     log: ${logs.join(' | ')}`;
+  try {
+    const now = Date.now();
+    const a = start();
+    a.send({ t: now - 3 * MIN, key: 'fetcher-down', kind: 'problem', subject: 'the fetcher is not running', text: 'one' });
+    await wait(30);
+    a.send({ t: now - MIN, key: 'summary', kind: 'summary', subject: 'daily summary', text: 'two', html: '<p>two</p><!--foot-->' });
+    await wait(30);
+    const waiting = a.stats().waiting;
+    a.close();                 // the monitor stops with two mails waiting ...
+    serverUp = true;
+    const b = start();         // ... and starts again; the mail server works now
+    await wait(100);
+    check('mails waiting when the monitor restarts are sent after it, in order, once each',
+      waiting === 2 && got.join(' | ') === 'Spårat: the fetcher is not running | Spårat: daily summary' && b.stats().waiting === 0, more());
+    b.close();
+    const c = start(); await wait(80); c.close();
+    check('another restart sends nothing a second time', got.length === 2 && c.stats().waiting === 0, more());
+    serverUp = false;
+    const d = start();
+    d.send({ t: now - 26 * 3600000, key: 'stale-file', kind: 'problem', subject: 'an old problem', text: 'old' });
+    d.send({ t: now, key: 'site-down', kind: 'problem', subject: 'a new problem', text: 'new' });
+    await wait(30); d.close();
+    serverUp = true;
+    const e = start(); await wait(100); e.close();
+    check('after a restart a mail written over a day ago is dropped with a line in the log; the newer one is sent',
+      got.length === 3 && got[2] === 'Spårat: a new problem' && logs.some(l => /dropped/.test(l) && /an old problem/.test(l) && /over a day/.test(l)), more());
+    writeFileSync(file, '{ not a list of mails');
+    const f = start();
+    f.send({ t: Date.now(), key: 'clock-off', kind: 'problem', subject: 'after a broken file', text: 'x' });
+    await wait(80); f.close();
+    check('a file of waiting mails that can\'t be read: said in the log, the mailer goes on', got.at(-1) === 'Spårat: after a broken file' && logs.some(l => /mail-queue\.json/.test(l) && /could not be read/.test(l)), more());
+  } finally { rmSync(dir, { recursive: true, force: true }); }
 }
 function check(name, ok, more = '') { if (!ok) bad++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : `\n     ${more}`}`); }
 await live();

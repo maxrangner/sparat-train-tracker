@@ -10,7 +10,8 @@
 //
 // What it keeps, in the service's own folder (STATE_DIRECTORY, or DAY_DIR): a row a minute for 25 hours in rows.jsonl
 // and the mail rules' memory in state.json (since 2026-11-23: an update or a restart kept nothing, and the next summary
-// covered only the hours since), and one line per day in days.jsonl. Nothing else is written.
+// covered only the hours since), one line per day in days.jsonl, and the mails still waiting to be sent in
+// mail-queue.json (since 2026-12-05; monitor/mail.mjs). Nothing else is written.
 import { createServer, get as httpGet } from 'node:http';
 import { readFileSync, existsSync, appendFileSync, mkdirSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
@@ -83,7 +84,8 @@ const startT = Date.now();
 const testOffline = () => offlineSpans.some(([a, b]) => Date.now() - startT >= a && Date.now() - startT < b);
 
 const rules = createRules({ summaryAt, context: () => summaryContext() });
-const mailer = createMailer(cfg, log, { offline: testOffline, version: versionText });
+// (the waiting mails are kept in mail-queue.json beside the rows and the state, so a restart loses none: monitor/mail.mjs)
+const mailer = createMailer(cfg, log, { offline: testOffline, version: versionText, file: join(DAY_DIR, 'mail-queue.json') });
 
 // ---------- watching the fetcher (every 15 s) ----------
 let cur = null;               // the newest status from the fetcher
