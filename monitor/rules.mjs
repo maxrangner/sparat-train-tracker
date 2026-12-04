@@ -290,6 +290,9 @@ export function dayNumbers(rows) {
     upOk: sum(rows, x => x.upOk), upFailed: sum(rows, x => x.upFailed), reconnects: sum(rows, x => x.reconnects), bytesOut: sum(rows, x => x.bytesOut),
     fileAgeMed: med(rows.map(x => x.one?.age)), fileAgeMax: max(rows.map(x => x.one?.age)), oneRefused: rows.filter(x => x.one?.status === 429).length,
     fileMissingMin: rows.filter(x => x.one?.status === 404).length,
+    // the minutes the website did not answer, as the site-down rule judges a row (2026-12-05, TODO 114 "the daily
+    // mail": only the 429 and 404 minutes were counted, so a day with the site down read like any other)
+    siteDownMin: rows.filter(x => siteDown(x)).length,
     reportAgeMed: med(rows.map(x => x.reportAge)), reportAgeMax: max(rows.map(x => x.reportAge)),
     trainsMax: max(rows.map(x => x.trains)),
     sizes: Object.fromEntries(kinds.map(k => [k, { med: med(rows.map(x => x.sizes?.[k])), max: max(rows.map(x => x.sizes?.[k])) }])),
@@ -336,7 +339,7 @@ export function summary(rows, mails, openKeys, ctx = {}) {
     '',
     `Fetcher: running ${d.upPct} % of the time, ${d.restarts} restart(s)${d.offlineMin ? `; internet out ${d.offlineMin} min in all` : ''}.`,
     `Trafikverket: ${d.asks} questions (${(d.asks / Math.max(1, d.minutes)).toFixed(1)} a minute, most ${d.asksMax} in one minute), ${d.streamsOpened} stream(s) opened, ${d.refused} "too many requests", ${d.trvFailed} failed, ${MB(d.bytesIn)} received.`,
-    `one.com: ${d.upOk} uploads, ${d.upFailed} failed, ${d.reconnects} reconnects, ${MB(d.bytesOut)} sent; the file viewers read was ${d.fileAgeMed ?? '-'} s old in the middle, ${d.fileAgeMax ?? '-'} s at worst when found${d.fileMissingMin ? `, none recent in ${d.fileMissingMin} minute(s)` : ''}${d.oneRefused ? `; "too many requests" ${d.oneRefused} time(s)` : ''}.`,
+    `one.com: ${d.upOk} uploads, ${d.upFailed} failed, ${d.reconnects} reconnects, ${MB(d.bytesOut)} sent; the file viewers read was ${d.fileAgeMed ?? '-'} s old in the middle, ${d.fileAgeMax ?? '-'} s at worst when found${d.fileMissingMin ? `, none recent in ${d.fileMissingMin} minute(s)` : ''}${d.siteDownMin ? `, the website did not answer in ${d.siteDownMin} minute(s)` : ''}${d.oneRefused ? `; "too many requests" ${d.oneRefused} time(s)` : ''}.`,
     `Train positions: the newest report ${d.reportAgeMed ?? '-'} s old in the middle, ${d.reportAgeMax === null ? '-' : d.reportAgeMax < 120 ? d.reportAgeMax + ' s' : Math.round(d.reportAgeMax / 60) + ' min'} at worst; up to ${d.trainsMax ?? '-'} trains at once.`,
     `File sizes (as viewers get them): ${Object.entries(d.sizes).map(([k, s]) => `${k} ${kB(s.med)} (max ${kB(s.max)})`).join(', ')}.`,
     `Fetcher memory: up to ${d.memMax ?? '-'} MB; CPU ${cpuAvg ?? '-'} % on average.`,

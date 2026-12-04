@@ -1,6 +1,6 @@
 // Checks the monitor's mail rules (monitor/rules.mjs) on made-up timelines: each must give exactly the expected mails
 // and no others. No internet, no key. Run: node tools/monitor-check.mjs [--show] (--show prints every mail made).
-import { createRules, isOffline, summary, liveFileProblem } from '../monitor/rules.mjs';
+import { createRules, isOffline, summary, liveFileProblem, dayNumbers } from '../monitor/rules.mjs';
 import { createServer } from 'node:http';
 import { gzipSync } from 'node:zlib';
 import { spawn } from 'node:child_process';
@@ -282,6 +282,29 @@ else console.log('ok   the summary after a restart lists the problem mailed befo
   check('the summary page without the viewer count (before the release): says so, no viewer graphs, no empty week',
     none.html.includes('counted from the next release') && !none.html.includes('People at once') && none.html.includes('No days kept yet') && none.html.includes('watched 10 h of 24'));
 }
+// The daily mail counts the minutes the website did not answer (2026-12-05, TODO 114 "the daily mail"; the rows the
+// site-down rule judges: 500/503/403, or no answer while the internet works). It counted the 429 and 404 minutes only,
+// so a day with the site down an hour read like any other.
+{
+  const t0 = at('2026-11-23T07:01');
+  const rows = Array.from({ length: 600 }, (_, i) => {
+    const r = normal(t0 + i * MIN, { ver: '0.8.0' });
+    if (i >= 100 && i < 110) r.one = { status: 503, age: null };
+    if (i >= 200 && i < 205) r.one = { status: 'error', age: null };   // no answer, the internet fine
+    if (i >= 300 && i < 320) Object.assign(r, { trvFailed: 2, feeds: 'poll/poll', one: { status: 'error', age: null } });   // the internet out: not the website's
+    if (i === 400) r.one = { status: 429, age: null };
+    if (i === 401) r.one = { status: 404, age: null };
+    if (i >= 500 && i < 503) Object.assign(r, { up: false, one: { status: 'error', age: null } });   // the fetcher down too: can't tell, not counted
+    r.offline = isOffline(r);
+    return r;
+  });
+  const d = dayNumbers(rows), s = summary(rows, [], [], {}), quiet = summary(rows.slice(0, 90), [], [], {});
+  const line = s.text.split('\n').find(l => l.startsWith('one.com')) ?? '';
+  check('the daily mail counts the minutes the website did not answer (15: ten of 503, five of no answer; not the internet out, 429, 404 or the fetcher down)',
+    d.siteDownMin === 15 && d.offlineMin === 20 && /, the website did not answer in 15 minute\(s\)/.test(line) && s.html.includes('website down 15 min')
+      && dayNumbers(rows.slice(0, 90)).siteDownMin === 0 && !/website/.test(quiet.text) && !quiet.html.includes('website down'),
+    `siteDownMin ${d.siteDownMin}, offlineMin ${d.offlineMin}; ${line}`);
+}
 function check(name, ok, more = '') { if (!ok) bad++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok ? '' : `\n     ${more}`}`); }
 await live();
 console.log(bad ? `monitor check FAILED (${bad})` : 'monitor check ok');
@@ -300,6 +323,10 @@ async function live() {
     res.end(JSON.stringify({ now, up: 600, pid: 1, startedAt: now - 600000, memoryMB: 90,
       feeds: { positions: { mode: 'stream' }, passings: { mode: 'stream' }, newestReport: now - 3000 }, state: { trains: 100 },
       load: { asks: 1, askBytes: 1, streamBytes: 1 }, sizes: {}, cpu: { user: 0, system: 0 },
+      // (the kinds the fetcher calls late, fetcher/files.mjs lateKinds: until 2026-11-28 the monitor dropped them on the
+      // way in and the "data stopped updating" mail never went; this pretend status had none, so nothing would have
+      // caught it. An odd kind name is dropped. Not mailed here: the pretend fetcher has run only 10 minutes.)
+      late: [{ kind: 'stations', age: 1500, every: 86400, never: true }, { kind: 'disruptions', age: 960, every: 300, more: '<b>' }, { kind: '<b>x', age: 1, every: 1 }],
       // (the first run only: one.com refusing every write, as fetcher/upload.mjs tells it; 2026-12-05)
       ...(spaceFull ? { upload: { ok: 5, failed: 9, connected: true, lastOkAt: now - 90000, lastError: 'Failure', lastErrorAt: now - 1000, writesRefused: 'Failure <b>', writesRefusedSince: now - 80000 } } : {}),
       viewers: { at: now, error: null, days: [{ day: swedishParts(now).day, people: 5, app: 2, site: 3, peak: 4, peakAt: now, atLeast: true }, { day: '<b>x', people: 9 }],
@@ -343,6 +370,9 @@ async function live() {
     // a field left out there is never mailed, as the late kinds were until 2026-11-28).
     check(`the monitor live: the fetcher's refused writes reach the rows ("${r1.at(-1)?.writesRefused}") and are mailed`,
       r1.at(-1)?.writesRefused === 'Failure ?b?' && r1.at(-1).writesRefusedSince > 0 && /problem: one\.com refuses every write/.test(a.out), a.out);
+    check(`the monitor live: the fetcher's late kinds reach the rows (${JSON.stringify(r1.at(-1)?.late)}), an odd kind name dropped`,
+      JSON.stringify(r1.at(-1)?.late) === JSON.stringify([{ kind: 'stations', age: 1500, every: 86400, never: true }, { kind: 'disruptions', age: 960, every: 300 }])
+        && !/part of the map's data stopped updating/.test(a.out), a.out);
     // The website's file is read, not only asked for: an error page sent as "found" is told in the rows and mailed.
     check(`the monitor live: the website answers 200 with an error page: the rows say the file can't be read ("${r1.at(-1)?.one?.bad}") and it is mailed`,
       siteGets > 0 && r1.slice(-3).every(r => r.one?.status === 200 && r.one.bad === 'not JSON') && /problem: the map's data on one\.com cannot be read/.test(a.out), a.out);
