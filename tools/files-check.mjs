@@ -51,7 +51,8 @@ const ok = (good, what) => { console.log(`${good ? 'ok  ' : 'FAIL'} ${what}`); i
 // A pretend site: live-<slot>.json exists from 0.6 s after its slot began, for a minute, unless liveOk() says no.
 // ahead: the site's clock minus this "phone's" (30000: the phone is 30 s slow).
 // other(name) -> the file's contents, null for 404, or 'stall' for an answer that never comes (until aborted).
-function site({ liveOk = () => true, other = () => null, v = FORMAT, lastRecordAt = null, ahead = 0, files = {} } = {}) {
+// keep: live files stay (a stopped fetcher deletes nothing); files: an object, or made -> the names that file gives.
+function site({ liveOk = () => true, other = () => null, v = FORMAT, lastRecordAt = null, ahead = 0, files = {}, keep = false } = {}) {
   const asked = [];
   globalThis.fetch = (url, opts = {}) => {
     const name = String(url).split('/').pop();
@@ -63,8 +64,8 @@ function site({ liveOk = () => true, other = () => null, v = FORMAT, lastRecordA
     if (m) {
       const made = Number(m[1]) * 5000 + 50;
       const now = Date.now() + ahead;
-      if (!liveOk() || made + 600 > now || now - made > 60000) return answer(null);
-      return answer({ v, t: made, kind: 'live', trains: [], passings: [], files: { stations: 'stations-1.json', planned: 'planned-1.json', ...files },
+      if (!liveOk(made) || made + 600 > now || (!keep && now - made > 60000)) return answer(null);
+      return answer({ v, t: made, kind: 'live', trains: [], passings: [], files: { stations: 'stations-1.json', planned: 'planned-1.json', ...(typeof files === 'function' ? files(made) : files) },
         feeds: { positions: 'stream', passings: 'stream', lastRecordAt: lastRecordAt ?? made - 1000 } });
     }
     const val = other(name);
@@ -115,6 +116,41 @@ const handlers = (extra = {}) => ({ onRecords() {}, onStatus() {}, onPassings() 
   // file 9 history names once, since 2026-12-02)
   ok(n <= 24 + 5 + 3 * 3 + 9, `home down: ${n} requests in 30 s (before the fix: 24 every 5 s, about 150)`);
   ok(hidden === 0, `hidden: ${hidden} requests in 6 s`);
+}
+// 3c. the fetcher stops, its last live file stays on the site: from 20 s to 2 min after it, few requests (the review
+// before version 1, 2026-12-04: each look asked every name back to the last file, up to 24 every 5 s, about 290).
+{
+  let n = 0;
+  await fast(async (sleep) => {
+    const stopAt = Date.now() + 30000;
+    const asked = site({ liveOk: made => made < stopAt, keep: true });
+    const stop = startFilesSource('http://site/', handlers());
+    await sleep(30000 + 20000);
+    const from = asked.length;
+    await sleep(100000);
+    n = asked.filter((a, i) => i >= from && a.name.startsWith('live-')).length;
+    stop();
+  });
+  ok(n <= 60, `a stopped fetcher, its last file still there: ${n} live requests from 20 s to 2 min after it (before the fix about 290)`);
+}
+// 3d. a restarted fetcher's first live files name only what it has sent itself: the page keeps the other names (the
+// review before version 1: cards, boards and the number search were gone for a minute or two).
+{
+  let name = null;
+  await fast(async (sleep) => {
+    const restartAt = Date.now() + 20000;
+    site({ files: made => (made < restartAt ? { 'card-00': 'card-00-1.json' } : {}), other: n => (n === 'card-00-1.json' ? { rows: [] } : n === 'stations-1.json' ? { stations: [] } : null) });
+    const stop = startFilesSource('http://site/', handlers());
+    await sleep(40000);
+    const asked = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (url, o) => { asked.push(String(url).split('/').pop()); return realFetch(url, o); };
+    await stop.latestNow?.('card-00').catch(() => null);
+    name = asked.find(x => x.startsWith('card-00')) ?? null;
+    globalThis.fetch = realFetch;
+    stop();
+  });
+  ok(name === 'card-00-1.json', `after a fetcher restart the page still knows the card file's name (${name ?? 'none'})`);
 }
 // 3b. a stopped fetcher (2026-12-02, the soft launch): its last minute of live files and the day's history files up to
 // it are still on the site; a page opened 3 hours later takes its last live file at once, frozen ("paused" since that

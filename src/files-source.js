@@ -54,6 +54,7 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
   const trainSeen = new Map();  // train id -> time of its newest report taken in
   const passSeen = new Map();   // passing key|station|activity|time -> its time
   let lastFile = null;          // the newest live file taken in: { t, at (this computer's clock) }
+  let lastSlot = -Infinity;     // its name's slot: the walk back stops before it (it is in already)
   let skew = 0;                 // the fetcher's clock minus this computer's (learnt from the files)
   const skewSamples = [];
   let siteClock = null;         // the newest answer's Date header: { d (the site's clock), at (this computer's) }
@@ -211,7 +212,10 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
     const gap = lastFile ? file.t - lastFile.t : Infinity;
     lastFile = { t: file.t, at: frozen ? -Infinity : Date.now() };
     if (!frozen) learnClock(file.t);
-    names = file.files ?? {};
+    // (a kind the file doesn't name keeps its last name: a restarted fetcher names only what it has sent itself, so for a
+    // minute or two every open page lost cards, boards and the number search; the files are still on the site. The
+    // review before version 1, 2026-12-04)
+    names = { ...names, ...(file.files ?? {}) };
     // (its reports moved to now, as if the data had just stopped: the map's own "no data" then brakes every train to a
     // stop where it is and greys it; at their own times they were too old to show, over 15 minutes)
     const shift = frozen ? Date.now() + skew - file.t : 0;
@@ -262,7 +266,10 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
       // long break): up to two minutes back on the first look and every FAR_EVERY-th after, 3 names between.
       const lost = !lastFile || Date.now() - lastFile.at > 20000;
       const back = lost && misses % FAR_EVERY === 0 ? 24 : 3;
-      for (let k = 0; k < back && !file; k++) { file = await live(slot - k); if (file) took = slot - k; }
+      // (never back to the last file's own name or past it: from 20 s after it, each look asked every name back to it, up
+      // to 24 a look every 5 s, 290 requests in 100 s instead of 20, from every open page at once; the review before
+      // version 1, 2026-12-04)
+      for (let k = 0; k < back && !file && slot - k > lastSlot; k++) { file = await live(slot - k); if (file) took = slot - k; }
       if (file && took < slot && lead) lead = Math.max(0, lead - (slot - took));   // the names ahead went too far
       // The names ahead (a slow clock, see AHEAD_STEPS).
       if (file && took === slot && Date.now() >= aheadAt) {
@@ -286,8 +293,9 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
         }
       }
       if (file && took > slot) lead += took - slot;
-      found = Boolean(file);
-      if (file && (!lastFile || file.t > lastFile.t)) take(file);
+      // (found: a newer file; the one already in counts as nothing found, so the looks slow down: 10, 20, 30 s)
+      found = Boolean(file && (!lastFile || file.t > lastFile.t));
+      if (found) { take(file); lastSlot = took; }
       // Never a live file, and none in the last two minutes: the fetcher has stopped. Its last one, frozen (findLast).
       else if (!file && !lastFile && back > 3 && Date.now() - lastTryAt > LAST_TRY_MS) {
         lastTryAt = Date.now();
