@@ -60,14 +60,18 @@ if (process.argv.includes('--failed') && !RELEASE) {
   if (FAILED_ONLY.includes(PLAIN_RUN)) { console.log('the last run here had a recording or page problem: the plain check runs'); FAILED_ONLY = null; }
 }
 if (FAILED_ONLY) {
-  if (!FAILED_ONLY.length) { console.log(`the last check here passed (${lastRuns[process.cwd()].when}): nothing to rerun`); process.exit(0); }
+  // (said as it is, v1 review r9-8: "the last check here passed" was also said after a --failed rerun, which runs only
+  // what failed, and nothing here looks at what has changed since; exit 0 as before)
+  if (!FAILED_ONLY.length) { console.log(`nothing failed in the last run here (${lastRuns[process.cwd()].when}): nothing to rerun. What has changed since its checks passed is not looked at by --failed: the plain node tools/check.mjs runs that`); process.exit(0); }
   console.log(`rerunning only what failed in the last run here (${lastRuns[process.cwd()].when}): ${FAILED_ONLY.join(', ')}`);
 }
 const unchecked = [];   // names whose tool had nothing to check with (exit 3): not stamped; a release fails them
-const held = [];        // [name, why]: not run this time though their inputs changed (--round, --failed)
-const wanted = (name, beforeMain) => {
-  if (FAILED_ONLY && !FAILED_ONLY.includes(name)) { held.push([name, 'did not fail']); return false; }
-  if (ROUND && beforeMain) { held.push([name, 'before main only']); return false; }
+// [name, why, changed]: not run this time (--round, --failed); changed: a file it reads has changed since it last
+// passed (or it never passed), the others are the ones that run every time (they have no stamp)
+const held = [];
+const wanted = (name, beforeMain, changed = false) => {
+  if (FAILED_ONLY && !FAILED_ONLY.includes(name)) { held.push([name, 'did not fail', changed]); return false; }
+  if (ROUND && beforeMain) { held.push([name, 'before main only', changed]); return false; }
   return true;
 };
 
@@ -179,7 +183,7 @@ function check(name, files, run, { wait = false, order = 0, alone = false, befor
   const stampNow = () => (files ? stampOf(files, `${name}; ${ENV}${screen ? `; ${SCREEN_ENV}` : ''}`) : null);
   const stamp = stampNow();
   if (!ALL && stamp && stamps[name]?.stamp === stamp && !stamps[name].partial) { skipped.push([name, stamps[name].when]); return null; }
-  if (!wanted(name, beforeMain)) return null;
+  if (!wanted(name, beforeMain, Boolean(stamp) && stamps[name]?.stamp !== stamp)) return null;
   return { name, wait, order: lastTimes[name] ?? order, alone, go: async () => {
     const t = Date.now();
     let ok = false;
@@ -288,7 +292,7 @@ const replayDone = (ok) => {
     console.log('baseline written: tools/baseline.json');
   } else if (!replayFailed && !FAILED_ONLY) saveStamp(replayKey, replayStamp);   // (--failed: only some recordings ran)
 };
-const replayJob = (name, run, order) => { if (!wanted(name)) return null; replayLeft++; return { name, order: lastTimes[name] ?? order, go: async () => { const t = Date.now(); let ok = false; try { ok = await run(); } catch (e) { console.log(`FAIL ${name}: ${e.message}`); } times.push([name, secs(Date.now() - t)]); if (!ok) failures.push(name); replayDone(ok); return ok; } }; };
+const replayJob = (name, run, order) => { if (!wanted(name, false, stamps[replayKey]?.stamp !== replayStamp)) return null; replayLeft++; return { name, order: lastTimes[name] ?? order, go: async () => { const t = Date.now(); let ok = false; try { ok = await run(); } catch (e) { console.log(`FAIL ${name}: ${e.message}`); } times.push([name, secs(Date.now() - t)]); if (!ok) failures.push(name); replayDone(ok); return ok; } }; };
 if (replaySkip) skipped.push([`replay (${recordings.length} ${MODE} recordings, routes, line follows)`, stamps[replayKey].when]);
 else for (const f of recordings) {
   const short = f.slice(10, 29), name = f.slice('positions-'.length, -'.jsonl'.length), mb = statSync(`data/${f}`).size / 1e6;
@@ -520,5 +524,11 @@ const total = failures.length + failed;
   writeFileSync(`${LAST}.${process.pid}.tmp`, JSON.stringify(now, null, 1));
   renameSync(`${LAST}.${process.pid}.tmp`, LAST);
 }
-console.log(total ? `check FAILED: ${[...failures, ...(failed ? [`${failed} recording or page problem(s) above`] : [])].join(', ')} (${secs(Date.now() - T0)} s)` : `check ok (${secs(Date.now() - T0)} s)`);
+// (the last line says what it stands for, v1 review r9-8: after --failed it was a plain "check ok" while every other
+// check whose files the fix had changed was held back, one line up; the branch was then merged as checked. The exit
+// code stays 0: --failed reruns only what failed, the plain check before main runs the rest)
+const heldChanged = held.filter(([, , changed]) => changed).length;
+console.log(total ? `check FAILED: ${[...failures, ...(failed ? [`${failed} recording or page problem(s) above`] : [])].join(', ')} (${secs(Date.now() - T0)} s)`
+  : held.length ? `check ok ONLY for what ran (${secs(Date.now() - T0)} s): ${held.length} check(s) were not run${heldChanged ? `, ${heldChanged} of them read files changed since they last passed` : ''}: they wait for the plain node tools/check.mjs`
+  : `check ok (${secs(Date.now() - T0)} s)`);
 process.exit(total ? 1 : 0);
