@@ -340,7 +340,7 @@ try {
     const word = [...sheet.querySelectorAll('.sh-word')].filter(e => e.offsetParent && getComputedStyle(e).display !== 'none').map(e => e.textContent).join('|');
     // (the pill in a band of its own: 8 px or more under the card above, no card's edge behind it where the fade is not
     // yet solid; Max, 2026-11-24 "Dålig padding på 'mer' pillret")
-    const fade = document.querySelector('#sheet .sh-fade').getBoundingClientRect(), solid = innerWidth >= 440 ? fade.top + fade.height * 0.4 : fade.top + 12;
+    const fade = document.querySelector('#sheet .sh-fade').getBoundingClientRect(), solid = innerWidth >= 600 ? fade.top + fade.height * 0.4 : fade.top + 12;
     const secs = [...pg.querySelectorAll(':scope > *, :scope > .sec > *')].map(c => c.getBoundingClientRect()).filter(r => r.height);
     const above = secs.filter(r => r.bottom <= more.top + 1).at(-1);
     const pillGap = above ? Math.round(more.top - above.bottom) : null;
@@ -357,7 +357,7 @@ try {
     return { grab: g.offsetHeight, grip: grip?.offsetHeight ?? 0, chips: [...c.querySelectorAll('[data-chip]')].map(b => b.dataset.chip).join(' '),
       shown: cs.visibility === 'visible' && Number(cs.opacity) > 0.9,
       // (a phone: over the sheet's top; a computer: under the box)
-      gap: r.length ? Math.round(innerWidth >= 440 ? Math.min(...r.map(x => x.top)) - s.bottom : s.top - Math.max(...r.map(x => x.bottom))) : null,
+      gap: r.length ? Math.round(innerWidth >= 600 ? Math.min(...r.map(x => x.top)) - s.bottom : s.top - Math.max(...r.map(x => x.bottom))) : null,
       inside: r.every(x => x.left >= s.left - 1 && x.right <= s.right + 1) };
   });
   // a chip's card: the keys, the lit chip, the chips in its head and not over the map, no ‹

@@ -17,7 +17,7 @@
   .sheet-tall .scale { opacity: 0; visibility: hidden; transition: bottom calc(var(--t-glide) * var(--mk, 1)) var(--ez), opacity .18s, visibility 0s .18s; }
 
   /* A phone: gone while the sheet is high */
-  @media (max-width: 439px) {
+  @media (max-width: 599px) {
     .sheet-high .scale { opacity: 0; pointer-events: none; }
   }
 }

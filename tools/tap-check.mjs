@@ -39,7 +39,7 @@ try {
       filter: document.getElementById('line').dataset.id === 'filter' && !document.getElementById('line').hidden }));
     // a place on the map with nothing to tap within 40 px, clear of the sheet, the line and the map's buttons
     const emptySpot = () => p.evaluate(() => {
-      const m = window.__map, wide = innerWidth >= 440, shown = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sheet-shown'));
+      const m = window.__map, wide = innerWidth >= 600, shown = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sheet-shown'));
       const yMax = wide ? innerHeight - 60 : innerHeight - shown - 70;
       for (let y = 110; y < yMax; y += 21) for (let x = wide ? 480 : 30; x < innerWidth - 90; x += 27) {
         const f = m.queryRenderedFeatures([[x - 40, y - 40], [x + 40, y + 40]]).filter(g => /train|station|disruption/.test(g.layer.id));
@@ -178,7 +178,7 @@ try {
     await sleep(400);
     const f0 = await state();
     const strip = await p.evaluate(() => {
-      const top = document.getElementById('sheet').getBoundingClientRect().top, wide = innerWidth >= 440;
+      const top = document.getElementById('sheet').getBoundingClientRect().top, wide = innerWidth >= 600;
       for (let y = wide ? 300 : 6; y < (wide ? innerHeight - 60 : top - 4); y += 6) for (let x = wide ? 600 : 100; x < innerWidth - 80; x += 20) {
         if (document.elementFromPoint(x, y)?.tagName === 'CANVAS' && !window.__map.queryRenderedFeatures([[x - 30, Math.max(0, y - 30)], [x + 30, y + 30]]).some(f => /train|station/.test(f.layer.id) || f.layer.type === 'symbol')) return { x, y };
       }
@@ -224,7 +224,7 @@ try {
     const resetView = async () => { await p.evaluate(() => window.__map.jumpTo({ center: [18.06, 59.33], zoom: 11 })); await sleep(1200); };
     // a train dot with no other train near, clear of the sheet (not: exclude); its tap opens it, or its "N trains" list
     const loneTrain = exclude => p.evaluate((ex) => {
-      const m = window.__map, wide = innerWidth >= 440, shown = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sheet-shown'));
+      const m = window.__map, wide = innerWidth >= 600, shown = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sheet-shown'));
       for (const f of m.queryRenderedFeatures({ layers: ['train-dots'] })) {
         if (f.properties.id === ex) continue;
         const q = m.project(f.geometry.coordinates);
@@ -255,7 +255,7 @@ try {
       await sleep(600);
       // a station (zoom 11: drawn), clear of trains and the sheet
       const st = await p.evaluate(() => {
-        const m = window.__map, wide = innerWidth >= 440, shown = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sheet-shown'));
+        const m = window.__map, wide = innerWidth >= 600, shown = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sheet-shown'));
         for (const f of m.queryRenderedFeatures({ layers: ['station-dots'] })) {
           const q = m.project(f.geometry.coordinates);
           if (q.y < 90 || q.x < (wide ? 480 : 20) || q.x > innerWidth - 90 || q.y > (wide ? innerHeight - 40 : innerHeight - shown - 50)) continue;
