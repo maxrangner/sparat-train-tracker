@@ -52,7 +52,8 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
   const failed = new Map();     // file name -> { tries, at }: not there or not read; asked again after a growing wait
   const loading = {};           // 'passings' | 'planned' | 'stations' -> its promise while it is being taken in
   const trainSeen = new Map();  // train id -> time of its newest report taken in
-  const passSeen = new Map();   // passing key|station|activity|time -> its time
+  const goneSeen = new Set();   // train ids whose report taken in last said gone
+  const passSeen = new Map();   // passing key|station|activity -> { time, minutes, brand, at (its file's time) }
   let lastFile = null;          // the newest live file taken in: { t, at (this computer's clock) }
   let lastSlot = -Infinity;     // its name's slot: the walk back stops before it (it is in already)
   let skew = 0;                 // the fetcher's clock minus this computer's (learnt from the files)
@@ -163,17 +164,29 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
       let f = null;
       try { f = await latest(kind); } catch (e) { console.warn('passings file:', e.message); }
       if (!f) return;
-      lists.push(f.passings);
+      lists.push(f);
     }
     needPassings = false;
     const out = [];
-    for (const rows of lists) for (const row of rows) addPassing(passingOf(row), out);
+    for (const f of lists) for (const row of f.passings) addPassing(passingOf(row), out, f.t);
     if (out.length) onPassings?.(out);
   }
-  function addPassing(p, out) {
-    const k = `${p.key}|${p.station}|${p.activity}|${p.time}`;
-    if (passSeen.has(k)) return;
-    passSeen.set(k, p.time);
+  // One row per train, station and activity, the newest, as the fetcher keeps them (fetcher/state.mjs addPassings).
+  // Until 2026-12-05 the time was in the key and the first row won: when Trafikverket corrected a planned time (passed
+  // 10:06, planned 10:00 then 10:05) an open page kept "6 min late" while a page opened later said 1 (Codex's point 13
+  // before version 1). A row that says something else than the one taken replaces it and is passed on; the same row
+  // again is not. at: the time of the file it came in: a file older than the one the row was taken from (the passings
+  // file of the last 90 minutes, read after the first live file) holds an older state and never replaces it.
+  function addPassing(p, out, at) {
+    at = Number.isFinite(at) ? at : 0;
+    const k = `${p.key}|${p.station}|${p.activity}`;
+    const had = passSeen.get(k);
+    if (had) {
+      if (at < had.at) return;
+      had.at = at;
+      if (had.time === p.time && had.minutes === p.minutes && had.brand === p.brand) return;
+    }
+    passSeen.set(k, { time: p.time, minutes: p.minutes, brand: p.brand, at });
     out.push(p);
   }
   async function takePlanned() {
@@ -223,15 +236,20 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
     for (const row of file.trains) {
       const r = trainOf(row, file.t);
       const had = trainSeen.get(r.id);
-      if (had !== undefined && r.time <= had) continue;
+      // (a report that says gone is taken whatever its time, once: the fetcher takes it, fetcher/state.mjs addRecords,
+      // and it often carries the very time of the train's last position; such a train stayed on an open page until its
+      // own timeout. Codex's point 12 before version 1. And one that says "back" at the time it went.)
+      const turned = r.gone !== goneSeen.has(r.id) && (r.gone || r.time === had);
+      if (had !== undefined && r.time <= had && !turned) continue;
       trainSeen.set(r.id, r.time);
+      if (r.gone) goneSeen.add(r.id); else goneSeen.delete(r.id);
       records.push(frozen ? { ...r, time: r.time + shift } : r);
     }
     if (records.length) onRecords(records, frozen ? { frozen } : undefined);
     onFile?.(file.t, file.feeds?.lastRecordAt ?? null, frozen);
     if (frozen) {
       const fresh = [];
-      for (const row of file.passings) addPassing(passingOf(row), fresh);
+      for (const row of file.passings) addPassing(passingOf(row), fresh, file.t);
       if (fresh.length) onPassings?.(fresh);
       status('paused');
       needPassings = true;
@@ -241,7 +259,7 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
       return true;
     }
     const fresh = [];
-    for (const row of file.passings) addPassing(passingOf(row), fresh);
+    for (const row of file.passings) addPassing(passingOf(row), fresh, file.t);
     if (fresh.length) onPassings?.(fresh);
     const m = file.feeds?.positions ?? 'stream';
     status(m === 'starting' ? 'starting' : m);
@@ -314,8 +332,8 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
     }
     // Forget what is long past (the lists only grew; train ids carry their day, so an old one never comes back).
     const old = Date.now() + skew - KEEP_SEEN_MS;
-    if (passSeen.size > 20000) for (const [k, t] of passSeen) if (t < old) passSeen.delete(k);
-    if (trainSeen.size > 2000) for (const [k, t] of trainSeen) if (t < old) trainSeen.delete(k);
+    if (passSeen.size > 20000) for (const [k, v] of passSeen) if (v.time < old) passSeen.delete(k);
+    if (trainSeen.size > 2000) for (const [k, t] of trainSeen) if (t < old) { trainSeen.delete(k); goneSeen.delete(k); }
   }
   function schedule() {
     if (stopped || paused) return;

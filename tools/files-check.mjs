@@ -10,6 +10,8 @@
 //   - a station board cuts after dropping trains that are gone (point 2);
 //   - the text protector (src/html.js, point 1);
 //   - a tap right after its file failed asks again at once (the code review of 2026-11-21, finding 6).
+// The review before version 1 (2026-12-03, Codex's points 12 and 13): a train reported gone with the time of its last
+// position is passed on (once); a passing whose planned time was corrected replaces the first one on an open page.
 // Run: node tools/files-check.mjs     exit code 0: all hold; 1: one failed
 import { startFilesSource, filesTapAsker } from '../src/files-source.js';
 import { setTapAsker, fetchBoard, fetchStationDay } from '../src/trafikverket.js';
@@ -52,7 +54,8 @@ const ok = (good, what) => { console.log(`${good ? 'ok  ' : 'FAIL'} ${what}`); i
 // ahead: the site's clock minus this "phone's" (30000: the phone is 30 s slow).
 // other(name) -> the file's contents, null for 404, or 'stall' for an answer that never comes (until aborted).
 // keep: live files stay (a stopped fetcher deletes nothing); files: an object, or made -> the names that file gives.
-function site({ liveOk = () => true, other = () => null, v = FORMAT, lastRecordAt = null, ahead = 0, files = {}, keep = false } = {}) {
+// fill: made -> { trains, passings } (the live file's rows, src/live-file.js), for the cases that need some.
+function site({ liveOk = () => true, other = () => null, v = FORMAT, lastRecordAt = null, ahead = 0, files = {}, keep = false, fill = () => ({}) } = {}) {
   const asked = [];
   globalThis.fetch = (url, opts = {}) => {
     const name = String(url).split('/').pop();
@@ -66,7 +69,7 @@ function site({ liveOk = () => true, other = () => null, v = FORMAT, lastRecordA
       const now = Date.now() + ahead;
       if (!liveOk(made) || made + 600 > now || (!keep && now - made > 60000)) return answer(null);
       return answer({ v, t: made, kind: 'live', trains: [], passings: [], files: { stations: 'stations-1.json', planned: 'planned-1.json', ...(typeof files === 'function' ? files(made) : files) },
-        feeds: { positions: 'stream', passings: 'stream', lastRecordAt: lastRecordAt ?? made - 1000 } });
+        feeds: { positions: 'stream', passings: 'stream', lastRecordAt: lastRecordAt ?? made - 1000 }, ...fill(made) });
     }
     const val = other(name);
     if (val === 'stall') return new Promise((_, rej) => opts.signal?.addEventListener('abort', () => rej(new Error('aborted'))));
@@ -282,6 +285,46 @@ for (const [ahead, what] of [[0, 'right'], [-10000, '10 s fast'], [30000, '30 s 
     stop();
   });
   ok(got !== null && boardAsks === 5, `a tap right after failures asks again at once and gets the file (${boardAsks} asks, ${got ? 'got it' : 'nothing'})`);
+}
+// 10. a train reported gone with the very time of its last position (Codex's point 12 before version 1: the fetcher
+// takes it, fetcher/state.mjs addRecords, and lists the train as gone for two minutes; the page dropped every row not
+// newer than the last, so an open page kept the train until its own timeout). Passed on, and only once.
+{
+  const got = [];
+  await fast(async (sleep) => {
+    const T = Date.now() - 4000, goneFrom = Date.now() + 12000;
+    site({ fill: made => ({ trains: [['501/2026-12-04', '501', 18.05, 59.33, 0, 90, made - T, made >= goneFrom ? 1 : 0]] }) });
+    const stop = startFilesSource('http://site/', handlers({ onRecords: recs => got.push(...recs.map(r => (r.gone ? 'gone' : 'there'))) }));
+    await sleep(45000);
+    stop();
+  });
+  ok(got.join() === 'there,gone', `a train reported gone with the time of its last position is passed on, once (${got.join() || 'nothing'})`);
+}
+// 11. a passing whose planned time was corrected (Codex's point 13): passed 10:06, planned 10:00 then 10:05, so 6
+// minutes late becomes 1. The fetcher keeps one row per train, station and activity, the newest; the page keyed it
+// with its time and kept the first, so an open page said 6 while one opened later said 1. Both say 1 now; a row that
+// comes again unchanged is not passed on again; and an older file read after a newer one (the passings file of the
+// last 90 minutes, read after the first live file) does not bring the old row back.
+{
+  const open = [], later = [], older = [];
+  await fast(async (sleep) => {
+    const at = Date.now() - 60000, fixedFrom = Date.now() + 12000;
+    const row = m => ['77/2026-12-04', m, 'Cst', at, null, 'Avgang'];
+    site({ fill: made => ({ passings: [row(made >= fixedFrom ? 1 : 6)] }) });
+    const a = startFilesSource('http://site/', handlers({ onPassings: l => open.push(...l.map(p => p.minutes)) }));
+    await sleep(30000);
+    const b = startFilesSource('http://site/', handlers({ onPassings: l => later.push(...l.map(p => p.minutes)) }));
+    await sleep(15000);
+    a(); b();
+    // (the live file has the corrected row; the passings file it names was made a minute before, with the first one)
+    site({ fill: () => ({ passings: [row(1)] }), files: { passings: 'passings-1.json' },
+      other: n => (n === 'passings-1.json' ? { v: FORMAT, t: Date.now() - 60000, kind: 'passings', passings: [row(6)] } : null) });
+    const c = startFilesSource('http://site/', handlers({ onPassings: l => older.push(...l.map(p => p.minutes)) }));
+    await sleep(15000);
+    c();
+  });
+  ok(open.join() === '6,1' && later.join() === '1', `a passing whose planned time was corrected replaces the first on an open page (the open page: ${open.join(' then ') || 'nothing'}; one opened later: ${later.join(' then ') || 'nothing'})`);
+  ok(older.join() === '1', `an older passings file read after a newer live file does not bring the old row back (${older.join(' then ') || 'nothing'})`);
 }
 // 8. the text protector.
 ok(esc(`<b>"Sto'ck" & co</b>`) === '&lt;b&gt;&quot;Sto&#39;ck&quot; &amp; co&lt;/b&gt;', 'station names and ids are shown as typed (& < > " \')');
