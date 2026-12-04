@@ -322,7 +322,9 @@ else for (const f of recordings) {
       return !p.straight;
     } catch { console.log(`FAIL routes ${f}: ${out.out.split('\n')[0]}`); return false; }
   }, 5));
-  add(replayJob(`line follows ${short}`, async () => {
+  // (only with its timetable, as "routes": route-follow-check reads it, and a recording with positions only, the
+  // library's 2026-11-11T16-46-20, stopped --library with ENOENT; TODO 58)
+  if (existsSync(tt)) add(replayJob(`line follows ${short}`, async () => {
     const out = await tool(['tools/route-follow-check.mjs', `data/${f}`, '--minutes', String(FOLLOW_MIN), '--json']);
     try {
       const p = JSON.parse(lastLine(out.out));
@@ -505,8 +507,9 @@ const total = failures.length + failed;
 if (!RELEASE) {
   const now = existsSync(LAST) ? JSON.parse(readFileSync(LAST, 'utf8')) : {};
   now[process.cwd()] = { failed: failed ? [...failures, PLAIN_RUN] : failures, when: new Date().toLocaleString('sv-SE', { timeZone: 'Europe/Stockholm' }).slice(0, 16) };
-  writeFileSync(`${LAST}.tmp`, JSON.stringify(now, null, 1));
-  renameSync(`${LAST}.tmp`, LAST);
+  // (the temporary file named per run, as the stamps': two working folders share data/, TODO 56)
+  writeFileSync(`${LAST}.${process.pid}.tmp`, JSON.stringify(now, null, 1));
+  renameSync(`${LAST}.${process.pid}.tmp`, LAST);
 }
 console.log(total ? `check FAILED: ${[...failures, ...(failed ? [`${failed} recording or page problem(s) above`] : [])].join(', ')} (${secs(Date.now() - T0)} s)` : `check ok (${secs(Date.now() - T0)} s)`);
 process.exit(total ? 1 : 0);
