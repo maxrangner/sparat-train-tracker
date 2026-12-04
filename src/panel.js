@@ -17,6 +17,7 @@ import { t } from './i18n.js';
 import { hhmm, now } from './clock.js';
 import { settings } from './settings.js';
 import { abroadEnds, flagSvg } from './abroad.js';
+import { momentOf, nextOf, wholeCancelled } from './next-stop.js';
 
 import { esc } from './html.js';
 import { isWide } from './layout.js';
@@ -90,13 +91,7 @@ function stopsOf(route) {
   }
   return stops;
 }
-// The next stop: the first with no actual time that isn't cancelled (a cancelled stop never gets one, so every
-// stop after it stayed "not passed": 1141 on 13 Nov, Ronneby cancelled, Max's note). -1: arrived.
-// A stop's moment: its departure, but its arrival where only the departure is cancelled (a train cut short ends there:
-// Trafikverket cancels the departure there, not the arrival; 35 such stops in the 17, 21 and 24 Nov routes, 1373 at
-// Malmö C on 17 Nov. It was taken for a cancelled stop: "Arrived" on the way there, the stop crossed out; the code review of 2026-11-28).
-const momentOf = s => (s.dep?.canceled && s.arr && !s.arr.canceled ? s.arr : s.dep ?? s.arr);
-const nextOf = stops => stops.findIndex(s => { const m = momentOf(s); return !m.actual && !m.canceled; });
+// The next stop and a stop's moment: src/next-stop.js (one rule for the card, its "i" page and the ride page).
 // Standing at stop s: arrived there, not left.
 const standing = s => Boolean(s?.arr?.actual && s.dep && !s.dep.actual);
 // The lateness the route tells (a train not on the map): the last actual time against its plan.
@@ -344,6 +339,9 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
           `<small><span>${t('timeUnknown')}</span></small></div>`, list: '', trip: '' };
       }
     }
+    if (nextIdx === -1 && wholeCancelled(stops)) {   // cancelled as a whole: never "Arrived"
+      return { tiles: lateTile + `<div class="cd-stop tile"><b class="m late">${t('cancelled')}</b><small><span>${esc(stationName(stops.at(-1).station))}</span></small></div>`, list: '', trip: '' };
+    }
     if (nextIdx === -1) {   // arrived
       const end = stops.findLast(s => !momentOf(s).canceled) ?? stops.at(-1), x = end.arr ?? end.dep;
       return { tiles: lateTile + `<div class="cd-stop tile"><b>${t('arrived')}</b><small><span>${esc(stationName(end.station))} ${time(x.actual)}</span></small></div>`, list: '', trip: '' };
@@ -550,7 +548,7 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
     // ahead: a warning that still matters, at a stop not yet passed (as the compact card's red line said until
     // 2026-11-25); the red "!" by "More" is for these only (counting passed stops it was on 51 of 64 trains with a sign)
     const next = nextOf(stops);
-    let ahead = next !== -1 && stops.some((s, i) => i >= next && momentOf(s).canceled);
+    let ahead = wholeCancelled(stops) || next !== -1 && stops.some((s, i) => i >= next && momentOf(s).canceled);
     for (const kind of ['problems', 'notes']) {
       const at = new Map();   // text -> indices of the stops it is given at
       stops.forEach((s, i) => {
