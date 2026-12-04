@@ -80,7 +80,18 @@ const cases = [
   }), []],
   ['one.com not answering for 10 minutes, the home internet fine', run('2026-11-17T10:00', 60, (i, r) => {
     if (i >= 30 && i < 40) Object.assign(r, { upOk: 0, upFailed: 3, upAgo: (i - 29) * 60, one: { status: 'error', age: null } });
-  }), ['problem uploads-failing', 'ok uploads-failing']],
+  }), ['problem uploads-failing', 'problem site-down', 'ok uploads-failing', 'ok site-down']],
+  // The v1 review (2026-12-04), r7-1: the website answering neither 200 nor 404 while uploads (SFTP) and Trafikverket
+  // work was mailed by nothing.
+  ['the website answers 503 for 10 minutes, uploads fine', run('2026-11-17T10:00', 60, (i, r) => {
+    if (i >= 30 && i < 40) r.one = { status: 503, age: null };
+  }), ['problem site-down', 'ok site-down']],
+  ['the website gives no answer for 10 minutes, uploads and Trafikverket fine', run('2026-11-17T10:00', 60, (i, r) => {
+    if (i >= 30 && i < 40) r.one = { status: 'error', age: null };
+  }), ['problem site-down', 'ok site-down']],
+  ['the website answers 500 for 2 minutes only: not mailed', run('2026-11-17T10:00', 60, (i, r) => {
+    if (i >= 30 && i < 32) r.one = { status: 500, age: null };
+  }), []],
   ['the fetcher down and its own files gone (no answer), the internet fine', run('2026-11-17T10:00', 60, (i, r) => {
     if (i >= 30 && i < 35) Object.assign(r, { up: false, upAgo: null, one: { status: 'error', age: null } });
     if (i === 35) r.restarts = 1;
@@ -149,6 +160,11 @@ for (const [name, mails, want] of cases) {
   const ok = /No error since the last good upload: it may be stuck/.test(m?.text ?? '') && /from before \(08:00\)/.test(m.text);
   if (!ok) bad++;
   console.log(`${ok ? 'ok  ' : 'FAIL'} a stall's mail says no error came since the last good upload, the old error marked as from before${ok ? '' : `: ${m?.text}`}`);
+  const down = cases.find(c => c[0].startsWith('the website answers 503'))[1].find(x => x.kind === 'problem');
+  const none = cases.find(c => c[0].startsWith('the website gives no answer'))[1].find(x => x.kind === 'problem');
+  const okS = /^The website does not answer \(since about 10:32\)/.test(down?.text ?? '') && /status 503/.test(down.text) && /status: none/.test(none?.text ?? '');
+  if (!okS) bad++;
+  console.log(`${okS ? 'ok  ' : 'FAIL'} the website's mail says the status (503; none when no answer)${okS ? '' : `: ${down?.text} | ${none?.text}`}`);
   const late = cases.find(c => c[0] === 'part of the data late for 30 minutes')[1].find(x => x.kind === 'problem');
   const ok2 = /Late: disruptions \(newest \d+ min old; made every 5 min\)/.test(late?.text ?? '');
   if (!ok2) bad++;
