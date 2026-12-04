@@ -106,6 +106,11 @@ const STORE = 'settings';
 const V = 1;
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem(STORE) ?? '{}') ?? {}; } catch { /* storage blocked or broken: defaults */ }
+// Only a plain object is settings. Anything else that is JSON (a number, true, a text, a list) is nothing stored, and is
+// replaced at the next change, as an empty store would be: on a number, true or a text every change threw at
+// saved[key] below, and on a list every change was lost when saved (the review before version 1, TODO 114;
+// tools/store-check.mjs).
+if (saved === null || typeof saved !== 'object' || Array.isArray(saved)) saved = {};
 // (the card's own switch until 2026-11-22: taken over once)
 try { if (saved.allPlaces === undefined && localStorage.getItem('allPlaces') === 'true') saved.allPlaces = true; } catch { /* storage blocked */ }
 const hash = new URLSearchParams(location.hash.slice(1));

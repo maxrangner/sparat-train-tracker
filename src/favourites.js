@@ -11,13 +11,26 @@ const STORE = 'favourites';
 // the site) shows none of it and never writes over it.
 const V = 1;
 
+// What is stored is checked entry by entry as it is read (the review before version 1, TODO 114; tools/store-check.mjs):
+// only the top level was, so a null or anything else of the wrong shape among the changes or trips threw at every
+// draw of Saved (x.day, x.key below). An entry of the wrong shape is left out and the others stay; the stored text is
+// not rewritten for it, only at the next real save. The shapes: a star is a text; a trip has key, from and to as
+// texts, and via as a text or none; a change has key and at as texts, day as a text or none, and its two trains a and
+// b, each with a number (a text or a number) and a date as a text or none.
+const isObj = x => x !== null && typeof x === 'object' && !Array.isArray(x);
+const isText = x => typeof x === 'string' && x !== '';
+const isTrip = x => isObj(x) && isText(x.key) && isText(x.from) && isText(x.to) && (x.via == null || isText(x.via));
+const isRun = x => isObj(x) && (isText(x.number) || Number.isFinite(x.number)) && (x.date == null || isText(x.date));
+const isChange = x => isObj(x) && isText(x.key) && isText(x.at) && (x.day == null || isText(x.day)) && isRun(x.a) && isRun(x.b);
+
 let fav = { v: V, stations: [], trains: [], trips: [], changes: [] };
 let newer = false;   // saved by a newer version: left as it is
 try {
   const s = JSON.parse(localStorage.getItem(STORE) ?? 'null');
-  if (s && (s.v ?? 1) > V) newer = true;
-  else if (s && Array.isArray(s.stations) && Array.isArray(s.trains)) {
-    fav = { ...s, v: V, trips: Array.isArray(s.trips) ? s.trips : [], changes: Array.isArray(s.changes) ? s.changes : [] };
+  if (isObj(s) && (s.v ?? 1) > V) newer = true;
+  else if (isObj(s) && Array.isArray(s.stations) && Array.isArray(s.trains)) {
+    fav = { ...s, v: V, stations: s.stations.filter(isText), trains: s.trains.filter(isText),
+      trips: Array.isArray(s.trips) ? s.trips.filter(isTrip) : [], changes: Array.isArray(s.changes) ? s.changes.filter(isChange) : [] };
   }
 } catch { /* storage blocked or broken: none */ }
 
