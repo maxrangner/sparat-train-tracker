@@ -1,7 +1,8 @@
 // Checks the monitor's mail rules (monitor/rules.mjs) on made-up timelines: each must give exactly the expected mails
 // and no others. No internet, no key. Run: node tools/monitor-check.mjs [--show] (--show prints every mail made).
-import { createRules, isOffline, summary } from '../monitor/rules.mjs';
+import { createRules, isOffline, summary, liveFileProblem } from '../monitor/rules.mjs';
 import { createServer } from 'node:http';
+import { gzipSync } from 'node:zlib';
 import { spawn } from 'node:child_process';
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -98,6 +99,15 @@ const cases = [
   ['the website answers 500 for 2 minutes only: not mailed', run('2026-11-17T10:00', 60, (i, r) => {
     if (i >= 30 && i < 32) r.one = { status: 500, age: null };
   }), []],
+  // The rest of Codex's point 1 (2026-12-05): the website answers 200, "found", with something that is not the map's
+  // data (an error page, an empty file, files sent in a form that can't be unpacked). The monitor read only the
+  // answer's headers, so nothing saw it; now it reads the file (one.bad: why it can't be read; monitor/main.mjs).
+  ['the website answers 200 with something that is not the map\'s data for 10 minutes', run('2026-11-17T10:00', 60, (i, r) => {
+    if (i >= 30 && i < 40) r.one = { status: 200, age: 5, clockOff: 0, bad: 'not JSON' };
+  }), ['problem site-unreadable', 'ok site-unreadable']],
+  ['the website\'s file unreadable for 2 minutes only: not mailed', run('2026-11-17T10:00', 60, (i, r) => {
+    if (i >= 30 && i < 32) r.one = { status: 200, age: 5, clockOff: 0, bad: 'empty' };
+  }), []],
   ['the fetcher down and its own files gone (no answer), the internet fine', run('2026-11-17T10:00', 60, (i, r) => {
     if (i >= 30 && i < 35) Object.assign(r, { up: false, upAgo: null, one: { status: 'error', age: null } });
     if (i === 35) r.restarts = 1;
@@ -177,6 +187,17 @@ for (const [name, mails, want] of cases) {
   const okS = /^The website does not answer \(since about 10:32\)/.test(down?.text ?? '') && /status 503/.test(down.text) && /status: none/.test(none?.text ?? '');
   if (!okS) bad++;
   console.log(`${okS ? 'ok  ' : 'FAIL'} the website's mail says the status (503; none when no answer)${okS ? '' : `: ${down?.text} | ${none?.text}`}`);
+  const unread = cases.find(c => c[0].startsWith('the website answers 200 with something'))[1].find(x => x.kind === 'problem');
+  const okU = /^The map's data on one\.com cannot be read \(since about 10:32\)/.test(unread?.text ?? '') && /status 200/.test(unread.text) && /\(not JSON\)/.test(unread.text) && /3 minutes running/.test(unread.text);
+  if (!okU) bad++;
+  console.log(`${okU ? 'ok  ' : 'FAIL'} the unreadable file's mail says the status (200), why it can't be read, and for how long${okU ? '' : `: ${unread?.text}`}`);
+  // What counts as the map's data (monitor/rules.mjs liveFileProblem): the live file of that name.
+  const slot = 360000000, good = JSON.stringify({ v: 1, t: slot * 5000 + 60, kind: 'live', trains: [[1]], passings: [], files: {} });
+  const why = [liveFileProblem?.(good, slot), liveFileProblem?.('', slot), liveFileProblem?.('<html><body>Error 500</body></html>', slot), liveFileProblem?.('{"kind":"stats","t":1}', slot),
+    liveFileProblem?.(good, slot + 3), liveFileProblem?.('[1,2]', slot), liveFileProblem?.(good.slice(0, 40), slot)];
+  const okW = why[0] === null && why[1] === 'empty' && why[2] === 'not JSON' && why[3] === 'not a live file' && /does not match its name/.test(why[4] ?? '') && why[5] === 'not a live file' && why[6] === 'not JSON';
+  if (!okW) bad++;
+  console.log(`${okW ? 'ok  ' : 'FAIL'} a read of the live file: the file itself is fine; empty, an error page, another kind, another file's time, cut short are not${okW ? '' : `: ${JSON.stringify(why)}`}`);
   const late = cases.find(c => c[0] === 'part of the data late for 30 minutes')[1].find(x => x.kind === 'problem');
   const ok2 = /Late: disruptions \(newest \d+ min old; made every 5 min\)/.test(late?.text ?? '');
   if (!ok2) bad++;
@@ -286,10 +307,23 @@ async function live() {
   });
   let pings = 0;
   const pinger = await serve((req, res) => { pings++; res.writeHead(200); res.end('OK'); });
+  // A pretend website (2026-12-05, the rest of Codex's point 1): every live file's name answers 200. The first run it
+  // sends an error page as "found"; the second the live file of that name, packed as one.com sends it.
+  let siteBroken = true, siteGets = 0;
+  const site = await serve((req, res) => {
+    const slot = Number(/^\/live-(\d+)\.json$/.exec(req.url)?.[1] ?? NaN);
+    if (!Number.isFinite(slot)) { res.writeHead(404); return res.end(); }
+    if (req.method !== 'GET') { res.writeHead(200, { 'Content-Type': 'application/json' }); return res.end(); }
+    siteGets++;
+    if (siteBroken) { res.writeHead(200, { 'Content-Type': 'text/html' }); return res.end('<html><body>Service <b>unavailable</b></body></html>'); }
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' });
+    res.end(gzipSync(JSON.stringify({ v: 1, t: slot * 5000 + 60, kind: 'live', trains: [], passings: [], files: {} })));
+  });
   const dir = mkdtempSync(join(tmpdir(), 'monitor-check-'));
   const runMonitor = (pingUrl, seconds) => new Promise(res => {
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(MAIL_|MONITOR_|STATE_DIRECTORY$)/.test(k)));
-    Object.assign(env, { MONITOR_FETCHER: `http://127.0.0.1:${fetcher.address().port}/status`, MONITOR_PORT: '0', MONITOR_DAY_DIR: dir, MONITOR_PING_URL: pingUrl });
+    Object.assign(env, { MONITOR_FETCHER: `http://127.0.0.1:${fetcher.address().port}/status`, MONITOR_PORT: '0', MONITOR_DAY_DIR: dir, MONITOR_PING_URL: pingUrl,
+      MONITOR_DATA_URL: `http://127.0.0.1:${site.address().port}/` });
     const p = spawn(process.execPath, ['monitor/main.mjs', '--env', join(dir, 'none.env'), '--test-minute-ms', '1000', '--minutes', String(seconds)], { cwd: ROOT, env });
     let out = '';
     p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { out += d; });
@@ -309,14 +343,19 @@ async function live() {
     // a field left out there is never mailed, as the late kinds were until 2026-11-28).
     check(`the monitor live: the fetcher's refused writes reach the rows ("${r1.at(-1)?.writesRefused}") and are mailed`,
       r1.at(-1)?.writesRefused === 'Failure ?b?' && r1.at(-1).writesRefusedSince > 0 && /problem: one\.com refuses every write/.test(a.out), a.out);
-    spaceFull = false;
+    // The website's file is read, not only asked for: an error page sent as "found" is told in the rows and mailed.
+    check(`the monitor live: the website answers 200 with an error page: the rows say the file can't be read ("${r1.at(-1)?.one?.bad}") and it is mailed`,
+      siteGets > 0 && r1.slice(-3).every(r => r.one?.status === 200 && r.one.bad === 'not JSON') && /problem: the map's data on one\.com cannot be read/.test(a.out), a.out);
+    spaceFull = false; siteBroken = false;
     const b = await runMonitor('http://127.0.0.1:1/ping', 6);
     const r2 = lines();
+    check('after a restart, the website sends the live file again (packed): read as fine, and the mail that it is over',
+      r2.slice(-3).every(r => r.one?.status === 200 && r.one.age !== null && r.one.bad === undefined) && /ok: OK again: the map's data on one\.com can be read/.test(b.out), b.out);
     check(`after a restart: ${r1.length} rows read back, ${r2.length - r1.length} more; a dead warning address logged once, no mail`,
       b.code === 0 && new RegExp(`kept from before: ${r1.length} minutes`).test(b.out) && r2.length >= r1.length + 3
         && (b.out.match(/outside warning: call failed/g) ?? []).length === 1 && !/problem|offline:/.test(b.out), b.out);
   } finally {
-    fetcher.close(); pinger.close();
+    fetcher.close(); pinger.close(); site.close();
     rmSync(dir, { recursive: true, force: true });
   }
 }

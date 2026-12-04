@@ -115,8 +115,8 @@ function tiles() {
     f.feeds.positions.mode === 'stream' && f.feeds.passings.mode === 'stream' ? 'ok' : 'warn', 'stream = live; poll = asking every few s while a stream is retried'] : down)]);
   t.push(['Newest train report', ...(f?.up ? [ago(r.reportAge), r.reportAge === null || r.reportAge === undefined ? 'warn' : r.reportAge > 600 ? 'bad' : 'ok', `${r.trains ?? '–'} trains on the map`] : down)]);
   const one = r.one ?? { status: 'off' };
-  t.push(['File viewers get (one.com)', one.status === 'off' ? 'not set' : one.age !== null ? ago(one.age) + ' old' : one.status === 404 ? 'none recent' : one.status === 'error' ? 'no answer' : `answer ${one.status}`,
-    one.status === 'off' ? 'off' : one.status === 200 && one.age <= 60 ? 'ok' : 'bad', one.status === 'off' ? 'MONITOR_DATA_URL not set' : 'read once a minute, as a viewer would']);
+  t.push(['File viewers get (one.com)', one.status === 'off' ? 'not set' : one.bad ? 'cannot be read' : one.age !== null ? ago(one.age) + ' old' : one.status === 404 ? 'none recent' : one.status === 'error' ? 'no answer' : `answer ${one.status}`,
+    one.status === 'off' ? 'off' : one.status === 200 && one.age <= 60 && !one.bad ? 'ok' : 'bad', one.status === 'off' ? 'MONITOR_DATA_URL not set' : 'read once a minute, as a viewer would']);
   t.push(['Trafikverket', ...(f?.up ? [`${r.asks ?? '–'} /min`, (r.refused ?? 0) > 0 || (r.asks ?? 0) > 20 ? 'bad' : 'ok',
     `${today.reduce((n, x) => n + x.refused, 0)} "too many requests" today; ${kB(r.bytesIn)} received last minute`] : down)]);
   t.push(['Uploads to one.com', ...(!f?.up ? down : r.uploads ? [`${r.upOk} /min`, r.upAgo !== null && r.upAgo < 120 ? 'ok' : 'bad',

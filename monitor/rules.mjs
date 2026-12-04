@@ -9,7 +9,8 @@ import { summaryHtml } from './summary-mail.mjs';
 //   asks, refused (Trafikverket "too many requests"), trvFailed, bytesIn, streamsOpened, feeds ('stream/stream')
 //   uploads (uploading at all), upOk, upFailed, reconnects, bytesOut, upAgo (s since the last good upload, null: none)
 //   reportAge (s since the newest position report, null: none yet), trains
-//   one: { status: 200 | 404 | 429 | 'error' | 'off' (not set), age (s, null: no file found) }
+//   one: { status: 200 | 404 | 429 | 'error' | 'off' (not set), age (s, null: no file found),
+//          bad (only with 200: why what came is not the live file, liveFileProblem below) }
 //   offline (the monitor couldn't reach the internet: its read of one.com failed with no answer at all)
 //   sizes { kind: gzip bytes }, memMB, cpuPct
 // The home internet counts as out only when both ways out fail: the monitor gets no answer at all from one.com AND the
@@ -26,6 +27,21 @@ export function isOffline(r) {
 // rule saw it. "Too many requests" (429) has its own rule; 'off' is no address set.
 const siteDown = x => x.one?.status === 'error' ? x.up && !isOffline(x)
   : typeof x.one?.status === 'number' && ![200, 404, 429].includes(x.one.status);
+
+// The website answering 200, "found", with something that is not the map's data (2026-12-05, the rest of Codex's
+// point 1 in the v1 review; decisions C16: the monitor asked for the newest live file's headers only, so an error
+// page sent as "found", an empty file or files sent in a form that can't be unpacked said nothing). monitor/main.mjs
+// now reads the file, once a minute as before, and this says why what came is not the live file of that name (its
+// 5-second slot, src/live-file.js liveName), or null when it is. In the row as one.bad; mailed by 'site-unreadable'.
+export function liveFileProblem(body, slot) {
+  if (typeof body !== 'string' || !body.trim()) return 'empty';
+  if (body.length > 20e6) return 'far too big';
+  let f;
+  try { f = JSON.parse(body); } catch { return 'not JSON'; }
+  if (!f || typeof f !== 'object' || f.kind !== 'live' || !Array.isArray(f.trains) || typeof f.t !== 'number') return 'not a live file';
+  if (Math.floor(f.t / 5000) !== slot) return 'the time inside it does not match its name';
+  return null;
+}
 
 export const LIMITS = {
   quietMs: 30 * 60000,     // at most one mail per problem in this time
@@ -95,6 +111,13 @@ const PROBLEMS = {
     off: r => [200, 404].includes(r.one?.status),
     subject: 'the website does not answer', ok: 'the website answers',
     look: 'Open the site in a browser. If you paused it (tools/deploy.mjs pause), this is expected until resume. Otherwise look at one.com\'s control panel (the account, the site, its certificate) and tell Claude.' },
+  // The website answers "found" and what comes is not the live file (liveFileProblem above), 3 minutes running. The
+  // file's age is not judged by this (it is the name's, and the name was found): 'stale-file' goes on as before.
+  'site-unreadable': { net: true,
+    on: (r, h) => h.slice(-LIMITS.siteRows).length === LIMITS.siteRows && h.slice(-LIMITS.siteRows).every(x => x.one?.status === 200 && Boolean(x.one.bad)),
+    off: r => r.one?.status === 200 && !r.one.bad,
+    subject: 'the map\'s data on one.com cannot be read', ok: 'the map\'s data on one.com can be read',
+    look: 'Open the site in a browser: do the trains show and move? Then tell Claude, with this mail (one.com may be sending an error page as "found", or the files in a form that cannot be unpacked, or the fetcher uploads a broken file).' },
   'stale-file': { net: true,
     // Two reads running found no file younger than 60 s (a 404 or an old one; a refused or failed read says nothing).
     on: (r, h) => h.slice(-2).length === 2 && h.slice(-2).every(x => x.up && x.upFor >= 180 && [200, 404].includes(x.one.status) && (x.one.age === null || x.one.age > LIMITS.fileS)),
@@ -238,6 +261,7 @@ function detail(key, r) {
     case 'onecom-refused': return 'one.com refused the monitor\'s read of the newest file.';
     case 'site-down': return `${r.one.status === 'error' ? 'The monitor\'s read of the newest file on one.com got no answer at all (status: none)'
       : `one.com's website answered the monitor's read of the newest file with an error (status ${r.one.status})`} for ${LIMITS.siteRows} minutes running, while the home internet works. Viewers see "live data paused" or no page at all.`;
+    case 'site-unreadable': return `one.com's website answered the monitor's read of the newest file with "found" (status 200), but what came is not the map's data (${r.one.bad}), for ${LIMITS.siteRows} minutes running. Viewers' pages most likely cannot read it either.`;
     case 'stale-file': return r.one.age === null ? 'No recent file is found on one.com.' : `The newest file on one.com is ${r.one.age} s old.`;
     case 'clock-off': return `The Linux PC's clock is ${Math.abs(r.one.clockOff)} s ${r.one.clockOff > 0 ? 'ahead of' : 'behind'} one.com's.`;
     case 'no-reports': return r.reportAge === null ? 'No position report since the fetcher started.' : `The newest position report is ${Math.round(r.reportAge / 60)} min old.`;
