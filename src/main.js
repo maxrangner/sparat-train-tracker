@@ -435,13 +435,24 @@ shop = createShopWindow({ map, enabled: () => settings.shopWindow,
   disruptions: () => (live && disruptions.loaded ? disruptions.list.filter(d => !isWork(d)).map(d => ({ id: d.id, header: d.header, place: disruptions.placeOf(d) })) : []),
   follow: followOnly, unfollow: () => map.unfollow() });
 // A shared link: today's run of that number once the trains are in (on the map: there; otherwise as a starred train).
-if (sharedAt) {
-  (async () => {
-    await map.shown;
-    const t0 = Date.now();
-    while (!trains.count && Date.now() - t0 < 15000) await new Promise(r => setTimeout(r, 300));
-    await new Promise(r => setTimeout(r, 1200));
-    trainPages.pickFavourite(sharedAt);
-  })();
+// (settle: the start's short wait after the first trains; a link in a page already running needs none)
+async function openShared(number, settle) {
+  await map.shown;
+  const t0 = Date.now();
+  if (!trains.count) settle = true;
+  while (!trains.count && Date.now() - t0 < 15000) await new Promise(r => setTimeout(r, 300));
+  if (settle) await new Promise(r => setTimeout(r, 1200));
+  trainPages.pickFavourite(number);
 }
+if (sharedAt) openShared(sharedAt, true);
+// A train link opened in a tab where the page is already open (pasted into the address, or followed there): only the
+// address changed and nothing happened, the link was read once at the start (v1 review r5-6 B, 2026-12-05). The same
+// as at the start: out of the address, the train opened (no run today: the search on its number). Only #train=<number>:
+// the other keys (#view, #debug, #replay) are read at the start as before, a change of them does nothing.
+addEventListener('hashchange', () => {
+  const number = sharedNumber();
+  if (!number) return;
+  dropShared();
+  openShared(number, false);
+});
 if (import.meta.env.DEV) window.__ideas = { myTrains, ride, peek, shop, why: id => trainPages.why(id), stoodFor: id => trainPages.stoodFor(id), favourites };

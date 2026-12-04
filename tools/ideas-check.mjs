@@ -6,7 +6,8 @@
 // (Växelfel), Share (the copied-link way: the browser's share sheet taken away), "Add my change" pinned, Peek (a held
 // station, then a plain tap still opens its board), "You seem to be on" (a fake location riding a recorded train:
 // offered, the ride page; its next stop by the card's rules, on made-up stops and for a train standing at a station; the
-// GPS watch off 5 minutes after the last tap on My location, held on by the offer and the ride page), a #train=531 link (opens it, leaves the address), the shop window in landscape (starts when
+// GPS watch off 5 minutes after the last tap on My location, held on by the offer and the ride page), a #train=531 link (opens it, leaves the address;
+// the address changed to a #train= link with the page already open: that train opens too), the shop window in landscape (starts when
 // idle, a touch ends it, off in Settings).
 // Not checkable here: a real phone's GPS, its share sheet, a charger, the Wake Lock, a real finger's hold.
 // Run: PAGE=http://localhost:5181/ node tools/ideas-check.mjs [--shots <folder>] [--theme light|dark]
@@ -575,6 +576,22 @@ try {
     const p = await waitForMap(browser, { ...hash, train: '531' });
     ok(await until(p, () => String(window.__stack.top()).startsWith('train:531/'), 20000), 'a #train=531 link opens 531');
     ok(!(await p.evaluate(() => /(^|[#&])train=531/.test(location.hash))), `the link leaves the address (now "${await p.evaluate(() => location.hash)}")`);
+    // A link opened in the tab where the page is already open (v1 review r5-6 B, 2026-12-05: only the address changed,
+    // nothing happened): the address changed without a reload, #train=<a running number> → that train's card, the
+    // address left again. Another key changed the same way (#view) opens nothing.
+    await toRest(p);
+    const setHash = (key, value) => p.evaluate((key, value) => { const h = new URLSearchParams(location.hash.slice(1)); h.set(key, value); location.hash = h.toString().replace(/%2F/g, '/'); }, key, value);
+    await setHash('view', '10/55.7/13.2');
+    await sleep(2500);
+    ok(await top(p) === 'home', `the address changed to another #view, no reload: nothing opens (on top: ${await top(p)})`);
+    const other = await p.evaluate(() => { const r = window.__trains.reports().find(x => /^\d{2,5}$/.test(String(x.number)) && String(x.number) !== '531'); return r && { id: r.id, number: String(r.number) }; });
+    await p.evaluate(() => { window.__loadedAt = performance.timeOrigin; });
+    await setHash('train', other.number);
+    const opened = await until(p, n => String(window.__stack.top()).startsWith('train:') && document.querySelector('#panel .panel-title strong')?.textContent === n, 8000, other.number);
+    const after = await p.evaluate(() => ({ hash: location.hash, top: window.__stack.top(), same: window.__loadedAt === performance.timeOrigin }));
+    ok(opened && after.same, `the address changed to #train=${other.number}, no reload: its card opens (on top: ${after.top})`);
+    ok(!/(^|[#&])train=\d/.test(after.hash), `the link leaves the address again (now "${after.hash}")`);
+    if (p.errors.length) ok(false, `page errors: ${p.errors.join(' | ')}`);
     await p.close();
   }
 
