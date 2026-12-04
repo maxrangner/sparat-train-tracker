@@ -19,6 +19,7 @@ const GAUGE_MAX = 250;              // km/h at the speedometer's end (the fastes
 import { esc } from './html.js';
 import { roll, reduceMotion as reduce } from './motion.js';
 import { hhmm } from './clock.js';
+import { hourRange } from './day-ticks.js';
 import { titleIcon, titleAttrs } from './icons.js';
 const num = (n, digits = 0) => Number(n).toLocaleString(lang() === 'sv' ? 'sv-SE' : 'en-GB', { maximumFractionDigits: digits, minimumFractionDigits: digits });
 const pct = (n, all) => (all ? Math.round(100 * n / all) : 0);
@@ -280,7 +281,9 @@ export function createStatsPage(root, { openTrain, openStation, describe, filter
     // An hour's name by the clock (the bars count hours since midnight: on the 23- and 25-hour days they differ;
     // until 2026-11-22 a 03:30 arrival on 29 Mar stood under "02-03", TODO 62).
     const hh = hr => (day.midnight ? hhmm(day.midnight + hr * 3600000).slice(0, 2) : String(hr).padStart(2, '0'));
-    const hhEnd = hr => (hh(hr + 1) === '00' ? '24' : hh(hr + 1));
+    // An hour's span on the chip (src/day-ticks.js hourRange: on the 25-hour day the first 02 hour said "02–02"; now
+    // "02A–02B", then "02B–03"; the review before version 1, Codex's point 20).
+    const span = hr => (day.midnight ? hourRange(day.midnight + hr * 3600000) : `${hh(hr)}–${hh(hr + 1)}`);
     const key = `${builtLang}|${hours.map(c => c.join(',')).join(';')}`;
     if (box._key !== key) {
       box._key = key;
@@ -312,7 +315,7 @@ export function createStatsPage(root, { openTrain, openStation, describe, filter
     const chip = $(box, '.st-hour');
     if (hourOn !== null && hourOn < hours.length) {
       const c = hours[hourOn], n = tot[hourOn];
-      put(chip, `<b>${hh(hourOn)}–${hhEnd(hourOn)}</b><span>${t('stArrivalsN', num(n))}</span>` +
+      put(chip, `<b>${span(hourOn)}</b><span>${t('stArrivalsN', num(n))}</span>` +
         `<span class="tag ontime">${pct(c[0], n)} %</span><span class="tag some">${pct(c[1], n)} %</span><span class="tag late">${pct(c[2], n)} %</span>`);
     } else {
       const all = tot.reduce((a, b) => a + b, 0), ok2 = hours.reduce((a, c) => a + c[0], 0), ok5 = hours.reduce((a, c) => a + c[0] + c[1], 0);
