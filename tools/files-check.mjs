@@ -326,6 +326,41 @@ for (const [ahead, what] of [[0, 'right'], [-10000, '10 s fast'], [30000, '30 s 
   ok(open.join() === '6,1' && later.join() === '1', `a passing whose planned time was corrected replaces the first on an open page (the open page: ${open.join(' then ') || 'nothing'}; one opened later: ${later.join(' then ') || 'nothing'})`);
   ok(older.join() === '1', `an older passings file read after a newer live file does not bring the old row back (${older.join(' then ') || 'nothing'})`);
 }
+// 12. a long visit (the review before version 1, r1's point 3): every file the page read stayed in its memory until
+// 400 newer ones had pushed it out, the planned routes among them (a new whole file every 10 minutes, megabytes each,
+// and one of additions every minute). Six hours on the pretend clock, the names changing as the fetcher's do, a train's
+// card asked every 5 minutes: the page keeps a handful of files, every planned file is still read (once), and the
+// card answers every time.
+{
+  let most = 0, planned = 0, cards = 0, taps = 0, names = [];
+  await fast(async (sleep) => {
+    const card = `card-${groupOf('501')}`, MIN = 60000;
+    const asked = site({
+      files: made => ({ planned: `planned-${Math.floor(made / (10 * MIN))}.json`, 'planned-add': `planned-add-${Math.floor(made / MIN)}.json`,
+        'taps-add': `taps-add-${Math.floor(made / 30000)}.json`, [card]: `${card}-${Math.floor(made / (16 * MIN))}.json` }),
+      other: n => (n.startsWith('planned') ? { v: FORMAT, t: Date.now(), rows: [['501/2026-12-04', 'Cst', 'D', Date.now()]], brands: {} }
+        : n.startsWith('stations') ? { stations: [] }
+        : n.startsWith('taps-add') ? { v: 1, t: Date.now(), kind: 'taps-add', b: 0, d: [], r: [] }
+        : n.startsWith(card) ? encodeRows([{ OperationalTrainNumber: '501', AdvertisedTrainIdent: '501', ScheduledDepartureDateTime: '2026-12-04T00:00:00.000+01:00',
+          LocationSignature: 'Cst', ActivityType: 'Avgang', Advertised: true, AdvertisedTimeAtLocation: new Date(Date.now()).toISOString() }], { v: 1, t: Date.now(), kind: card })
+        : null) });
+    const stop = startFilesSource('http://site/', handlers({ onPlanned: () => planned++ }));
+    const tap = filesTapAsker(kind => stop.latestNow(kind), () => Date.now());
+    for (let i = 0; i < 6 * 12; i++) {
+      await sleep(5 * MIN);
+      taps++;
+      const a = await tap('route', { by: 'number', value: '501', date: '2026-12-04' }).catch(() => null);
+      if (a?.TrainAnnouncement.length === 1) cards++;
+      most = Math.max(most, stop.sizes().cache);
+    }
+    stop();
+    names = asked.map(a => a.name).filter(n => n.startsWith('planned'));
+  });
+  const distinct = new Set(names).size;
+  ok(most <= 8, `six hours open: at most ${most} files kept at a time (want at most 8; before the fix 400, the planned routes' among them)`);
+  ok(distinct >= 6 * 60 && names.length === distinct && planned === distinct, `... every planned file still read, once (${distinct} names, ${names.length} requests, ${planned} taken in)`);
+  ok(cards === taps, `... and the train's card answers every time (${cards} of ${taps})`);
+}
 // 8. the text protector.
 ok(esc(`<b>"Sto'ck" & co</b>`) === '&lt;b&gt;&quot;Sto&#39;ck&quot; &amp; co&lt;/b&gt;', 'station names and ids are shown as typed (& < > " \')');
 

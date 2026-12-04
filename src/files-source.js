@@ -47,7 +47,9 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
   base = base.replace(/\/?$/, '/');
   let names = {};               // kind -> newest file name (from the live file)
   const loaded = {};            // kind -> the name taken in last (planned, planned-add, stations)
-  const cache = new Map();      // file name -> promise of its contents (names never change content); only files that came
+  const cache = new Map();      // file name -> promise of its contents (names never change content); only files that came,
+                                // and only while a kind's newest name is theirs (take), the planned and passings files
+                                // only until they are taken in (done)
   const historyStore = new Map();   // the same for the day's history files (stop.history)
   const failed = new Map();     // file name -> { tries, at }: not there or not read; asked again after a growing wait
   const loading = {};           // 'passings' | 'planned' | 'stations' -> its promise while it is being taken in
@@ -98,6 +100,11 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
     if (store.size > most) store.delete(store.keys().next().value);
     return p;
   }
+  // A file that has been taken in is let go of (the review before version 1, r1's point 3: a page open for hours kept
+  // every planned file it had read, megabytes each, a new one every 10 minutes and one of additions every minute, until
+  // 400 newer files had pushed it out; nothing else freed them). Its rows are in the page by then and its name is
+  // remembered (loaded), so it is not read again; passings wanted again after a break are asked again.
+  const done = (name) => { cache.delete(name); };
   // The newest of a kind the live file names (null: not made yet, or not there now).
   const latest = kind => (names[kind] ? get(names[kind]) : Promise.resolve(null));
 
@@ -158,15 +165,18 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
   // The passings of the last 90 minutes: the newest passings file and, when the live file names one, the newest -add.
   // needPassings is cleared only when every file named was read (one that failed is tried again with the next file).
   async function takePassings() {
-    const lists = [];
+    const lists = [], read = [];
     for (const kind of ['passings', 'passings-add']) {
-      if (!names[kind]) continue;
+      const name = names[kind];
+      if (!name) continue;
       let f = null;
-      try { f = await latest(kind); } catch (e) { console.warn('passings file:', e.message); }
+      try { f = await get(name); } catch (e) { console.warn('passings file:', e.message); }
       if (!f) return;
       lists.push(f);
+      read.push(name);
     }
     needPassings = false;
+    read.forEach(done);
     const out = [];
     for (const f of lists) for (const row of f.passings) addPassing(passingOf(row), out, f.t);
     if (out.length) onPassings?.(out);
@@ -197,6 +207,7 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
         const f = await get(name);
         if (!f) continue;   // not there now: asked again later (get's wait)
         loaded[kind] = name;
+        done(name);
         onPlanned?.(f.rows.map(row => plannedOf(row, f.brands)));
       } catch (e) { console.warn('planned file:', e.message); }
     }
@@ -228,6 +239,11 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
     // (a kind the file doesn't name keeps its last name: a restarted fetcher names only what it has sent itself, so for a
     // minute or two every open page lost cards, boards and the number search; the files are still on the site. The
     // review before version 1, 2026-12-04)
+    // (a kind's older file is let go of when the live file names a newer one: everything is asked by its kind's newest
+    // name, so nothing can ask for the old one again; a read of it on its way still gets its answer. r1's point 3)
+    for (const [kind, name] of Object.entries(file.files ?? {})) {
+      if (names[kind] && names[kind] !== name) { cache.delete(names[kind]); failed.delete(names[kind]); }
+    }
     names = { ...names, ...(file.files ?? {}) };
     // (its reports moved to now, as if the data had just stopped: the map's own "no data" then brakes every train to a
     // stop where it is and greys it; at their own times they were too old to show, over 15 minutes)
@@ -237,8 +253,9 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
       const r = trainOf(row, file.t);
       const had = trainSeen.get(r.id);
       // (a report that says gone is taken whatever its time, once: the fetcher takes it, fetcher/state.mjs addRecords,
-      // and it often carries the very time of the train's last position; such a train stayed on an open page until its
-      // own timeout. Codex's point 12 before version 1. And one that says "back" at the time it went.)
+      // and when it carries the very time of the train's last position (how often: not measured) the train stayed on
+      // an open page until its own timeout. Codex's point 12 before version 1. And one that says "back" at the time
+      // it went.)
       const turned = r.gone !== goneSeen.has(r.id) && (r.gone || r.time === had);
       if (had !== undefined && r.time <= had && !turned) continue;
       trainSeen.set(r.id, r.time);
