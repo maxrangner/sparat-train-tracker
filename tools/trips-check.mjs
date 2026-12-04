@@ -3,8 +3,8 @@
 // (Uppsala C → Malmö C), the next train and the one after, and changes worked out on made-up rows. Offline, seconds.
 // Run: node tools/trips-check.mjs
 import { readFileSync, readdirSync } from 'node:fs';
-import { direct, ahead, nextTwo, withChange, change, lineOf, MIN_CHANGE_MIN, titleSpaces } from '../src/trips.js';
-import { trainKey } from '../src/trafikverket.js';
+import { direct, ahead, nextTwo, withChange, change, lineOf, MIN_CHANGE_MIN, titleSpaces, pinnedRows, changePast } from '../src/trips.js';
+import { trainKey, fetchStationDay, useSavedBoards } from '../src/trafikverket.js';
 import { swedishDay, hhmm } from '../src/clock.js';
 
 let failed = 0;
@@ -79,6 +79,58 @@ ok(change(arr(T), arr(T + 10 * m)).minutes === 10 && !change(arr(T), arr(T + 10 
   const files = dir => readdirSync(dir, { withFileTypes: true }).flatMap(f => (f.isDirectory() ? files(new URL(`${f.name}/`, dir)) : /\.(js|mjs)$/.test(f.name) ? [new URL(f.name, dir)] : []));
   const behind = files(new URL('../src/', import.meta.url)).filter(f => /\(\?<[!=]/.test(readFileSync(f, 'utf8'))).map(f => f.pathname.split('/src/')[1]);
   ok(!behind.length, `no look-behind in src/ (Safari 16.2-16.3 cannot read one)${behind.length ? `: ${behind.join(', ')}` : ''}`);
+}
+
+// Over midnight (v1 review r5-3), on made-up rows handed to fetchStationDay as Trafikverket answers them: My trains
+// asks a station's day with the next day's first hours (over), a pinned change the day it was pinned.
+{
+  const D = '2026-11-17', D1 = '2026-11-18';
+  const iso = (day, hm) => `${day}T${hm}:00.000+01:00`, at = (day, hm) => Date.parse(iso(day, hm));
+  const made = [];
+  // A row: station, direction, train number, its run's day, the planned day and time, the real day and time (or none).
+  const put = (sig, act, number, run, day, hm, real = null) => made.push({ LocationSignature: sig, ActivityType: act, Advertised: true, AdvertisedTrainIdent: number,
+    OperationalTrainNumber: number, ScheduledDepartureDateTime: iso(run, '00:00'), AdvertisedTimeAtLocation: iso(day, hm), ...(real ? { TimeAtLocation: iso(...real) } : {}) });
+  useSavedBoards(async (sig, act) => ({ TrainAnnouncement: made.filter(a => a.LocationSignature === sig && a.ActivityType === act) }));
+  const mine = (sig, act, now, day) => fetchStationDay(sig, act, now, day ? { over: true, day } : { over: true });
+
+  // A trip X → Y at 23:20: 801 left 23:11; 803 leaves 23:41 and arrives 00:19; 805 leaves 00:30.
+  put('X', 'Avgang', '801', D, D, '23:11', [D, '23:11']); put('Y', 'Ankomst', '801', D, D, '23:49');
+  put('X', 'Avgang', '803', D, D, '23:41'); put('Y', 'Ankomst', '803', D, D1, '00:19');
+  put('X', 'Avgang', '805', D1, D1, '00:30'); put('Y', 'Ankomst', '805', D1, D1, '01:08');
+  put('Y', 'Ankomst', '807', D1, D1, '03:30');
+  let now = at(D, '23:20');
+  const xy = direct(await mine('X', 'Avgang', now), await mine('Y', 'Ankomst', now));
+  const last = nextTwo(xy.filter(x => !x.dep.gone), now);
+  ok(xy.some(x => x.number === '803') && last.next?.number === '803' && hhmm(last.next.arr.planned) === '00:19',
+    `23:20, the last train leaves 23:41 and arrives 00:19: it is the next train, not "no more trains today" (next: ${last.next?.number ?? 'none'})`);
+  ok(last.after?.number === '805', `and the one after it is the 00:30 (${last.after?.number ?? 'none'})`);
+  const board = await fetchStationDay('Y', 'Ankomst', now);
+  ok(board.length === 1 && board.every(r => swedishDay(r.planned) === D), `a station's board and the day graph still get the day only (${board.length} row at Y)`);
+  ok(!(await mine('Y', 'Ankomst', now)).some(r => r.number === '807'), 'the next day only to 03:00 (as far as the question reaches)');
+
+  // "Add my change" at 23:30: on 901, at C 23:55; the train onward leaves 00:05.
+  put('C', 'Ankomst', '901', D, D, '23:55'); put('C', 'Avgang', '903', D1, D1, '00:05');
+  now = at(D, '23:30');
+  const onward = (await mine('C', 'Avgang', now)).find(r => r.number === '903'), in901 = (await mine('C', 'Ankomst', now)).find(r => r.number === '901');
+  const ch = onward && in901 ? change(in901, onward) : null;
+  ok(ch && ch.minutes === 10 && !ch.lost && !ch.tight, `arriving 23:55, the 00:05 onward is there to pick: ${ch?.minutes ?? 'not found,'} min to change`);
+
+  // 00:30 the night after, three pinned changes: one done yesterday morning at K (in 08:00, on 08:10), one under way
+  // at M (in 23:50, on 00:45), one pinned and done after midnight at K (in 00:10, on 00:20).
+  put('K', 'Ankomst', '11', D, D, '08:00', [D, '08:01']); put('K', 'Avgang', '12', D, D, '08:10', [D, '08:10']);
+  put('M', 'Ankomst', '21', D, D, '23:50', [D, '23:52']); put('M', 'Avgang', '22', D1, D1, '00:45');
+  put('K', 'Ankomst', '31', D1, D1, '00:10', [D1, '00:10']); put('K', 'Avgang', '32', D1, D1, '00:20', [D1, '00:21']);
+  now = at(D1, '00:30');
+  const pin = (day, sig, a, aRun, b, bRun) => ({ day, at: sig, a: { number: a, date: aRun }, b: { number: b, date: bRun } });
+  const rowsOf = async c => pinnedRows(c, await mine(c.at, 'Ankomst', now, c.day), await mine(c.at, 'Avgang', now, c.day));
+  const done = pin(D, 'K', '11', D, '12', D), under = pin(D, 'M', '21', D, '22', D1), fresh = pin(D1, 'K', '31', D1, '32', D1);
+  const rDone = await rowsOf(done), rUnder = await rowsOf(under), rFresh = await rowsOf(fresh);
+  ok(rDone.arr && rDone.dep && changePast(done, rDone.dep, D1, now), 'pinned yesterday, its second train left 08:10: found after midnight (not "no answer") and dropped from Saved');
+  ok(rUnder.arr && rUnder.dep && !changePast(under, rUnder.dep, D1, now) && change(rUnder.arr, rUnder.dep).minutes === 53,
+    `pinned yesterday, in 23:52, on 00:45: both trains found after midnight, kept, ${rUnder.arr && rUnder.dep ? change(rUnder.arr, rUnder.dep).minutes : '?'} min to change`);
+  ok(rFresh.dep && !changePast(fresh, rFresh.dep, D1, now), 'pinned today and done: stays in Saved ("Change done"), as before');
+  ok(!changePast(done, null, D1, now), 'a change whose second train is not known is never dropped');
+  useSavedBoards(null);
 }
 console.log(failed ? `${failed} failed` : 'trips-check: all good');
 process.exit(failed ? 1 : 0);

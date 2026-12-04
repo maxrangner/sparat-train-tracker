@@ -14,10 +14,10 @@
 // The rows: src/trafikverket.js fetchStationDay (whole-day boards, the files' day kind), each kept a minute; the trains
 // matched by src/trips.js. Refreshed about every minute while shown (the line, a trip's page), not while the page is
 // hidden.
-import { direct, nextTwo, withChange, change, when, lateAt, titleSpaces } from './trips.js';
+import { direct, nextTwo, withChange, change, when, lateAt, titleSpaces, pinnedRows, changePast } from './trips.js';
 import { favourites, tripKey } from './favourites.js';
 import { fetchStationDay, fetchRoute, boardGone } from './trafikverket.js';
-import { now, hhmm, swedishDay } from './clock.js';
+import { now, hhmm, swedishDay, addDays } from './clock.js';
 import { t } from './i18n.js';
 import { esc } from './html.js';
 import { icon } from './icons.js';
@@ -37,17 +37,23 @@ const LIST_MAX = 14;            // trains on a trip's page
 // showTrip({ sigs, trains }): a trip's page shown: the map on its stations (in order), its next train(s) by their ids.
 export function createMyTrains({ stack, line, stationName, findStations, openTrain, trainInfo, redrawHome, showStation = () => {}, showTrip = () => {} }) {
   // ---------- the stations' days, kept a minute ----------
-  const cache = new Map();   // 'sig|act' -> { at, rows, p }
-  function day(sig, act) {
-    const k = `${sig}|${act}`, c = cache.get(k);
+  // Over midnight (v1 review r5-3, 2026-12-05): a day here is the day plus the next day's first hours (fetchStationDay's
+  // over), so the 23:41 that arrives 00:19 is a train of today's and the 00:05 onward can be picked at 23:55; d: the
+  // day asked (today; for a pinned change the day it was pinned, so after midnight it still finds yesterday's rows).
+  const thisDay = () => swedishDay(now());
+  const cache = new Map();   // 'sig|act|day' -> { at, rows, p }
+  function day(sig, act, d = thisDay()) {
+    const k = `${sig}|${act}|${d}`, c = cache.get(k);
     if (c?.p) return c.p;
     if (c?.rows && Date.now() - c.at < FRESH_MS) return Promise.resolve(c.rows);
-    const p = fetchStationDay(sig, act, now()).then((rows) => { cache.set(k, { at: Date.now(), rows, p: null }); return rows; },
+    // (a new day's first question: the days before yesterday are let go)
+    if (!c) { const old = addDays(thisDay(), -1); for (const key of [...cache.keys()]) if (key.slice(key.lastIndexOf('|') + 1) < old) cache.delete(key); }
+    const p = fetchStationDay(sig, act, now(), { day: d, over: true }).then((rows) => { cache.set(k, { at: Date.now(), rows, p: null }); return rows; },
       (e) => { cache.set(k, { at: Date.now() - FRESH_MS + RETRY_MS, rows: c?.rows ?? null, p: null }); throw e; });
     cache.set(k, { at: c?.at ?? 0, rows: c?.rows ?? null, p });
     return p;
   }
-  const stale = sig => ['Avgang', 'Ankomst'].some(a => { const c = cache.get(`${sig}|${a}`); return !c || (!c.p && Date.now() - c.at >= FRESH_MS); });
+  const stale = (sig, d = thisDay()) => ['Avgang', 'Ankomst'].some(a => { const c = cache.get(`${sig}|${a}|${d}`); return !c || (!c.p && Date.now() - c.at >= FRESH_MS); });
 
   // ---------- a trip's trains ----------
   const parse = (key) => {
@@ -92,17 +98,21 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
 
   // ---------- a pinned change ----------
   const changeRows = new Map();   // change key -> { arr, dep } (the first train's arrival, the second's departure at the station)
+  // (its rows from the day it was pinned, with the hours after that midnight: until 2026-12-05 from today's, so after
+  // midnight every change of yesterday said "no answer"; v1 review r5-3)
+  const pinDay = c => c.day ?? thisDay();
   async function loadChange(c) {
     try {
-      const [arrs, deps] = await Promise.all([day(c.at, 'Ankomst'), day(c.at, 'Avgang')]);
-      const arr = arrs.find(r => String(r.number) === String(c.a.number) && r.date === c.a.date) ?? null;
-      const dep = deps.find(r => String(r.number) === String(c.b.number) && r.date === c.b.date) ?? null;
-      changeRows.set(c.key, { arr, dep });
+      const [arrs, deps] = await Promise.all([day(c.at, 'Ankomst', pinDay(c)), day(c.at, 'Avgang', pinDay(c))]);
+      changeRows.set(c.key, pinnedRows(c, arrs, deps));
     } catch (e) { console.warn('my change:', e.message); }
     return changeRows.get(c.key);
   }
   // (yesterday's too until 04:00: a train run dated yesterday can still be on its way after midnight; Max, 2026-11-28, "Fix all" on the code review's questions (TODO 78))
   const todayChanges = () => { const t = now(); return favourites.changes(swedishDay(Number(hhmm(t).slice(0, 2)) < 4 ? t - 86400000 : t)); };
+  // One of an earlier day whose second train has left: not in Saved any more, and not asked for again (src/trips.js
+  // changePast; it stays stored until its day is dropped, above).
+  const past = c => changePast(c, changeRows.get(c.key)?.dep ?? null, thisDay(), now());
 
   // ---------- words ----------
   const trackText = tr => (tr ? t('trackN', tr) : '');
@@ -146,7 +156,7 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
         `<span class="r-main"><b>${esc(tripName(trip))}${trip.via ? ` <i class="via">${esc(t('viaShort', stationName(trip.via)))}</i>` : ''}</b><small>${esc(s.text)}</small></span>` +
         `${s.dep ? lateTag(s.dep) : ''}${icon('chevron', 18)}</button>`;
     });
-    const changes = todayChanges().map((c) => {
+    const changes = todayChanges().filter(c => !past(c)).map((c) => {
       const s = changeSummary(c);
       return `<button type="button" class="row trip-row" data-go="change:${esc(c.key)}"><span class="r-ic trip ${changeClass(s.ch)}">${icon('change', 18)}</span>` +
         `<span class="r-main"><b>${esc(`${c.a.number} → ${c.b.number}`)}</b><small>${esc(s.text)}</small></span>${icon('chevron', 18)}</button>`;
@@ -164,7 +174,7 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
     if (busy || document.hidden) return;
     busy = true;
     try {
-      await Promise.all([...favourites.trips.filter(due).map(load), ...todayChanges().filter(c => stale(c.at) || !changeRows.has(c.key)).map(loadChange)]);
+      await Promise.all([...favourites.trips.filter(due).map(load), ...todayChanges().filter(c => !past(c) && (stale(c.at, pinDay(c)) || !changeRows.has(c.key))).map(loadChange)]);
     } finally { busy = false; }
     drawLine();
     redrawHome();
@@ -344,7 +354,7 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
         draw(); onMap();
         loadChange(c).then(() => { draw(); drawLine(); stack.refreshBar(); if (stack.top() === `change:${c.key}`) onMap(); });
       },
-      every() { if (stale(c.at)) loadChange(c).then(draw); else draw(); },
+      every() { if (stale(c.at, pinDay(c))) loadChange(c).then(draw); else draw(); },
       unmount() { ed.stop(); },
       redraw: () => { if (el) el._h = ''; draw(); },
     };

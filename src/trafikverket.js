@@ -466,10 +466,19 @@ export async function fetchBoard(sig, activity, at, n) {
 // advertised train there today in one direction, gone ones too, in the board's rows (gone: left or arrived, or
 // cancelled and its time passed). The question asks from 2 hours before Swedish midnight on (a day's length plus a
 // clock change), the day itself is cut here. Stockholm C's departures on a weekday: about 900 rows.
-export async function fetchStationDay(sig, activity, at) {
+// For My trains (v1 review r5-3, 2026-12-05; the board's search and the day graph ask without these and get the day
+// only, as before):
+// - over: the next day's first hours too (DAY_OVER_MS, about as far as the question reaches), so a train leaving 23:41
+//   and arriving 00:19 has both its rows, and the 00:05 onward is there for a change at 23:55;
+// - day: another day than at's (a change pinned yesterday, looked at after midnight: yesterday's rows). gone is still
+//   told at moment at.
+export const DAY_OVER_MS = 3 * 3600000;
+export async function fetchStationDay(sig, activity, at, { day = swedishDay(at), over = false } = {}) {
   // From an hour before the real Swedish midnight (until 2026-11-22 UTC midnight - 2 h, which in summer is exactly
   // Swedish midnight: with GT a 00:00 train was left out; TODO 62).
-  const day = swedishDay(at), from = midnightOf(day) - 3600000;
+  const from = midnightOf(day) - 3600000;
+  const next = over ? addDays(day, 1) : null, until = over ? midnightOf(next) + DAY_OVER_MS : 0;
+  const inDay = (t) => { const d = swedishDay(t); return d === day || (d === next && t < until); };
   const r = (await savedBoards?.(sig, activity)) ?? await askTap('day', { sig, act: activity, at },
     `<QUERY objecttype="TrainAnnouncement" namespace="rail.trafficinfo" schemaversion="1.9" orderby="AdvertisedTimeAtLocation" limit="4000">` +
     `<FILTER><EQ name="LocationSignature" value="${sig}"/><EQ name="ActivityType" value="${activity}"/>` +
@@ -480,7 +489,7 @@ export async function fetchStationDay(sig, activity, at) {
     `<INCLUDE>AdvertisedTimeAtLocation</INCLUDE><INCLUDE>EstimatedTimeAtLocation</INCLUDE><INCLUDE>TimeAtLocation</INCLUDE>` +
     `<INCLUDE>TrackAtLocation</INCLUDE><INCLUDE>Canceled</INCLUDE><INCLUDE>ProductInformation</INCLUDE>` +
     `<INCLUDE>FromLocation</INCLUDE><INCLUDE>ToLocation</INCLUDE></QUERY>`);
-  const rows = (r.TrainAnnouncement ?? []).filter(a => a.ScheduledDepartureDateTime && swedishDay(Date.parse(a.AdvertisedTimeAtLocation)) === day).map(a => ({
+  const rows = (r.TrainAnnouncement ?? []).filter(a => a.ScheduledDepartureDateTime && inDay(Date.parse(a.AdvertisedTimeAtLocation))).map(a => ({
     key: trainKey(a.OperationalTrainNumber, a.ScheduledDepartureDateTime),
     operational: a.OperationalTrainNumber, date: a.ScheduledDepartureDateTime.slice(0, 10), number: a.AdvertisedTrainIdent,
     planned: Date.parse(a.AdvertisedTimeAtLocation),
