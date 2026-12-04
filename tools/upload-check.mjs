@@ -418,6 +418,54 @@ for (const [name, entries, dirOrRe, re] of refusals) {
   check('last resort: not connected and no new failure for 3 min (a hung connect): restart', uploadStuck(st({ connected: false, lastErrorAt: now - 4 * 60000 }), { now, since, lastRecordAt: fresh }));
   check('last resort: connected, puts failing, nothing through: restart', uploadStuck(st({ connected: true, lastErrorAt: now - 10000 }), { now, since, lastRecordAt: fresh }));
   check('last resort: the folder or the login refused: no (a restart can\'t help)', !uploadStuck(st({ refused: 'x' }), { now, since, lastRecordAt: fresh }) && !uploadStuck(st({ loginRefused: true }), { now, since, lastRecordAt: fresh }));
+  // Connected and every write refused (the web space full; 2026-12-05, v1 review r7-9): no restart while the refusals
+  // keep coming; a restart again when they stop coming and still nothing gets through (something else is stuck).
+  check('last resort: connected, one.com refusing every write just now: no (a restart can\'t help)',
+    !uploadStuck(st({ connected: true, lastErrorAt: now - 10000, writesRefused: 'Failure', writeRefusedAt: now - 50000 }), { now, since, lastRecordAt: fresh }));
+  check('last resort: writes refused, but no new refusal for 4 min and nothing through: restart',
+    uploadStuck(st({ connected: true, lastErrorAt: now - 4 * 60000, writesRefused: 'Failure', writeRefusedAt: now - 4 * 60000 }), { now, since, lastRecordAt: fresh }));
+}
+
+// 13. The web space full (2026-12-05, v1 review r7-9): one.com lets us in and answers every write with a refusal. The
+// fetcher restarted itself every 10 minutes for as long as it lasted (each start: three days of timetable asked anew,
+// the day's history so far thrown away) and nothing said why. Now a state of its own: told in the status (the monitor
+// mails it), no restart, one file tried at a slow pace, and it goes on by itself when writes work again.
+{
+  const s = space(marked());
+  const logs = [];
+  const up = createUploader(cfg(DIR), m => logs.push(m), { Client: s.Client, tryAgainMs: 20, refusedAfterMs: 300, refusedTryMs: 200 });
+  await wait(30);
+  up.add('live-400.json', live); await wait(30);
+  const okBefore = up.stats().ok;
+  s.failWrites(1e9);
+  // The shelf goes on making files: a live file every 50 ms, the one before let go of.
+  let n = 400;
+  const make = setInterval(() => { n++; up.add(`live-${n}.json`, live); up.remove(`live-${n - 2}.json`); }, 50);
+  await wait(900);
+  const st = up.stats();
+  check('web space full: its own state in the status, still connected', st.connected === true && st.writesRefused === 'refused' && st.writesRefusedSince > 0 && st.ok === okBefore, JSON.stringify(st));
+  check('web space full: no restart (the fetcher\'s last resort says no)', !uploadStuck({ ...st, lastOkAt: Date.now() - STUCK_MS - 1000 }, { now: Date.now(), since: Date.now() - 3600000, lastRecordAt: Date.now() }), JSON.stringify(st));
+  check('web space full: said once in the log', logs.filter(l => /refused every write/.test(l)).length === 1, logs.join(' | '));
+  await wait(700);
+  const later = up.stats();
+  check(`web space full: one file tried at a slow pace (${later.failed - st.failed} tries in 0.7 s, a file every 0.2 s), the waiting list does not grow (${st.waiting}, then ${later.waiting}: the files made meanwhile are forgotten as the shelf lets go of them)`,
+    later.failed - st.failed >= 1 && later.failed - st.failed <= 5 && later.waiting <= st.waiting + 2 && later.waiting <= 15 && later.writesRefused === 'refused', JSON.stringify(later));
+  s.failWrites(0);
+  await wait(500);
+  clearInterval(make);
+  await wait(100);
+  const back = up.stats();
+  check('writes work again: the state is over by itself, the newest live file is there, nothing waits', back.writesRefused === null && back.writesRefusedSince === null && back.ok > okBefore
+    && s.fs.has(`${DIR}/live-${n}.json`) && back.waiting === 0 && logs.some(l => /takes writes again/.test(l)), JSON.stringify(back) + ' | ' + logs.slice(-3).join(' | '));
+  up.add('stats-401.json', { kind: 'stats', gz: Buffer.from('s') }); await wait(30);
+  check('writes work again: the next file goes at once', s.fs.has(`${DIR}/stats-401.json`));
+  // A single file refused among others that arrive is not that state (a file is still tried 3 times and given up).
+  s.failWrites(6);
+  up.add('card-05-1.json', { kind: 'card-05', gz: Buffer.from('c') });
+  await wait(400);
+  up.add('stats-402.json', { kind: 'stats', gz: Buffer.from('s') }); await wait(30);
+  const one = up.stats(); await up.close();
+  check('one file refused 3 times, others arriving: not that state', one.writesRefused === null && s.fs.has(`${DIR}/stats-402.json`) && logs.some(l => /card-05-1\.json.*given up after 3 tries/.test(l)), JSON.stringify(one));
 }
 
 console.log(failed ? `${failed} failed` : 'upload-check: all hold');

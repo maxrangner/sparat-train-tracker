@@ -60,6 +60,12 @@ const cases = [
   ['uploads failing for 10 minutes', run('2026-11-17T10:00', 60, (i, r) => {
     if (i >= 30 && i < 40) Object.assign(r, { upOk: 0, upFailed: 3, reconnects: 2, upAgo: (i - 29) * 60, one: { status: 200, age: (i - 29) * 60 + 5 } });
   }), ['problem stale-file', 'problem uploads-failing', 'ok uploads-failing', 'ok stale-file']],
+  // The web space full (2026-12-05, v1 review r7-9): the fetcher is connected and one.com refuses every write
+  // (fetcher/upload.mjs writesRefused). Its own mail, once, instead of "uploads are failing"; over when writes work.
+  ['one.com refuses every write for 40 minutes (the web space full)', run('2026-11-17T10:00', 90, (i, r) => {
+    if (i >= 30 && i < 70) Object.assign(r, { upOk: 0, upFailed: i === 30 ? 20 : 1, upAgo: (i - 29) * 60, upError: 'Failure', upErrorAt: r.t - 20000,
+      writesRefused: i === 30 ? null : 'Failure', writesRefusedSince: i === 30 ? null : at('2026-11-17T10:30'), one: { status: 200, age: (i - 29) * 60 + 5 } });
+  }), ['problem stale-file', 'problem writes-refused', 'ok writes-refused', 'ok stale-file']],
   ['uploads failing for 1 minute', run('2026-11-17T10:00', 60, (i, r) => {
     if (i === 30) Object.assign(r, { upOk: 0, upFailed: 3, upAgo: 50, one: { status: 200, age: 55 } });
   }), []],
@@ -169,6 +175,11 @@ for (const [name, mails, want] of cases) {
   const ok2 = /Late: disruptions \(newest \d+ min old; made every 5 min\)/.test(late?.text ?? '');
   if (!ok2) bad++;
   console.log(`${ok2 ? 'ok  ' : 'FAIL'} the late data's mail names the kind and its period${ok2 ? '' : `: ${late?.text}`}`);
+  const full = cases.find(c => c[0].startsWith('one.com refuses every write'))[1].find(x => x.key === 'writes-refused' && x.kind === 'problem');
+  const ok3 = /^one\.com refuses every write/.test(full?.text ?? '') && /refused since 10:30/.test(full.text) && /one\.com's answer: "Failure"/.test(full.text)
+    && /web space/.test(full.text) && /does not restart/.test(full.text);
+  if (!ok3) bad++;
+  console.log(`${ok3 ? 'ok  ' : 'FAIL'} the refused writes' mail says since when, one.com's answer, where to look, and that the fetcher goes on by itself${ok3 ? '' : `: ${full?.text}`}`);
 }
 // Finding 4, the fetcher's side (fetcher/files.mjs lateKinds): which kinds' newest file is late.
 {
@@ -250,12 +261,15 @@ process.exit(bad ? 1 : 0);
 async function live() {
   const ROOT = fileURLToPath(new URL('..', import.meta.url));
   const serve = handler => new Promise(res => { const s = createServer(handler).listen(0, '127.0.0.1', () => res(s)); });
+  let spaceFull = true;
   const fetcher = await serve((req, res) => {
     const now = Date.now();
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ now, up: 600, pid: 1, startedAt: now - 600000, memoryMB: 90,
       feeds: { positions: { mode: 'stream' }, passings: { mode: 'stream' }, newestReport: now - 3000 }, state: { trains: 100 },
       load: { asks: 1, askBytes: 1, streamBytes: 1 }, sizes: {}, cpu: { user: 0, system: 0 },
+      // (the first run only: one.com refusing every write, as fetcher/upload.mjs tells it; 2026-12-05)
+      ...(spaceFull ? { upload: { ok: 5, failed: 9, connected: true, lastOkAt: now - 90000, lastError: 'Failure', lastErrorAt: now - 1000, writesRefused: 'Failure <b>', writesRefusedSince: now - 80000 } } : {}),
       viewers: { at: now, error: null, days: [{ day: swedishParts(now).day, people: 5, app: 2, site: 3, peak: 4, peakAt: now, atLeast: true }, { day: '<b>x', people: 9 }],
         hours: [{ t: now - (now % 3600000), people: 5, peak: 4 }] } }));
   });
@@ -280,6 +294,11 @@ async function live() {
     const dayLine = JSON.parse(readFileSync(join(dir, 'days.jsonl'), 'utf8').trim().split('\n').at(-1));
     check(`the day file keeps the viewer count and its "at least" (${JSON.stringify(dayLine.viewers)}), an odd day name from the fetcher dropped`,
       dayLine.viewers?.people === 5 && dayLine.viewers.app === 2 && dayLine.viewers.peak === 4 && dayLine.viewers.atLeast === true && !readFileSync(join(dir, 'days.jsonl'), 'utf8').includes('<b>'));
+    // The fetcher's "one.com refuses every write" reaches the rows and is mailed (the status is cleaned on its way in:
+    // a field left out there is never mailed, as the late kinds were until 2026-11-28).
+    check(`the monitor live: the fetcher's refused writes reach the rows ("${r1.at(-1)?.writesRefused}") and are mailed`,
+      r1.at(-1)?.writesRefused === 'Failure ?b?' && r1.at(-1).writesRefusedSince > 0 && /problem: one\.com refuses every write/.test(a.out), a.out);
+    spaceFull = false;
     const b = await runMonitor('http://127.0.0.1:1/ping', 6);
     const r2 = lines();
     check(`after a restart: ${r1.length} rows read back, ${r2.length - r1.length} more; a dead warning address logged once, no mail`,

@@ -73,9 +73,19 @@ const PROBLEMS = {
     off: (r, h) => h.slice(-5).every(x => x.asks <= LIMITS.asksPerMin),
     subject: 'the fetcher asks Trafikverket far more than normal', ok: 'the fetcher asks Trafikverket normally', look: 'Something may be looping (normal is 2-4 questions a minute). ' + LOOK.fetcher + '; stopping it: sudo systemctl stop sparat-fetcher' },
   'uploads-failing': { net: true,
-    on: r => r.up && r.uploads && (r.upAgo === null ? r.upFor >= LIMITS.uploadS : r.upAgo >= LIMITS.uploadS),
+    // (not while the fetcher says one.com refuses every write: that has its own mail, the next rule)
+    on: r => r.up && r.uploads && !r.writesRefused && (r.upAgo === null ? r.upFor >= LIMITS.uploadS : r.upAgo >= LIMITS.uploadS),
     off: r => r.up && (!r.uploads || (r.upAgo !== null && r.upAgo < 30)),
     subject: 'uploads to one.com are failing', ok: 'uploads to one.com work', look: 'The fetcher\'s error above says what (one.com down, the login refused, the web space full). ' + LOOK.network },
+  // The fetcher is connected to one.com and every write is refused, for a minute or more (2026-12-05, v1 review r7-9;
+  // fetcher/upload.mjs writesRefused, the row's writesRefused: one.com's answer). Most likely the web space is full.
+  // Until then the fetcher restarted itself every 10 minutes for as long as it lasted, and the only mail said
+  // "uploads are failing". It no longer restarts for this; it tries one file a minute and goes on when writes work.
+  'writes-refused': { net: true,
+    on: r => r.up && r.uploads && Boolean(r.writesRefused),
+    off: r => r.up && (!r.uploads || !r.writesRefused),
+    subject: 'one.com refuses every write (the web space may be full)', ok: 'one.com takes writes again',
+    look: 'Look at one.com\'s control panel: how full the web space is (every site on the account shares it). Free some space there, or tell Claude. Nothing to do on the Linux PC: the fetcher does not restart for this, tries one file a minute, and goes on by itself when writes work again.' },
   'onecom-refused': { net: true,
     on: r => r.one.status === 429,
     off: (r, h) => h.slice(-LIMITS.clearRows).every(x => x.one.status !== 429),
@@ -219,6 +229,7 @@ function detail(key, r) {
         : ` No error since the last good upload: it may be stuck (it restarts itself after 10 minutes of this). Its last error, from before (${hm(r.upErrorAt)}): ${r.upError}`;
       return `No file has reached one.com for ${r.upAgo === null ? r.upFor : r.upAgo} s (${r.upFailed} failed, ${r.reconnects} reconnects in the last minute).${why}`;
     }
+    case 'writes-refused': return `The fetcher is connected to one.com, but every file it tries to write is refused${r.writesRefusedSince ? ` (refused since ${hm(r.writesRefusedSince)})` : ''}. one.com's answer: "${r.writesRefused}". Nothing new reaches the site: viewers see "live data paused".`;
     case 'data-late': return `Late: ${(r.late ?? []).map(k => `${k.kind} (newest ${Math.round(k.age / 60)} min old; made every ${k.every >= 60 ? `${Math.round(k.every / 60)} min` : `${k.every} s`})`).join(', ')}. The fetcher's log says why (a question to Trafikverket failing, or the timetable not loading).`;
     case 'onecom-refused': return 'one.com refused the monitor\'s read of the newest file.';
     case 'site-down': return `${r.one.status === 'error' ? 'The monitor\'s read of the newest file on one.com got no answer at all (status: none)'

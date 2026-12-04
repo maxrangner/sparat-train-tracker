@@ -101,8 +101,9 @@ function cleanStatus(s) {
     feeds: { positions: feed(F.positions), passings: feed(F.passings), lastRecordAt: num(F.lastRecordAt), newestReport: num(F.newestReport) },
     state: Object.fromEntries(Object.entries(obj(s.state)).filter(([k]) => /^[a-zA-Z]{1,20}$/.test(k)).map(([k, v]) => [k, num(v)])),
     load: pick(obj(s.load), ['asks', 'streams', 'since', 'askBytes', 'refused', 'failed', 'streamBytes']),
-    upload: U && { ...pick(U, ['ok', 'failed', 'removed', 'reconnects', 'lastOkAt', 'lastMs', 'swept', 'bytes', 'lastErrorAt', 'waiting']),
-      connected: U.connected === true, lastError: text(U.lastError), refused: text(U.refused) },
+    upload: U && { ...pick(U, ['ok', 'failed', 'removed', 'reconnects', 'lastOkAt', 'lastMs', 'swept', 'bytes', 'lastErrorAt', 'waiting', 'writesRefusedSince']),
+      connected: U.connected === true, lastError: text(U.lastError), refused: text(U.refused),
+      writesRefused: text(U.writesRefused) },   // one.com refusing every write: its answer (fetcher/upload.mjs; 2026-12-05, v1 review r7-9)
     sizes: Object.fromEntries(Object.entries(obj(s.sizes)).filter(([k]) => /^[a-z-]{1,20}$/.test(k))
       .map(([k, v]) => [k, { name: /^[a-z0-9.-]{1,60}$/.test(obj(v).name ?? '') ? v.name : null, bytes: num(obj(v).bytes), gz: num(obj(v).gz) }])),
     cpu: pick(obj(s.cpu), ['user', 'system']),
@@ -185,6 +186,7 @@ async function minuteRow() {
     uploads: Boolean(U), upOk: diff(U?.ok, BU.ok), upFailed: diff(U?.failed, BU.failed), reconnects: diff(U?.reconnects, BU.reconnects),
     bytesOut: diff(U?.bytes, BU.bytes), upAgo: U?.lastOkAt ? Math.round((fresh.now - U.lastOkAt) / 1000) : null,
     upError: U?.lastError ?? null, upErrorAt: U?.lastErrorAt ?? null,
+    writesRefused: U?.writesRefused ?? null, writesRefusedSince: U?.writesRefusedSince ?? null,
     late: (fresh?.late ?? []).filter(k => typeof k?.kind === 'string').map(k => ({ kind: k.kind, age: Number(k.age) || 0, every: Number(k.every) || 0 })),
     reportAge: fresh?.feeds.newestReport ? Math.max(0, Math.round((fresh.now - fresh.feeds.newestReport) / 1000)) : null,
     trains: fresh?.state.trains ?? null,

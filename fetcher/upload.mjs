@@ -37,6 +37,13 @@ import { HISTORY_MS, historyUntil } from '../src/live-file.js';
 const WAITS = [1000, 2000, 5000, 10000, 30000];
 const TRIES = 3, TRY_AGAIN_MS = 5000;   // a refused file
 const REFUSED_WAIT = 10 * 60000;
+// Every write refused (2026-12-05, v1 review r7-9): one.com lets us in and answers each write with an error (its
+// space full: all the owner's sites share it). A state of its own once REFUSED_MIN writes in a row were refused, over
+// REFUSED_AFTER_MS, with none through in between (one odd file refused among others that arrive is not it): told in the
+// status (writesRefused: one.com's answer; writesRefusedSince; the monitor mails it), the waiting files held as while
+// offline, and one file (the newest live file) tried every REFUSED_TRY_MS. The first write that works ends it and the
+// rest follows as after a break. uploadStuck does not restart for it.
+const REFUSED_MIN = 5, REFUSED_AFTER_MS = 60000, REFUSED_TRY_MS = 60000;
 export const MARK = '.sparat-data';
 export const NAME = /^(live|passings|passings-add|planned|planned-add|disruptions|stats|arrivals|arrivals-add|stations|card-\d\d|board-\d\d|day-\d\d|taps-add|taps-index|messages|history|daysum)-\d+\.json$/;
 const TMP = /^(live|passings|passings-add|planned|planned-add|disruptions|stats|arrivals|arrivals-add|stations|card-\d\d|board-\d\d|day-\d\d|taps-add|taps-index|messages|history|daysum)-\d+\.json\.tmp$/;
@@ -128,9 +135,14 @@ export const STUCK_MS = 10 * 60000;
 // Not either while the line to one.com is down and every new try fails anew (one.com's own outage: a restart every
 // 10 minutes threw away the shelf's history files each time, and order() would have sent them all once it was back;
 // the code review of 2026-11-28). Still a restart when connected without progress, or when nothing at all happens.
+// Not either while one.com is connected and answers every write with a refusal (writesRefused below: the web space
+// full; 2026-12-05, v1 review r7-9: a restart every 10 minutes for as long as it lasted, each one asking three days of
+// timetable anew and throwing away the day's history so far, and it can't help). Only while the refusals keep coming
+// (one file is tried every minute): no new refusal for 3 minutes and still nothing through is a restart again.
 export function uploadStuck(st, { now, since, lastRecordAt }) {
   if (!st || st.refused || st.loginRefused) return false;
   if (!st.connected && st.lastErrorAt && now - st.lastErrorAt < 3 * 60000) return false;
+  if (st.connected && st.writesRefused && st.writeRefusedAt && now - st.writeRefusedAt < 3 * 60000) return false;
   if (!lastRecordAt || now - lastRecordAt > 2 * 60000) return false;   // the internet (or Trafikverket) is out
   return now - Math.max(st.lastOkAt ?? 0, since) >= STUCK_MS;
 }
@@ -143,14 +155,19 @@ export function checkDir(raw) {
   return dir;
 }
 
-export function createUploader(cfg, log, { keep = () => false, Client = ssh2.Client, tryAgainMs = TRY_AGAIN_MS, callMs = CALL_MS } = {}) {
+export function createUploader(cfg, log, { keep = () => false, Client = ssh2.Client, tryAgainMs = TRY_AGAIN_MS, callMs = CALL_MS,
+  refusedAfterMs = REFUSED_AFTER_MS, refusedTryMs = REFUSED_TRY_MS } = {}) {
   for (const k of ['SFTP_HOST', 'SFTP_USER', 'SFTP_PASS', 'SFTP_DIR', 'SFTP_HOSTKEY'])
     if (!cfg[k]) throw new Error(`--upload needs ${k} in the settings file`);
   const dir = checkDir(cfg.SFTP_DIR);
   const COUNT_DIR = `${dir.slice(0, dir.lastIndexOf('/'))}/count/days`, COUNT_NAME = /^\d{4}-\d\d-\d\d\.txt$/;
   const queue = [];         // [{ op: 'put' | 'rm', name, f }]
   const stats = { ok: 0, failed: 0, removed: 0, reconnects: 0, lastOkAt: null, lastMs: null, connected: false, swept: 0,
-    bytes: 0, lastError: null, lastErrorAt: null, refused: null, loginRefused: false, skipped: 0, forgotten: 0 };
+    bytes: 0, lastError: null, lastErrorAt: null, refused: null, loginRefused: false, skipped: 0, forgotten: 0,
+    writesRefused: null, writesRefusedSince: null, writeRefusedAt: null };
+  // Writes one.com refused in a row with none through between, and since when; holdUntil: while every write is
+  // refused, when the next file is tried (work() does nothing before it).
+  let refusedRun = 0, refusedFrom = null, holdUntil = 0, holdTimer = null;
   // busyOn: the connection a work loop runs on (until 2026-11-24 a flag that broken() cleared while the old loop still
   // waited in a call, so after the reconnect two loops sent the same files; the hang review, finding 2).
   let client = null, sftp = null, busyOn = null, closing = false, tries = 0, sweepTimer = null, retryTimer = null, sweepAgain = null;
@@ -268,15 +285,29 @@ export function createUploader(cfg, log, { keep = () => false, Client = ssh2.Cli
   async function work() {
     const s = sftp;
     if (!s || busyOn === s) return;
+    if (Date.now() < holdUntil) return;   // every write refused: the next try has its own timer (below)
     busyOn = s;
     const q = on(s), mine = () => sftp === s;
     while (queue.length && mine()) {
-      if (queue.length > 1) {
+      // Every write refused: only the newest live file is tried. The waiting list is left as it is, as while offline
+      // (the shelf forgets a waiting file when it lets go of it; order() would take the older ones out here, and each
+      // would come back as a delete of a file that never arrived: a list growing for as long as it lasts).
+      const trying = stats.writesRefusedSince !== null;
+      if (queue.length > 1 && !trying) {
         const { jobs, skipped } = order(queue);
         queue.splice(0, queue.length, ...jobs);
         if (skipped) { stats.skipped += skipped; if (skipped >= 10) log(`upload: ${skipped} waiting files out of date, not sent`); }
       }
-      const job = queue[0];
+      let job = queue[0];
+      if (trying) {
+        let put = null;
+        for (let i = queue.length - 1; i >= 0; i--) {
+          if (queue[i].op !== 'put') continue;
+          put ??= queue[i];
+          if (queue[i].f.kind === 'live') { put = queue[i]; break; }
+        }
+        job = put ?? queue[0];
+      }
       const t = Date.now();
       sending = job;
       try {
@@ -287,6 +318,8 @@ export function createUploader(cfg, log, { keep = () => false, Client = ssh2.Cli
           await q('rename', tmp, `${dir}/${job.name}`);
           stats.ok++; stats.lastOkAt = Date.now(); stats.lastMs = Date.now() - t; stats.bytes += job.f.gz.length;
           arrived(job.f.kind, job.name);
+          if (stats.writesRefusedSince !== null) log(`upload: one.com takes writes again (refused since ${new Date(stats.writesRefusedSince).toLocaleTimeString('sv-SE')}); sending what waits`);
+          refusedRun = 0; refusedFrom = null; holdUntil = 0; stats.writesRefused = null; stats.writesRefusedSince = null;
         } else {
           await q('unlink', `${dir}/${job.name}`).catch(e => { if (!gone(e)) throw e; });   // already gone: fine
           stats.removed++;
@@ -296,6 +329,24 @@ export function createUploader(cfg, log, { keep = () => false, Client = ssh2.Cli
       } catch (e) {
         stats.failed++; stats.lastError = e.message; stats.lastErrorAt = Date.now();
         if (!mine()) break;                // the connection broke: the job waits for the next one
+        if (job.op === 'put') {
+          // one.com answered the write with a refusal. Every write, for a while: the state of its own (REFUSED_MIN above).
+          const now = Date.now();
+          refusedRun++; refusedFrom ??= now; stats.writeRefusedAt = now;
+          if (stats.writesRefused === null && refusedRun >= REFUSED_MIN && now - refusedFrom >= refusedAfterMs && !closing) {
+            stats.writesRefusedSince = refusedFrom;
+            log(`upload: one.com has refused every write for ${Math.round((now - refusedFrom) / 1000)} s (${refusedRun} in a row, the last: ${e.message}): its web space may be full. ` +
+              `Nothing is given up and the fetcher does not restart for it: one file is tried every ${refusedTryMs / 1000} s until writes work again.`);
+          }
+          if (stats.writesRefusedSince !== null) {
+            stats.writesRefused = String(e.message || 'no reason given').slice(0, 200);
+            // The file stays in the list (the shelf forgets it when it lets go of it); the next try in a while.
+            holdUntil = now + refusedTryMs;
+            clearTimeout(holdTimer);
+            holdTimer = setTimeout(() => { holdTimer = null; work(); }, refusedTryMs);
+            break;
+          }
+        }
         done(job);                          // a job the server refuses is tried a few times, not forever
         job.tries = (job.tries ?? 1) + 1;
         if (job.op === 'put' && job.tries <= TRIES && !closing) {
@@ -312,6 +363,7 @@ export function createUploader(cfg, log, { keep = () => false, Client = ssh2.Cli
   // it: one made by an earlier run (a restart) is still in the last day (2026-11-22).
   async function sweep() {
     if (!sftp) return;
+    if (stats.writesRefusedSince !== null) return;   // every write refused: the deletes wait too, so none is listed twice
     // (the connection busy with an upload: again in 5 s, not at the next 10 minutes; the first sweep at 60 s fell in the
     // start's burst nearly always: the code review of 2026-11-28, finding 4)
     if (busyOn === sftp) { if (!sweepAgain && !closing) sweepAgain = setTimeout(() => { sweepAgain = null; sweep(); }, 5000); return; }
@@ -388,7 +440,7 @@ export function createUploader(cfg, log, { keep = () => false, Client = ssh2.Cli
     breakFor(ms) { blockedUntil = Date.now() + ms; if (client) broken(new Error('test break')); },
     close() {
       closing = true;
-      clearInterval(sweepTimer); clearTimeout(retryTimer); clearTimeout(firstSweep); clearTimeout(sweepAgain);
+      clearInterval(sweepTimer); clearTimeout(retryTimer); clearTimeout(firstSweep); clearTimeout(sweepAgain); clearTimeout(holdTimer);
       for (const t of again.values()) clearTimeout(t);
       return new Promise(res => { if (!client) return res(); client.once('close', res); client.end(); setTimeout(res, 3000); });
     },
