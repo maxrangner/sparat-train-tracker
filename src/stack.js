@@ -1243,8 +1243,11 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   // address, also brings a popstate, and was taken for a back press that undid it; debug-check, 2026-11-24. A back keeps
   // the history's length; a new entry changes it or replaces ours.)
   let guarded = false, guardLen = 0;
+  // (an entry of ours already current: a reload, a tab brought back or duplicated: taken over, not one more pushed on top
+  // of it; back did nothing twice and then left the site, the review before version 1, 2026-12-04)
+  const adopt = () => { try { if (history.state?.sparat) { guarded = true; guardLen = history.length; } } catch { /* (a sandboxed frame) */ } return guarded; };
   function guard() {
-    if (!ready || NATIVE || guarded) return;
+    if (!ready || NATIVE || guarded || adopt()) return;
     if (stack.length > 1 || idx > 0 || srch || held()) { try { history.pushState({ sparat: 1 }, ''); guarded = true; guardLen = history.length; } catch { /* (a sandboxed frame) */ } }
   }
   addEventListener('popstate', (e) => {
@@ -1263,6 +1266,7 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   measure();
   ready = true;
   show(homePg, null, 0, { level: 0 });
+  if (!NATIVE) adopt();   // (back from it at the start: nothing to close, so it leaves at once, not after a dead press)
 
   // (what floats on the sheet's edge changed without the sheet moving: the chips hidden by ☰'s menu, a width change)
   const edgeChanged = () => render(shownTo, true);
