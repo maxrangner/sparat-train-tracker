@@ -668,6 +668,17 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   // second), and a touch whose element left the page no longer reaches the sheet, so the pull stopped where it was and
   // the sheet stayed there (2026-11-23, screens-check).
   let tch = null;
+  // A box that scrolls by itself inside the page, between the touched element and the page, and is not at its top (a
+  // station's messages .board-msg-list, the card's "to …" chooser .cd-list, from 600 px wide the stops' own box,
+  // src/own-list.js): a pull down there is that box's scroll back up, not the sheet's. The page itself is at its top
+  // then, so the pull moved the sheet and such a list could be scrolled down but never back up (the review before
+  // version 1, r4-3).
+  function innerScrolled(from, page) {
+    for (let el = from; el && el !== page && el !== sheet; el = el.parentElement) {
+      if (el.scrollTop > 0 && el.scrollHeight > el.clientHeight && /auto|scroll/.test(getComputedStyle(el).overflowY)) return true;
+    }
+    return false;
+  }
   function touchMove(e) {
     if (!tch || e.sheetSeen) return;
     e.sheetSeen = true;   // (heard on the element and again on the sheet)
@@ -707,7 +718,7 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   }, true);
   sheet.addEventListener('touchstart', (e) => {
     tch = !frozen && idx === 2 && e.touches.length === 1 && !e.target.closest(HEAD) && !(e.target.closest('input, textarea') && e.target === document.activeElement)
-      ? { x: e.touches[0].clientX, y: e.touches[0].clientY, top: (scroller()?.scrollTop ?? 0) <= 0, on: false, target: e.target, held: false, dx: 0, dy: 0 } : null;
+      ? { x: e.touches[0].clientX, y: e.touches[0].clientY, top: (scroller()?.scrollTop ?? 0) <= 0 && !innerScrolled(e.target, scroller()), on: false, target: e.target, held: false, dx: 0, dy: 0 } : null;
     touching = true;
     e.target.addEventListener('touchmove', touchMove, { passive: false });
     e.target.addEventListener('touchend', touchEnd);
