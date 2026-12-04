@@ -19,7 +19,7 @@
 // lastRecordAt: when the fetcher last got a position report, on its clock, or null from fetchers before 0.6.0).
 import { trainOf, passingOf, plannedOf, LIVE_MS, FORMAT, HISTORY_MS, historySlot, historyName } from './live-file.js';
 import { setClock } from './clock.js';
-import { groupOf, withChanges, BOARD_BACK_MS } from './tap-files.js';
+import { groupOf, withChanges, decodeRow, BOARD_BACK_MS } from './tap-files.js';
 
 const READ_AT_MS = 2000;      // ask this long into each 5-s slot (the fetcher makes it at +0.05 s, uploads in ~0.5 s)
 const GAP_MS = 30 * 1000;     // files missed for longer: read the passings files again
@@ -417,6 +417,16 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
 // answer's newest file was made (the card and board say "updated" when it is older than 2 minutes).
 // latest(kind) -> Promise of the newest file of that kind (null: none yet); at() -> the page's clock.
 const byPlanned = (a, b) => Date.parse(a.AdvertisedTimeAtLocation) - Date.parse(b.AdvertisedTimeAtLocation);
+// The rows of several files put over each other, in the order given (the newest state last): src/tap-files.js
+// withChanges for more than two files, the same row found by the same marks.
+function overlay(files, keep) {
+  const out = new Map();
+  for (const f of files) for (const r of f?.r ?? []) {
+    if (!keep(r, f)) continue;
+    out.set(`${r[0]}|${f.d[r[2]] ?? ''}|${r[3]}|${r[4]}|${r[6] === null ? '' : f.b + r[6]}`, decodeRow(r, f.d, f.b));
+  }
+  return [...out.values()];
+}
 export function filesTapAsker(latest, at) {
   const need = async kind => {
     const f = await latest(kind);
@@ -434,10 +444,18 @@ export function filesTapAsker(latest, at) {
     if (kind === 'day') {
       // A station's whole day (fetchStationDay): its group's day file (since 2026-11-21); from a server that makes none
       // yet, its board file (the next trains only: partial).
+      // The night after too (p.over: My trains, v1 review r5-3, 2026-12-05): the day file holds only rows planned on the
+      // day it was made, so the 23:41 that arrives 00:19 had no arrival and the 00:05 could not be picked at 23:55. The
+      // station's board file holds its next trains not yet gone whatever their day (fetcher/timetable.mjs board: 80 a
+      // direction), so its rows are put over the day file's (the older file first; the changes last, as before).
+      // Not there: a train after midnight further on than the station's next 80, and (asked after midnight for the day
+      // before, p.day: a change pinned yesterday) yesterday's trains that are gone: no file by station holds them.
       const act = p.act === 'Avgang' ? 'D' : 'A';
       const dayFile = await latest(`day-${groupOf(p.sig)}`).catch(() => null);
-      const g = dayFile ?? await need(`board-${groupOf(p.sig)}`);
-      const rows = withChanges(g, add, r => r[3] === p.sig && r[4] === act).filter(a => a.Advertised && !a.Deleted).sort(byPlanned);
+      const board = dayFile ? (p.over ? await latest(`board-${groupOf(p.sig)}`).catch(() => null) : null) : await need(`board-${groupOf(p.sig)}`);
+      const g = dayFile ?? board;
+      const files = [dayFile, board].filter(Boolean).sort((a, b) => (a.t ?? 0) - (b.t ?? 0));
+      const rows = overlay([...files, add], r => r[3] === p.sig && r[4] === act).filter(a => a.Advertised && !a.Deleted).sort(byPlanned);
       return { asOf: add?.t ?? g.t, partial: !dayFile, TrainAnnouncement: rows };
     }
     if (kind === 'board') {

@@ -264,6 +264,29 @@ for (const [ahead, what] of [[0, 'right'], [-10000, '10 s fast'], [30000, '30 s 
   const old = await fetchStationDay('Mc', 'Avgang', now);
   ok(old.partial && old.length > 0, `no day file (an older server): the board file's trains, marked partial (${old.length})`);
 }
+// 7b. over midnight (v1 review r5-3, on the public page): My trains asks a station's day with the next day's first
+// hours (fetchStationDay's over). The day file holds only the day's rows; the station's board file holds its next
+// trains whatever their day. At 23:10: the 23:41 from Lund arrives in Malmö 00:19, and a 00:05 leaves Malmö. Asked
+// with over, both are in the answer (from the board file); asked without (the board's search), the day only, as before.
+{
+  const now = Date.parse('2026-11-18T22:10:00Z'), iso = ms => new Date(ms).toISOString();   // 23:10 Swedish time
+  const row = (num, act, planned, extra = {}) => ({ OperationalTrainNumber: num, AdvertisedTrainIdent: num, ScheduledDepartureDateTime: '2026-11-18T00:00:00.000+01:00',
+    LocationSignature: 'Mc', ActivityType: act, Advertised: true, Canceled: false, Deleted: false, AdvertisedTimeAtLocation: iso(planned), ...extra });
+  const h = 3600000, m = 60000;
+  const today = [row('1001', 'Ankomst', now - 2 * h, { TimeAtLocation: iso(now - 2 * h) }), row('1011', 'Ankomst', now + 20 * m),
+    row('2001', 'Avgang', now - 2 * h, { TimeAtLocation: iso(now - 2 * h) }), row('2011', 'Avgang', now + 30 * m)];
+  const night = [row('1023', 'Ankomst', now + 69 * m), row('2005', 'Avgang', now + 55 * m, { ScheduledDepartureDateTime: '2026-11-19T00:00:00.000+01:00' }),
+    row('2099', 'Avgang', now + 6 * h, { ScheduledDepartureDateTime: '2026-11-19T00:00:00.000+01:00' })];   // (05:10: past the first hours)
+  const g = groupOf('Mc');
+  const files = { [`day-${g}`]: encodeRows(today, { v: 1, t: now - 5 * m, kind: `day-${g}` }),
+    [`board-${g}`]: encodeRows([...today.filter(a => !a.TimeAtLocation), ...night], { v: 1, t: now - 3 * m, kind: `board-${g}` }) };
+  setTapAsker(filesTapAsker(async kind => files[kind] ?? null, () => now));
+  const nums = async (act, opts) => (await fetchStationDay('Mc', act, now, opts)).map(r => r.number).join(' ');
+  const arrOver = await nums('Ankomst', { over: true }), depOver = await nums('Avgang', { over: true });
+  ok(arrOver === '1001 1011 1023' && depOver === '2001 2011 2005', `23:10, a station's day with the night after: the 00:19 arrival and the 00:05 departure are there (arrivals ${arrOver}; departures ${depOver})`);
+  const arrDay = await nums('Ankomst'), depDay = await nums('Avgang');
+  ok(arrDay === '1001 1011' && depDay === '2001 2011', `... and asked without the night (a board's search): the day only (arrivals ${arrDay}; departures ${depDay})`);
+}
 // 9. a tap right after its file failed (the code review of 2026-11-21, finding 6): asked again at once, not after the
 // background files' wait (30 s, doubling up to 5 minutes).
 {

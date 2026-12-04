@@ -479,7 +479,9 @@ export async function fetchStationDay(sig, activity, at, { day = swedishDay(at),
   const from = midnightOf(day) - 3600000;
   const next = over ? addDays(day, 1) : null, until = over ? midnightOf(next) + DAY_OVER_MS : 0;
   const inDay = (t) => { const d = swedishDay(t); return d === day || (d === next && t < until); };
-  const r = (await savedBoards?.(sig, activity)) ?? await askTap('day', { sig, act: activity, at },
+  // (day and over go with the question: the fetcher's files answer the night after from the station's board file,
+  // src/files-source.js filesTapAsker)
+  const r = (await savedBoards?.(sig, activity)) ?? await askTap('day', { sig, act: activity, at, day, over },
     `<QUERY objecttype="TrainAnnouncement" namespace="rail.trafficinfo" schemaversion="1.9" orderby="AdvertisedTimeAtLocation" limit="4000">` +
     `<FILTER><EQ name="LocationSignature" value="${sig}"/><EQ name="ActivityType" value="${activity}"/>` +
     `<EQ name="Advertised" value="true"/><EQ name="Deleted" value="false"/>` +
