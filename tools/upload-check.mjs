@@ -4,7 +4,7 @@
 // Run: node tools/upload-check.mjs     exit code 0: all hold; 1: one failed
 import { EventEmitter } from 'node:events';
 import { createUploader, checkDir, MARK, NAME, order, uploadStuck, STUCK_MS } from '../fetcher/upload.mjs';
-import { createShelf, KINDS } from '../fetcher/files.mjs';
+import { createShelf, KINDS, lateKinds } from '../fetcher/files.mjs';
 import { historyName, historySlot } from '../src/live-file.js';
 
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -466,6 +466,46 @@ for (const [name, entries, dirOrRe, re] of refusals) {
   up.add('stats-402.json', { kind: 'stats', gz: Buffer.from('s') }); await wait(30);
   const one = up.stats(); await up.close();
   check('one file refused 3 times, others arriving: not that state', one.writesRefused === null && s.fs.has(`${DIR}/stats-402.json`) && logs.some(l => /card-05-1\.json.*given up after 3 tries/.test(l)), JSON.stringify(one));
+}
+
+// 14. A kind never made after a restart (2026-12-05, v1 review, Codex's point 4): the fetcher starts while Trafikverket's
+// station question fails. It has no stations file, so nothing called it late (no mail), and the first sweep deleted the
+// stations file the run before had left on one.com. Now a kind that should exist counts as late 20 minutes after the
+// start, and the sweep leaves the newest file of a kind on one.com until this run has put one of its own there.
+{
+  const now = 1_800_000_000_000, MIN = 60000;
+  const expect = ['stations', 'daysum', 'disruptions'];
+  const names = { live: 'live-1.json', disruptions: `disruptions-${now - 2 * MIN}.json` };
+  const late = lateKinds(names, now, { since: now - 25 * MIN, expect });
+  check('never made: late 25 minutes after the start (stations, daysum), said as never made; a kind made is not',
+    late.map(k => k.kind).sort().join() === 'daysum,stations' && late.every(k => k.never === true && k.age === 25 * 60) && late.find(k => k.kind === 'stations').every === 86400, JSON.stringify(late));
+  check('never made: not in the first 20 minutes (the day\'s overview comes with the first quarter\'s end)', lateKinds(names, now, { since: now - 19 * MIN, expect }).length === 0,
+    JSON.stringify(lateKinds(names, now, { since: now - 19 * MIN, expect })));
+  check('never made: only the kinds this fetcher makes (none asked for: none late)', lateKinds(names, now, { since: now - 25 * MIN, expect: ['daysum'] }).map(k => k.kind).join() === 'daysum'
+    && lateKinds(names, now).length === 0 && lateKinds(names, now, { since: now - 25 * MIN }).length === 0);
+  const older = lateKinds({ stations: `stations-${now - 80 * 3600000}.json` }, now, { since: now - 90 * 3600000, expect });
+  check('a kind made and then stopped is late as before (not "never")', older.find(k => k.kind === 'stations')?.never === undefined && older.some(k => k.kind === 'stations'), JSON.stringify(older));
+
+  const t = Date.now(), H = 3600000;
+  const before = `stations-${t - 30 * H}.json`, older2 = `stations-${t - 54 * H}.json`, oldDis = `disruptions-${t - 20 * MIN}.json`, oldCard = `card-07-${t - 40 * MIN}.json`;
+  const s = space(marked({ [`${DIR}/${before}`]: file(), [`${DIR}/${older2}`]: file(), [`${DIR}/${oldDis}`]: file(), [`${DIR}/${oldCard}`]: file(),
+    [`${DIR}/live-1.json`]: file(), [`${DIR}/stations-1.json.tmp`]: file() }));
+  const logs = []; const up = createUploader(cfg(DIR), m => logs.push(m), { Client: s.Client });
+  await wait(30);
+  const newDis = `disruptions-${t}.json`;
+  up.add(newDis, { kind: 'disruptions', gz: Buffer.from('d') }); await wait(30);
+  up.sweep(); await wait(60);
+  const del = () => s.ops.filter(o => o[0] === 'delete').map(o => o[1].slice(DIR.length + 1)).sort();
+  check('the first sweep after a restart: the last stations file from before stays (none made anew), and a group file\'s',
+    s.fs.has(`${DIR}/${before}`) && s.fs.has(`${DIR}/${oldCard}`), JSON.stringify(del()));
+  check('the first sweep after a restart: older files of that kind, a kind made anew, live files and temporary files go as before',
+    JSON.stringify(del()) === JSON.stringify([oldDis, 'live-1.json', 'stations-1.json.tmp', older2].sort()) && s.fs.has(`${DIR}/${newDis}`), JSON.stringify(del()));
+  check('a file kept from before is not named by this run', up.names().stations === undefined && up.names().disruptions === newDis, JSON.stringify(up.names()));
+  const newSt = `stations-${t + 1}.json`;
+  up.add(newSt, { kind: 'stations', gz: Buffer.from('s') }); await wait(30);
+  up.sweep(); await wait(60);
+  check('a new stations file is up: the one from before goes at the next sweep', !s.fs.has(`${DIR}/${before}`) && s.fs.has(`${DIR}/${newSt}`) && s.fs.has(`${DIR}/${oldCard}`) && up.names().stations === newSt, JSON.stringify(del()));
+  await up.close();
 }
 
 console.log(failed ? `${failed} failed` : 'upload-check: all hold');

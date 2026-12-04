@@ -361,6 +361,12 @@ export function createUploader(cfg, log, { keep = () => false, Client = ssh2.Cli
   // Our files in the folder that nobody needs any more: older than 5 minutes and not kept by the shelf. A history file
   // stays until its keep time (a day after its slot; src/live-file.js historyUntil) even when this run's shelf never had
   // it: one made by an earlier run (a restart) is still in the last day (2026-11-22).
+  // The newest file of a kind stays while this run has none of that kind on one.com (2026-12-05, v1 review, Codex's
+  // point 4: a start while Trafikverket's station question failed had no stations file, and the first sweep deleted the
+  // one the run before had left, a minute after the start). It goes at the first sweep after this run's own file of
+  // that kind is up. Not live files (a page works their names out from the clock) and not history files (above). It is
+  // only kept, not named: the live files name this run's own files (names() below). At most one file per kind stays so.
+  const kindOf = name => name.replace(/-\d+\.json$/, '');
   async function sweep() {
     if (!sftp) return;
     if (stats.writesRefusedSince !== null) return;   // every write refused: the deletes wait too, so none is listed twice
@@ -370,9 +376,17 @@ export function createUploader(cfg, log, { keep = () => false, Client = ssh2.Cli
     try {
       const list = await call('readdir', dir);
       const now = Date.now();
+      const lastOf = new Map();   // kind -> the newest file in the folder, of the kinds this run has nothing of there
+      for (const { filename } of list) {
+        if (!NAME.test(filename)) continue;
+        const kind = kindOf(filename);
+        if (kind === 'live' || kind === 'history' || onSite.has(kind)) continue;
+        if (!lastOf.has(kind) || madeOf(filename) > madeOf(lastOf.get(kind))) lastOf.set(kind, filename);
+      }
       for (const { filename } of list) {
         if (!NAME.test(filename) && !TMP.test(filename)) continue;
         if (keep(filename)) continue;
+        if (lastOf.get(kindOf(filename)) === filename) continue;
         const n = Number(/-(\d+)\.json/.exec(filename)?.[1] ?? 0);
         const made = filename.startsWith('live-') ? n * 5000 : filename.startsWith('history-') ? n * HISTORY_MS : n;
         if (now - made < 5 * 60000) continue;

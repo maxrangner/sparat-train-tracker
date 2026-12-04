@@ -230,7 +230,11 @@ function detail(key, r) {
       return `No file has reached one.com for ${r.upAgo === null ? r.upFor : r.upAgo} s (${r.upFailed} failed, ${r.reconnects} reconnects in the last minute).${why}`;
     }
     case 'writes-refused': return `The fetcher is connected to one.com, but every file it tries to write is refused${r.writesRefusedSince ? ` (refused since ${hm(r.writesRefusedSince)})` : ''}. one.com's answer: "${r.writesRefused}". Nothing new reaches the site: viewers see "live data paused".`;
-    case 'data-late': return `Late: ${(r.late ?? []).map(k => `${k.kind} (newest ${Math.round(k.age / 60)} min old; made every ${k.every >= 60 ? `${Math.round(k.every / 60)} min` : `${k.every} s`})`).join(', ')}. The fetcher's log says why (a question to Trafikverket failing, or the timetable not loading).`;
+    // (never: none made since the fetcher started, fetcher/files.mjs lateKinds; its age is the time since the start.
+    // 2026-12-05, v1 review, Codex's point 4: such a kind was not told at all)
+    case 'data-late': return `Late: ${(r.late ?? []).map(k => k.never ? `${k.kind} (none made since the fetcher started ${Math.round(k.age / 60)} min ago)`
+      : `${k.kind} (newest ${Math.round(k.age / 60)} min old; made every ${k.every >= 60 ? `${Math.round(k.every / 60)} min` : `${k.every} s`})`).join(', ')}. The fetcher's log says why (a question to Trafikverket failing, or the timetable not loading).${
+      (r.late ?? []).some(k => k.never) ? ' A part with none made since the start is missing for viewers who open the page now.' : ''}`;
     case 'onecom-refused': return 'one.com refused the monitor\'s read of the newest file.';
     case 'site-down': return `${r.one.status === 'error' ? 'The monitor\'s read of the newest file on one.com got no answer at all (status: none)'
       : `one.com's website answered the monitor's read of the newest file with an error (status ${r.one.status})`} for ${LIMITS.siteRows} minutes running, while the home internet works. Viewers see "live data paused" or no page at all.`;

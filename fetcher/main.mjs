@@ -104,8 +104,12 @@ const sizes = () => Object.fromEntries(Object.entries(shelf.names()).map(([kind,
   const f = shelf.get(name);
   return [kind, { name, bytes: f?.json.length ?? 0, gz: f?.gz.length ?? 0 }];
 }));
+// The kinds this fetcher makes (as the timers below make them: those asked of Trafikverket only with a key, the tap
+// files' only with a timetable), so one never made since the start is told as late too (fetcher/files.mjs lateKinds).
+const makes = () => ['passings', 'passings-add', 'planned', 'planned-add', 'daysum',
+  ...(KEY ? ['disruptions', 'stats', 'arrivals', 'arrivals-add', 'stations'] : []), ...(timetable ? ['taps-add', 'taps-index', 'messages'] : [])];
 const status = () => ({ now: Date.now(), up: Math.round(process.uptime()), pid: process.pid, startedAt, feeds, state: state.sizes(),
-  load: { ...load, streamBytes: NodeEventSource.bytes }, files: shelf.names(), late: lateKinds(shelf.names(), Date.now()), sizes: sizes(), upload: uploader?.stats() ?? null,
+  load: { ...load, streamBytes: NodeEventSource.bytes }, files: shelf.names(), late: lateKinds(shelf.names(), Date.now(), { since: startedAt, expect: makes() }), sizes: sizes(), upload: uploader?.stats() ?? null,
   memoryMB: Math.round(process.memoryUsage().rss / 1e6), cpu: process.cpuUsage(), taps: timetable?.stats() ?? null, viewers: viewers?.status() ?? null });
 const server = servePort ? serve(shelf, servePort, status) : null;
 if (server) log(`files on http://localhost:${servePort}/ (status: /status)`);

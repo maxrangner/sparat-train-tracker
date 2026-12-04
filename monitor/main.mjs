@@ -111,7 +111,7 @@ function cleanStatus(s) {
     // the kinds whose newest file is late (fetcher/files.mjs lateKinds; until 2026-11-28 left out here, so the
     // "data stopped updating" mail never went: the code review of 2026-11-28, finding 1)
     late: (Array.isArray(s.late) ? s.late : []).slice(0, 40).filter(k => /^[a-z0-9-]{1,20}$/.test(obj(k).kind ?? ''))
-      .map(k => ({ kind: k.kind, age: num(k.age) ?? 0, every: num(k.every) ?? 0 })),
+      .map(k => ({ kind: k.kind, age: num(k.age) ?? 0, every: num(k.every) ?? 0, ...(k.never === true ? { never: true } : {}) })),   // (never: none made since the fetcher started; 2026-12-05)
   };
 }
 // The viewer count (fetcher/viewers.mjs; 2026-11-23): days and hours, numbers only.
@@ -187,7 +187,7 @@ async function minuteRow() {
     bytesOut: diff(U?.bytes, BU.bytes), upAgo: U?.lastOkAt ? Math.round((fresh.now - U.lastOkAt) / 1000) : null,
     upError: U?.lastError ?? null, upErrorAt: U?.lastErrorAt ?? null,
     writesRefused: U?.writesRefused ?? null, writesRefusedSince: U?.writesRefusedSince ?? null,
-    late: (fresh?.late ?? []).filter(k => typeof k?.kind === 'string').map(k => ({ kind: k.kind, age: Number(k.age) || 0, every: Number(k.every) || 0 })),
+    late: (fresh?.late ?? []).filter(k => typeof k?.kind === 'string').map(k => ({ kind: k.kind, age: Number(k.age) || 0, every: Number(k.every) || 0, ...(k.never === true ? { never: true } : {}) })),
     reportAge: fresh?.feeds.newestReport ? Math.max(0, Math.round((fresh.now - fresh.feeds.newestReport) / 1000)) : null,
     trains: fresh?.state.trains ?? null,
     one,

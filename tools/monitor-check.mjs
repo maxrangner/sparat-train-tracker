@@ -146,6 +146,12 @@ const cases = [
     if (i === 5) r.restarts = 1;
     if (i >= 5 && i < 20) r.late = [{ kind: 'stations', age: 99999, every: 86400 }];
   }), []],
+  // A kind never made since the fetcher started (2026-12-05, v1 review, Codex's point 4: a restart while Trafikverket's
+  // station question fails; fetcher/files.mjs lateKinds says it 20 minutes after the start, with never: true).
+  ['a restart, and no stations file made since', run('2026-11-17T10:00', 60, (i, r) => {
+    if (i === 5) r.restarts = 1;
+    if (i >= 25 && i < 50) r.late = [{ kind: 'stations', age: (i - 5) * 60, every: 86400, never: true }, { kind: 'stats', age: 1500, every: 300 }];
+  }), ['problem data-late', 'ok data-late']],
   // Finding 8: a stall like 2026-11-24's (no error since the last good upload) said as such, not an old error.
   ['uploads stalled with an old error', run('2026-11-17T10:00', 40, (i, r) => {
     r.upError = 'No response from server'; r.upErrorAt = at('2026-11-17T08:00');
@@ -175,6 +181,11 @@ for (const [name, mails, want] of cases) {
   const ok2 = /Late: disruptions \(newest \d+ min old; made every 5 min\)/.test(late?.text ?? '');
   if (!ok2) bad++;
   console.log(`${ok2 ? 'ok  ' : 'FAIL'} the late data's mail names the kind and its period${ok2 ? '' : `: ${late?.text}`}`);
+  const never = cases.find(c => c[0] === 'a restart, and no stations file made since')[1].find(x => x.kind === 'problem');
+  const okN = /Late: stations \(none made since the fetcher started 22 min ago\), stats \(newest 25 min old; made every 5 min\)\./.test(never?.text ?? '') && /missing for viewers who open the page now/.test(never.text)
+    && !/missing for viewers/.test(late?.text ?? '');
+  if (!okN) bad++;
+  console.log(`${okN ? 'ok  ' : 'FAIL'} a kind never made since the start: the mail says so and since when, not "newest ... old"${okN ? '' : `: ${never?.text}`}`);
   const full = cases.find(c => c[0].startsWith('one.com refuses every write'))[1].find(x => x.key === 'writes-refused' && x.kind === 'problem');
   const ok3 = /^one\.com refuses every write/.test(full?.text ?? '') && /refused since 10:30/.test(full.text) && /one\.com's answer: "Failure"/.test(full.text)
     && /web space/.test(full.text) && /does not restart/.test(full.text);

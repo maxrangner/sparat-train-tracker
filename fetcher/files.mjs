@@ -37,12 +37,22 @@ export const KINDS = {
 // finding 4: a kind whose question kept failing, or the timetable never loading, froze while the live file went on
 // naming its last file; nobody was told). names: kind -> its newest file name. -> [{ kind, age (s), every (s) }]
 // (in the fetcher's status as `late`; the monitor mails it).
-export function lateKinds(names, now) {
+// A kind never made in this run (2026-12-05, v1 review, Codex's point 4: it was skipped, so a start while Trafikverket's
+// station question failed, or with a timetable that never loaded, gave no file and no mail): with since (when the
+// fetcher started) and expect (the kinds this fetcher makes: fetcher/main.mjs), such a kind is late NEVER_MS after the
+// start, as { kind, age (s since the start), every, never: true }. 20 minutes: the day's overview comes with the first
+// quarter's end, the changed arrivals 5 minutes after the first whole-day file.
+export const NEVER_MS = 20 * MIN;
+export function lateKinds(names, now, { since = null, expect = [] } = {}) {
   const out = [];
   for (const [kind, [every]] of Object.entries(KINDS)) {
     // (history: named by its 15-minute slot, not its time, so it read as late always; the day's overview, made with each
     // slot's end whether it had trains or not, stands for it: the code review of 2026-11-28, findings 2 and 7)
-    if (kind === 'live' || kind === 'history' || !names[kind]) continue;
+    if (kind === 'live' || kind === 'history') continue;
+    if (!names[kind]) {
+      if (since !== null && expect.includes(kind) && now - since > NEVER_MS) out.push({ kind, age: Math.round((now - since) / 1000), every: Math.round(every / 1000), never: true });
+      continue;
+    }
     const made = Number(/-(\d+)\.json$/.exec(names[kind])?.[1]);
     if (!Number.isFinite(made)) continue;
     if (now - made > Math.max(3 * every, 10 * MIN)) out.push({ kind, age: Math.round((now - made) / 1000), every: Math.round(every / 1000) });
