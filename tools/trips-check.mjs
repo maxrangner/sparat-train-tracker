@@ -87,6 +87,17 @@ ok(change(arr(T), arr(T + 10 * m)).minutes === 10 && !change(arr(T), arr(T + 10 
     `a saved trip with a change: the 10:08 is lost by the guess, take 79 at 10:25 instead (about ${r[0].rescue?.change.minutes ?? '?'} min)`);
 }
 
+// A train that calls at B twice (v1 review, Codex's point 21): at B 10:00, leaves A 10:10, at B again 10:30. Its
+// arrival for the trip A → B is the first one after it leaves A.
+{
+  const row = (number, planned) => ({ number, date: DAY, planned, estimated: null, actual: null, track: '1', canceled: false });
+  const twice = direct([row('7', T + 10 * m)], [row('7', T), row('7', T + 30 * m)]);
+  ok(twice.length === 1 && twice[0].arr.planned === T + 30 * m, `B, then A, then B again: the trip is found, arriving ${twice[0] ? hhmm(twice[0].arr.planned) : 'never'}`);
+  const mixed = direct([row('7', T + 10 * m)], [row('7', T + 50 * m), row('7', T + 30 * m), row('7', T)]);
+  ok(mixed.length === 1 && mixed[0].arr.planned === T + 30 * m, 'three calls at B in any order: the first after leaving A');
+  ok(direct([row('8', T + 10 * m)], [row('8', T)]).length === 0, 'at B only before it leaves A: no trip, as before');
+}
+
 // A trip's title (v1 review r6-6): every space a non-breaking one except those beside "→", so the title breaks only at
 // an arrow; and written without a look-behind, which Safari 16.2-16.3 cannot read (the whole page then fails to load).
 {

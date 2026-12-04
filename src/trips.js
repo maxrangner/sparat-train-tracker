@@ -19,13 +19,17 @@ const runOf = r => `${r.number}/${r.date}`;
 
 // The trains going from A to B today: departures at A whose train arrives at B later. Sorted by departure.
 // Each { number, date, dep (A's row), arr (B's row), canceled (either end cancelled) }.
+// A train that calls at B more than once (at B, then A, then B again): its arrival is the first one after it leaves A.
+// (Until 2026-12-05 only its earliest call at B was kept, and that one being before A, the trip was not found: v1
+// review, Codex's point 21.)
 export function direct(depA, arrB) {
-  const at = new Map();
-  for (const r of arrB) if (r.number) { const k = runOf(r), had = at.get(k); if (!had || r.planned < had.planned) at.set(k, r); }
+  const at = new Map();   // a run -> its arrivals at B, earliest first
+  for (const r of arrB) if (r.number) { const k = runOf(r), had = at.get(k); if (had) had.push(r); else at.set(k, [r]); }
+  for (const list of at.values()) if (list.length > 1) list.sort((x, y) => x.planned - y.planned);
   const out = [];
   for (const d of depA) {
-    const a = d.number && at.get(runOf(d));
-    if (a && a.planned > d.planned) out.push({ number: d.number, date: d.date, dep: d, arr: a, canceled: d.canceled || a.canceled });
+    const a = d.number && at.get(runOf(d))?.find(r => r.planned > d.planned);
+    if (a) out.push({ number: d.number, date: d.date, dep: d, arr: a, canceled: d.canceled || a.canceled });
   }
   return out.sort((x, y) => x.dep.planned - y.dep.planned);
 }
