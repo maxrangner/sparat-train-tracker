@@ -47,6 +47,9 @@ const freePort = () => new Promise((res, rej) => { const s = netServer().once('e
 
 // ---- The files: history from the recording, live from a fetcher replaying it ----
 const dir = join(tmpdir(), `sparat-day-check-${process.pid}`);
+// (emptied first: a run stopped halfway leaves its folder, and a later run with the same process number read 30 Nov's
+// files with today's: the ribbon from 4 days back, every check after it failing; 2026-12-04)
+rmSync(dir, { recursive: true, force: true });
 mkdirSync(dir, { recursive: true });
 execFileSync(process.execPath, ['tools/history-files.mjs', RUSH_HOUR, '--out', dir, '--end-now'], { stdio: 'ignore' });
 const names = readdirSync(dir).filter(f => /^history-\d+\.json$/.test(f)).sort();
