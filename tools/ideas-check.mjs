@@ -5,7 +5,8 @@
 // dots with a mouse and a finger, at most one change); a trip's and a change's page: pencil and bin, no star; "Save a trip from here" and the Peek tip on the first board), "Why are we standing?" on 531
 // (Växelfel), Share (the copied-link way: the browser's share sheet taken away), "Add my change" pinned, Peek (a held
 // station, then a plain tap still opens its board), "You seem to be on" (a fake location riding a recorded train:
-// offered, the ride page), a #train=531 link (opens it, leaves the address), the shop window in landscape (starts when
+// offered, the ride page; its next stop by the card's rules, on made-up stops and for a train standing at a station; the
+// GPS watch off 5 minutes after the last tap on My location, held on by the offer and the ride page), a #train=531 link (opens it, leaves the address), the shop window in landscape (starts when
 // idle, a touch ends it, off in Settings).
 // Not checkable here: a real phone's GPS, its share sheet, a charger, the Wake Lock, a real finger's hold.
 // Run: PAGE=http://localhost:5181/ node tools/ideas-check.mjs [--shots <folder>] [--theme light|dark]
@@ -462,6 +463,18 @@ try {
     await fixAt();
     await page.click('.maplibregl-ctrl-geolocate');
     await until(page, () => Boolean(window.__ideas.ride.watching), 5000);
+    // The GPS watch stops 5 minutes after the last tap on My location (Max, 2026-12-05; v1 review r5-5: one tap kept the
+    // phone's GPS on for the whole visit), the blue dot staying; a new tap starts it again. An offer's line or the ride
+    // page holds it on while it lasts (below), and 5 minutes after. (pretendLastTap: the tap moved 6 minutes back.)
+    const watching = () => page.evaluate(() => Boolean(window.__ideas.ride.watching));
+    const sixMinutesOn = () => page.evaluate(() => window.__ideas.ride.pretendLastTap?.(6 * 60000));
+    await sixMinutesOn();
+    const wentOff = await until(page, () => !window.__ideas.ride.watching, 4000);
+    const dot = await page.evaluate(() => Boolean(document.querySelector('.maplibregl-user-location-dot')));
+    ok(wentOff && dot, `6 minutes after the tap on My location: the GPS watch ${wentOff ? 'off' : 'still on'}, the blue dot ${dot ? 'still on the map' : 'gone'}`);
+    await fixAt();
+    await page.click('.maplibregl-ctrl-geolocate');
+    ok(await until(page, () => Boolean(window.__ideas.ride.watching), 5000), 'a new tap on My location: watching again');
     let offered = false;
     const t0 = Date.now();
     while (Date.now() - t0 < 180000) {
@@ -473,6 +486,9 @@ try {
     ok(offered && seen.offer?.id === rider.id, `riding ${rider.id}: offered after ${Math.round((Date.now() - t0) / 1000)} s, "${seen.text.replace(/\n/g, ' ')}"`);
     await shot(page, '12-seem-on');
     if (offered) {
+      await sixMinutesOn();
+      for (let i = 0; i < 3; i++) { await sleep(1000); await fixAt(); }
+      ok(await watching() && await page.evaluate(() => window.__line.shown === 'seemon'), '6 minutes after the tap, the offer showing: still watching');
       const hit = await page.evaluate(() => { const b = document.querySelector('#line .line-main').getBoundingClientRect(); return document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.outerHTML.slice(0, 80); });
       await page.click('#line .line-main');
       if (await top(page) === 'home') console.log(`     (the tap hit ${hit})`);
@@ -483,8 +499,17 @@ try {
       const ride = await page.evaluate(() => document.querySelector('.ride')?.innerText.replace(/\n/g, ' ') ?? '');
       ok(/next stop/i.test(ride), `the ride page: "${ride}"`);
       await shot(page, '13-ride');
+      await sixMinutesOn();
+      for (let i = 0; i < 3; i++) { await sleep(1000); await fixAt(); }
+      ok(await watching() && await top(page) === `ride:${rider.id}`, '6 minutes after the tap, the ride page open: still watching');
       // × on the offer: not offered again
       await toRest(page);
+      // (the ride page closed: 5 minutes more from then, not off at once)
+      await sleep(1500);
+      const afterClose = await watching();
+      await sixMinutesOn();
+      const offAgain = await until(page, () => !window.__ideas.ride.watching, 4000);
+      ok(afterClose && offAgain, `the ride page closed: still watching (${afterClose}), and off once 5 minutes have passed (${offAgain})`);
     }
   }
   // ---- 6b. The ride page's next stop, by the card's rules (v1 review r5-7, 2026-12-05) ----

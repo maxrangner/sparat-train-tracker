@@ -1,7 +1,8 @@
 // "You seem to be on 231" (Max's idea 7, build plan part 3) and the ride page.
-// Only while My location is on (the map's button; the app never asks by itself): once it has given a fix, the phone's
+// Only after a tap on My location (the map's button; the app never asks by itself): once it has given a fix, the phone's
 // place is watched (watchPosition; the permission is already there) and fed to src/seem-on.js with the trains drawn
-// near it. The place is never stored or sent. The drawn trains run DRAW_DELAY behind real time, so each fix is
+// near it, for GPS_KEEP_MS after the last tap (longer only while an offer shows or the ride page is open; the blue dot
+// stays where it was last seen). The place is never stored or sent. The drawn trains run DRAW_DELAY behind real time, so each fix is
 // compared with the trains at the fix's own moment: the fixes wait in a short list and the one at the drawn moment
 // (between two fixes) is fed.
 // When it offers a train: the line above the bar ('seemon', priority 30) "You seem to be on 231 → Malmö C · Ride
@@ -23,6 +24,11 @@ const FEED_MS = 5000;           // a fix fed this often
 const KEEP_MS = 3 * 60 * 1000;  // fixes kept this long
 const LINE_KEEP_MS = 2 * 60 * 1000;   // the offer stays this long after the last fix that matched (a station with two trains)
 const ROUTE_MS = 60 * 1000;
+// The GPS watch stops this long after the last tap on My location, unless an offer is showing or the ride page is open
+// (then it goes on while that lasts, and this long after); a new tap starts it again (Max, 2026-12-05; v1 review r5-5:
+// one tap to see the nearest station kept the phone's GPS on, at high accuracy, for the rest of the visit: the button
+// has no "off", so the map's location never went away).
+const GPS_KEEP_MS = 5 * 60 * 1000;
 
 // What the ride page says of a route now (late: the train's minutes late on the map, null: not known), by the card's
 // own stops and rules (panel.js stopsOf, whenAt; next-stop.js), so the two pages cannot differ (v1 review r5-7,
@@ -48,6 +54,8 @@ export function createRide({ map, stack, line, drawDelay, frame, info, stationNa
   const fixes = [];
   const dismissed = new Set();
   let watch = null, offer = null, offerSeen = 0, lastFed = 0;
+  let keepUntil = 0, lineUp = false, riding = null;   // watched until (Date.now()); the offer's line shows; the ride page shown (its train)
+  const held = () => lineUp || riding !== null;
   const routes = new Map();   // id -> { at, route }
 
   function add(fix) { fixes.push({ t: now(), lon: fix.lon, lat: fix.lat, accuracy: fix.accuracy ?? 0 }); while (fixes.length && fixes[0].t < now() - KEEP_MS) fixes.shift(); }
@@ -71,10 +79,12 @@ export function createRide({ map, stack, line, drawDelay, frame, info, stationNa
     if (watch !== null) navigator.geolocation.clearWatch(watch);
     watch = null; fixes.length = 0; seem.clear();
     if (offer) { offer = null; line.clear('seemon'); }
+    lineUp = false;
   }
-  map.onLocation((fix) => { add(fix); if (!document.hidden) start(); });
-  // Not while the page is hidden (no GPS behind another app); back, again if My location is still on.
-  document.addEventListener('visibilitychange', () => { if (document.hidden) { if (watch !== null) { navigator.geolocation.clearWatch(watch); watch = null; } } else if (map.location) start(); });
+  // (the button gives one fix a tap: each fix here is a tap on My location)
+  map.onLocation((fix) => { keepUntil = Date.now() + GPS_KEEP_MS; add(fix); if (!document.hidden) start(); });
+  // Not while the page is hidden (no GPS behind another app); back, again if My location is on and its time is not out.
+  document.addEventListener('visibilitychange', () => { if (document.hidden) { if (watch !== null) { navigator.geolocation.clearWatch(watch); watch = null; } } else if (map.location && (held() || Date.now() < keepUntil)) start(); });
 
   async function routeOf(id) {
     const c = routes.get(id);
@@ -85,13 +95,17 @@ export function createRide({ map, stack, line, drawDelay, frame, info, stationNa
   }
   const toOf = id => { const r = routes.get(id)?.route; return r?.to ? stationName(r.to) : null; };
   function showOffer() {
-    if (!offer) { line.clear('seemon'); return; }
+    if (!offer) { line.clear('seemon'); lineUp = false; return; }
     const to = toOf(offer.id);
+    lineUp = true;
     line.set('seemon', { priority: 30, html: `<span class="ln-ic seem">${icon('train', 16)}</span><span>${esc(t('seemOn', offer.number, to))}</span>`,
-      onTap: () => stack.open(`ride:${offer.id}`), onClose: () => { dismissed.add(offer.id); offer = null; seem.clear(); line.clear('seemon'); }, closeLabel: t('seemOnNo') });
+      onTap: () => stack.open(`ride:${offer.id}`), onClose: () => { dismissed.add(offer.id); offer = null; seem.clear(); line.clear('seemon'); lineUp = false; }, closeLabel: t('seemOnNo') });
   }
   function tick() {
     if (!map.location) { if (watch !== null || fixes.length) stop(); return; }
+    // GPS_KEEP_MS after the last tap, an offer's line or the ride page: the watch off (the map keeps its blue dot)
+    if (held()) keepUntil = Date.now() + GPS_KEEP_MS;
+    else if (Date.now() >= keepUntil && (watch !== null || fixes.length)) { stop(); return; }
     if (!fixes.length) return;
     const T = now() - drawDelay;
     if (T - lastFed < FEED_MS - 50) return;
@@ -137,12 +151,13 @@ export function createRide({ map, stack, line, drawDelay, frame, info, stationNa
     return {
       name: () => t('rideName', m0.number), kind: 'ride',
       mount(page) { el = page; },
-      show() { line.clear('seemon'); draw(); load(); follow(id); },
-      hide() { unfollow(); },
-      unmount() { unfollow(); },
+      show() { line.clear('seemon'); lineUp = false; riding = id; draw(); load(); follow(id); },
+      hide() { if (riding === id) riding = null; unfollow(); },
+      unmount() { if (riding === id) riding = null; unfollow(); },
       every() { draw(); const c = routes.get(id); if (!c || Date.now() - c.at > ROUTE_MS) load(); },
       redraw: () => { if (el) el._h = ''; draw(); },
     };
   }
-  return { define: key => (key.startsWith('ride:') ? ridePage(key.slice(5)) : undefined), get offer() { return offer; }, get watching() { return watch !== null; } };
+  return { define: key => (key.startsWith('ride:') ? ridePage(key.slice(5)) : undefined), get offer() { return offer; }, get watching() { return watch !== null; },
+    pretendLastTap(agoMs) { keepUntil = Date.now() - agoMs + GPS_KEEP_MS; } };   // (tools: no 5-minute wait)
 }
