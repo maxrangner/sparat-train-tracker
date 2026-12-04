@@ -5,16 +5,23 @@
 //   changes: [{ key, day, a: { number, operational, date }, b: { ... }, at }] ("Add my change": train a, then train b
 //            at station at): one day's pair, dropped once that day is over.
 const STORE = 'favourites';
+// The shape's version, saved with it (since 2026-12-04, the review before version 1: what people saved on their phones
+// can then change shape later without being lost). None saved: 1 (the shape above). A later shape gets V + 1 and reads
+// the older ones; a page that finds a version newer than its own (an old page or app on the same phone, or /dev beside
+// the site) shows none of it and never writes over it.
+const V = 1;
 
-let fav = { stations: [], trains: [], trips: [], changes: [] };
+let fav = { v: V, stations: [], trains: [], trips: [], changes: [] };
+let newer = false;   // saved by a newer version: left as it is
 try {
   const s = JSON.parse(localStorage.getItem(STORE) ?? 'null');
-  if (s && Array.isArray(s.stations) && Array.isArray(s.trains)) {
-    fav = { ...s, trips: Array.isArray(s.trips) ? s.trips : [], changes: Array.isArray(s.changes) ? s.changes : [] };
+  if (s && (s.v ?? 1) > V) newer = true;
+  else if (s && Array.isArray(s.stations) && Array.isArray(s.trains)) {
+    fav = { ...s, v: V, trips: Array.isArray(s.trips) ? s.trips : [], changes: Array.isArray(s.changes) ? s.changes : [] };
   }
 } catch { /* storage blocked or broken: none */ }
 
-const save = () => { try { localStorage.setItem(STORE, JSON.stringify(fav)); } catch { /* kept until the page closes */ } };
+const save = () => { if (newer) return; try { localStorage.setItem(STORE, JSON.stringify(fav)); } catch { /* kept until the page closes */ } };
 const listOf = kind => (kind === 'station' ? fav.stations : fav.trains);
 
 // A trip's key: "Lu>Mc", with a change "U>Cst>Mc".
