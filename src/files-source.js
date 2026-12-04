@@ -415,6 +415,13 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
 // questions as src/trafikverket.js asks Trafikverket, answered from the newest files the live file names, in
 // Trafikverket's own answer shape, so the card, board, search and messages read them as before. asOf: when the
 // answer's newest file was made (the card and board say "updated" when it is older than 2 minutes).
+// Since 2026-12-05 (v1 review, Codex's point 3) the tap files say when the fetcher's timetable was last known good
+// (their asOf field, fetcher/tap-round.mjs): the file's own time while Trafikverket's timetable changes come, an
+// older one when they are stuck while the files go on being made (until then a board said its times were current).
+// That is the answer's time; a file without the field (an older fetcher) gives its own time, as before. The station
+// messages' file already says when Trafikverket last answered them (`at`): used the same way.
+// (the first of the files that has a time: the changes file, else the group's own, as before)
+const asOfOf = (...files) => { const f = files.find(x => x?.t != null) ?? {}; return Number.isFinite(f.asOf) && f.asOf < f.t ? f.asOf : f.t; };
 // latest(kind) -> Promise of the newest file of that kind (null: none yet); at() -> the page's clock.
 const byPlanned = (a, b) => Date.parse(a.AdvertisedTimeAtLocation) - Date.parse(b.AdvertisedTimeAtLocation);
 // The rows of several files put over each other, in the order given (the newest state last): src/tap-files.js
@@ -437,7 +444,7 @@ export function filesTapAsker(latest, at) {
     const now = at();
     if (kind === 'messages') {
       const f = await need('messages');
-      return { asOf: f.t, TrainStationMessage: f.messages.filter(m => m[0] === p.sig && (!m[2] || Date.parse(m[2]) < now) && (!m[3] || Date.parse(m[3]) > now))
+      return { asOf: Number.isFinite(f.at) && f.at < f.t ? f.at : f.t, TrainStationMessage: f.messages.filter(m => m[0] === p.sig && (!m[2] || Date.parse(m[2]) < now) && (!m[3] || Date.parse(m[3]) > now))
         .map(m => ({ LocationCode: m[0], FreeText: m[1], StartDateTime: m[2], EndDateTime: m[3], Status: m[4] })) };
     }
     const add = await latest('taps-add');
@@ -456,7 +463,7 @@ export function filesTapAsker(latest, at) {
       const g = dayFile ?? board;
       const files = [dayFile, board].filter(Boolean).sort((a, b) => (a.t ?? 0) - (b.t ?? 0));
       const rows = overlay([...files, add], r => r[3] === p.sig && r[4] === act).filter(a => a.Advertised && !a.Deleted).sort(byPlanned);
-      return { asOf: add?.t ?? g.t, partial: !dayFile, TrainAnnouncement: rows };
+      return { asOf: asOfOf(add, g), partial: !dayFile, TrainAnnouncement: rows };
     }
     if (kind === 'board') {
       // Every row of the station from BOARD_BACK_MS back (4 h: a very late train still shows): fetchBoard
@@ -466,7 +473,7 @@ export function filesTapAsker(latest, at) {
       const g = await need(`board-${groupOf(p.sig)}`), act = p.act === 'Avgang' ? 'D' : 'A';
       const rows = withChanges(g, add, r => r[3] === p.sig && r[4] === act)
         .filter(a => a.Advertised && !a.Deleted && Date.parse(a.AdvertisedTimeAtLocation) > now - BOARD_BACK_MS).sort(byPlanned);
-      return { asOf: add?.t ?? g.t, TrainAnnouncement: rows };
+      return { asOf: asOfOf(add, g), TrainAnnouncement: rows };
     }
     // route (by public or internal number) and train (the number search): the train's group, by its public number
     // (an internal number finds it in the index).
@@ -475,6 +482,6 @@ export function filesTapAsker(latest, at) {
     const groupKey = number ?? (await latest('taps-index'))?.ops?.[op] ?? op;
     const g = await need(`card-${groupOf(groupKey)}`);
     const rows = withChanges(g, add, (r, f) => (number ? r[1] === number : r[0] === op) && String(f.d[r[2]] ?? '').slice(0, 10) === day).sort(byPlanned);
-    return { asOf: add?.t ?? g.t, TrainAnnouncement: rows };
+    return { asOf: asOfOf(add, g), TrainAnnouncement: rows };
   };
 }

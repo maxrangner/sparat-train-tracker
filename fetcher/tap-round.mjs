@@ -28,14 +28,19 @@ export function createTapRound({ timetable, shelf, breather = letGo }) {
       if (full || day !== roundDay) { for (const k in groupAt) delete groupAt[k]; full = false; roundDay = day; }
       const due = GROUP_KINDS.some(k => !groupAt[k]) ? GROUP_KINDS.filter(k => !groupAt[k])
         : ['card', 'board', 'day'].map(w => GROUP_KINDS.filter(k => k.startsWith(w)).sort((a, b) => groupAt[a] - groupAt[b])[0]);
+      // asOf (a field added 2026-12-05, v1 review, Codex's point 3): when the timetable was last known good
+      // (fetcher/timetable.mjs goodAt: the file's own time while Trafikverket is heard from, else when it last was).
+      // The page gives it as a board's or a card's time instead of the file's (src/files-source.js); a page from before
+      // reads the file's time as it did.
+      const asOf = timetable.goodAt?.(t) ?? t;
       for (const k of due) {
         const [what, g] = k.split('-');
-        shelf.put(k, t, { v: FORMAT, ...timetable[what](g, t) });
+        shelf.put(k, t, { v: FORMAT, ...timetable[what](g, t), asOf });
         groupAt[k] = t;
         await breather();
       }
       const oldest = Math.min(...Object.values(groupAt));
-      shelf.put('taps-add', t, { v: FORMAT, ...timetable.changes(oldest - MIN, t) });
+      shelf.put('taps-add', t, { v: FORMAT, ...timetable.changes(oldest - MIN, t), asOf });
     },
   };
 }

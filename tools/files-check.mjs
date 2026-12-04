@@ -12,12 +12,18 @@
 //   - a tap right after its file failed asks again at once (the code review of 2026-11-21, finding 6).
 // The review before version 1 (2026-12-03, Codex's points 12 and 13): a train reported gone with the time of its last
 // position is passed on (once); a passing whose planned time was corrected replaces the first one on an open page.
+// Codex's point 3 (2026-12-05): a board's and a card's time is when the timetable was last known good (the tap files'
+// asOf), with the reader alone and with the fetcher's own timetable and tap files against a pretend Trafikverket.
 // Run: node tools/files-check.mjs     exit code 0: all hold; 1: one failed
 import { startFilesSource, filesTapAsker } from '../src/files-source.js';
 import { setTapAsker, fetchBoard, fetchStationDay } from '../src/trafikverket.js';
 import { esc } from '../src/html.js';
 import { FORMAT, LIVE_MS, HISTORY_MS } from '../src/live-file.js';
 import { encodeRows, groupOf } from '../src/tap-files.js';
+import { swedishDay } from '../src/clock.js';
+import { createTimetable } from '../fetcher/timetable.mjs';
+import { createTapRound } from '../fetcher/tap-round.mjs';
+import { createShelf } from '../fetcher/files.mjs';
 
 const wait = ms => new Promise(r => setTimeout(r, ms));
 // A case on a pretend clock (2026-11-21; it took 50 s of real waiting): Date.now and setTimeout, the only clock the
@@ -383,6 +389,88 @@ for (const [ahead, what] of [[0, 'right'], [-10000, '10 s fast'], [30000, '30 s 
   ok(most <= 8, `six hours open: at most ${most} files kept at a time (want at most 8; before the fix 400, the planned routes' among them)`);
   ok(distinct >= 6 * 60 && names.length === distinct && planned === distinct, `... every planned file still read, once (${distinct} names, ${names.length} requests, ${planned} taken in)`);
   ok(cards === taps, `... and the train's card answers every time (${cards} of ${taps})`);
+}
+// 7d. a board's and a card's time when the timetable is stuck (2026-12-05, v1 review, Codex's point 3). The fetcher's
+// timetable has its own stream of changes from Trafikverket; stuck while positions still came, the tap files went on
+// being made with fresh times and the page gave the newest file's time as the answer's (asOf), so a board said its
+// times were current. Now the tap files carry asOf (when the timetable was last known good) and the page gives that.
+// First the reader alone, on files written by hand: with the field older than the file's time, and without the field.
+{
+  const now = Date.parse('2026-12-05T10:00:00Z'), M = 60000, day = '2026-12-05', g = groupOf('Cst'), c = groupOf('501');
+  const rows = [{ OperationalTrainNumber: '501', AdvertisedTrainIdent: '501', ScheduledDepartureDateTime: `${day}T00:00:00.000+01:00`, LocationSignature: 'Cst',
+    ActivityType: 'Avgang', Advertised: true, Canceled: false, Deleted: false, AdvertisedTimeAtLocation: new Date(now + 20 * M).toISOString() }];
+  const group = (t, asOf) => ({ [`board-${g}`]: encodeRows(rows, { v: 1, t, kind: `board-${g}`, ...asOf }), [`day-${g}`]: encodeRows(rows, { v: 1, t, kind: `day-${g}`, ...asOf }),
+    [`card-${c}`]: encodeRows(rows, { v: 1, t, kind: `card-${c}`, ...asOf }) });
+  const add = (t, asOf) => ({ 'taps-add': { v: 1, t, kind: 'taps-add', since: t - 16 * M, b: 0, d: [], r: [], ...asOf } });
+  // -> the answer's time for a board, a station's day and a train's card
+  const times = async (files) => {
+    const tap = filesTapAsker(async kind => files[kind] ?? null, () => now);
+    setTapAsker(tap);
+    const board = await fetchBoard('Cst', 'Avgang', now, 4), dayRows = await fetchStationDay('Cst', 'Avgang', now);
+    const card = await tap('route', { by: 'number', value: '501', date: day });
+    return board.length === 1 && dayRows.length === 1 && card.TrainAnnouncement.length === 1 ? [board.asOf, dayRows.asOf, card.asOf] : [];
+  };
+  const same = (list, t) => list.length === 3 && list.every(x => x === t);
+  const stuckAt = now - 25 * M;
+  const stuck = await times({ ...group(now - 3 * M, { asOf: stuckAt }), ...add(now - 20000, { asOf: stuckAt }) });
+  ok(same(stuck, stuckAt), `the timetable stuck for 25 minutes, the files made 20 s ago: a board, a station's day and a card give the time it was last good, not the file's (${stuck.map(x => Math.round((now - x) / 1000)).join(' / ')} s ago)`);
+  const older = await times({ ...group(now - 3 * M), ...add(now - 20000) });
+  ok(same(older, now - 20000), `files without the field (an older fetcher): the newest file's own time, as before (${older.map(x => Math.round((now - x) / 1000)).join(' / ')} s ago)`);
+  const well = await times({ ...group(now - 3 * M, { asOf: now - 3 * M }), ...add(now - 20000, { asOf: now - 20000 }) });
+  ok(same(well, now - 20000), `the timetable up to date (the field is the file's time): as before (${well.map(x => Math.round((now - x) / 1000)).join(' / ')} s ago)`);
+  const noAdd = await times(group(now - 3 * M, { asOf: stuckAt })), noAddOld = await times(group(now - 3 * M));
+  ok(same(noAdd, stuckAt) && same(noAddOld, now - 3 * M), `no changes file: the group file's field, and without it the group file's time (${noAdd.map(x => Math.round((now - x) / 60000)).join(' / ')} and ${noAddOld.map(x => Math.round((now - x) / 60000)).join(' / ')} min ago)`);
+  const odd = await times({ ...group(now - 3 * M), ...add(now - 20000, { asOf: now + 5 * M }) });
+  ok(same(odd, now - 20000), 'a field later than the file\'s own time is not believed: the file\'s time');
+  const msg = at => filesTapAsker(async kind => (kind === 'messages' ? { v: 1, kind: 'messages', t: now - 30000, at, messages: [['Cst', 'Hissen är avstängd', null, null, 'Normal']] } : null), () => now)('messages', { sig: 'Cst' });
+  const m1 = await msg(now - 40 * M), m2 = await msg(null);
+  ok(m1.asOf === now - 40 * M && m1.TrainStationMessage.length === 1 && m2.asOf === now - 30000, `station messages: the time Trafikverket last answered them (40 min ago), not the file's; never answered: the file's time`);
+}
+// ... and with the fetcher's own timetable (fetcher/timetable.mjs), tap files (fetcher/tap-round.mjs) and shelf, against
+// a pretend Trafikverket on the pretend clock: the days load, the changes are answered (asked every 10 s: the pretend
+// answers give no stream address), then the changes get no answer for 12 minutes while the tap files go on being made.
+{
+  const realFetch = globalThis.fetch;
+  const res = {};
+  let changesOk = true, tt = null;
+  await fast(async (sleep) => {
+    const M = 60000, day = swedishDay(Date.now());
+    const row = { OperationalTrainNumber: '501', AdvertisedTrainIdent: '501', ScheduledDepartureDateTime: `${day}T00:00:00.000+01:00`, LocationSignature: 'Cst', ActivityType: 'Avgang',
+      Advertised: true, AdvertisedTimeAtLocation: new Date(Date.now() + 40 * M).toISOString(), ModifiedTime: new Date(Date.now() - M).toISOString() };
+    globalThis.fetch = async (url, opts = {}) => {
+      const body = String(opts.body ?? '');
+      if (body.includes('changeid=') && !changesOk) throw new Error('pretend: no answer to the changes');
+      // (a day's load gets the one train; the changes, the messages and the deleted stops nothing)
+      return { ok: true, status: 200, headers: { get: () => null },
+        json: async () => ({ RESPONSE: { RESULT: [{ TrainAnnouncement: body.includes('name="ScheduledDepartureDateTime"') ? [row] : [], INFO: { LASTCHANGEID: '7' } }] } }) };
+    };
+    try {
+      tt = createTimetable({ log: () => {} });
+      const shelf = createShelf(), round = createTapRound({ timetable: tt, shelf, breather: async () => {} });
+      const fileOf = kind => { const n = shelf.names()[kind]; return n ? JSON.parse(shelf.get(n).json) : null; };
+      setTapAsker(filesTapAsker(async kind => fileOf(kind), () => Date.now()));
+      await sleep(2 * M);                       // the days loaded (a question a second), the changes answered
+      await round.tick();
+      const t1 = Date.now(), b1 = await fetchBoard('Cst', 'Avgang', t1, 4);
+      res.fresh = tt.ready() && b1.length === 1 && b1.asOf === t1 && fileOf('taps-add')?.asOf === t1 && tt.stats().goodAgo <= 15;
+      res.every = shelf.all().length > 90 && shelf.all().every(([, f]) => { const j = JSON.parse(f.json); return j.asOf === j.t; });
+      changesOk = false;                        // Trafikverket's changes stop answering; everything else goes on
+      const from = Date.now();
+      await sleep(12 * M);
+      await round.tick();
+      const t2 = Date.now(), b2 = await fetchBoard('Cst', 'Avgang', t2, 4), a2 = fileOf('taps-add');
+      res.stuck = b2.length === 1 && a2.t === t2 && b2.asOf <= from && b2.asOf > from - 15000 && fileOf(`board-${groupOf('Cst')}`).t <= t2;
+      res.ago = Math.round((t2 - b2.asOf) / 1000); res.goodAgo = tt.stats().goodAgo;
+      changesOk = true;                         // answered again (the next try at most a minute later)
+      await sleep(90000);
+      await round.tick();
+      const t3 = Date.now(), b3 = await fetchBoard('Cst', 'Avgang', t3, 4);
+      res.back = b3.length === 1 && b3.asOf === t3 && tt.stats().goodAgo <= 60;
+    } finally { tt?.stop(); globalThis.fetch = realFetch; }
+  });
+  ok(res.fresh && res.every, `the fetcher's tap files while Trafikverket answers: every file's asOf is its own time, the board's time is now (${res.fresh}, ${res.every})`);
+  ok(res.stuck && res.goodAgo >= 715 && res.goodAgo <= 740, `Trafikverket's timetable changes unanswered for 12 minutes, the tap files still made: the board says as of ${res.ago} s ago, the fetcher's status ${res.goodAgo} s`);
+  ok(res.back, 'the changes answered again: the board\'s time is now again');
 }
 // 8. the text protector.
 ok(esc(`<b>"Sto'ck" & co</b>`) === '&lt;b&gt;&quot;Sto&#39;ck&quot; &amp; co&lt;/b&gt;', 'station names and ids are shown as typed (& < > " \')');
