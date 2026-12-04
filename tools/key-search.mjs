@@ -1,6 +1,6 @@
 // Searches for our secrets and fails if one is found (public-plan step 3: "a search of the built page finds no key";
 // plan to beta phase B, 2026-11-17: the search covers every secret and can't be skipped by mistake).
-// The secrets: the Trafikverket key and the passwords, read from the settings files on this computer (SECRETS below,
+// The secrets: the Trafikverket key and the passwords, read from the settings files on this computer (settingsFiles below,
 // or SECRET_FILES=<file>;<file> to name others). Every value in them counts as a secret unless its name is on the
 // short list NOT_SECRET below (since 2026-12-05, v1 review r7-7: until then only names saying key, password, secret
 // or token counted, so a key named, say, TRAFIKLAB_SWEDEN3_RT was never searched for). Nothing found to search for
@@ -9,17 +9,22 @@
 //      node tools/key-search.mjs --git      the files git tracks, as they are now on disk (tools/check.mjs)
 //      node tools/key-search.mjs --staged   what is about to be committed (the pre-commit hook)
 // Exit code 0: none found; 1: found; 2: nothing to search for, or the folder is missing (also a failure).
+// Its rule can also be imported (since 2026-12-05; docs/kit/push.mjs and tools/build-public.mjs do, so there is one
+// list of names and one way to read a settings file): NOT_SECRET, isSecretName, settingsIn, settingsFiles,
+// projectSettingsFiles. Imported, nothing is read, searched or ended: the search runs only when this file is the
+// script node was started with.
 import { readFileSync, readdirSync, statSync, existsSync } from 'node:fs';
-import { join } from 'node:path';
+import { join, basename } from 'node:path';
 import { execFileSync } from 'node:child_process';
 
 // The project's .env, then the settings files kept beside the project folder (D:/dev here; one level up from any
 // working folder of the project, so second working folders find them too).
 // Also every other settings file Vite reads in the project folder (.env.local, .env.production, ...: a key put there
 // was never searched for), not the examples git holds (.env.example).
-const SECRETS = [...new Set(['.env', ...readdirSync('.').filter(n => /^\.env\../.test(n) && !/\.example$/.test(n) && statSync(n).isFile()).sort(),
-  '../sparat-site.env', '../sparat-fetcher.env', '../sparat-monitor.env'])];
-const files = process.env.SECRET_FILES ? process.env.SECRET_FILES.split(';').filter(Boolean) : SECRETS;
+// (Named from the folder node runs in, the project's: every caller starts there. projectSettingsFiles: the ones
+// Vite may read into a build.)
+export const projectSettingsFiles = () => ['.env', ...readdirSync('.').filter(n => /^\.env\../.test(n) && !/\.example$/.test(n) && statSync(n).isFile()).sort()];
+export const settingsFiles = () => [...new Set([...projectSettingsFiles(), '../sparat-site.env', '../sparat-fetcher.env', '../sparat-monitor.env'])];
 
 // The names that are NOT secrets, each one read in the code for what it holds: addresses the public page is built
 // with or anyone may know (the site's, the files', the map's, the counter's; one.com's and the mail server's names),
@@ -28,21 +33,34 @@ const files = process.env.SECRET_FILES ? process.env.SECRET_FILES.split(';').fil
 // a new harmless setting whose value stands in the code stops the search, by name, until it is added here.
 // Not on it, on purpose: MONITOR_PING_URL (who knows that address can silence the outside warning), LINUX_HOST and
 // the mail addresses (private, not for the public code).
-const NOT_SECRET = new Set(['VITE_DATA_URL', 'VITE_MAP_URL', 'VITE_COUNT_URL', 'SITE_URL', 'SITE_DIR',
+export const NOT_SECRET = new Set(['VITE_DATA_URL', 'VITE_MAP_URL', 'VITE_COUNT_URL', 'SITE_URL', 'SITE_DIR',
   'SFTP_HOST', 'SFTP_PORT', 'SFTP_HOSTKEY', 'SFTP_DIR', 'MAIL_HOST', 'MAIL_PORT', 'MAIL_SECURE',
   'MONITOR_DATA_URL', 'MONITOR_DAY_DIR', 'MONITOR_PORT', 'MONITOR_FETCHER', 'MONITOR_SUMMARY_AT']);
+export const isSecretName = name => !NOT_SECRET.has(String(name).toUpperCase());
+// Every setting in a settings file's text, in order: [name, value], the value without its quotes.
+export function settingsIn(text) {
+  const out = [];
+  for (const line of String(text).split(/\r?\n/)) {
+    const m = /^\s*(?:export\s+)?([A-Za-z_][\w]*)\s*=\s*(.*)$/.exec(line);
+    if (m) out.push([m[1], m[2].trim().replace(/^['"]|['"]$/g, '')]);
+  }
+  return out;
+}
 
+// The search itself: only when this file is the script that was started (the commit hook, check.mjs,
+// build-public.mjs, apk.mjs and pack-linux.mjs all start it as `node <path>/key-search.mjs ...`), not when it is
+// imported. Told by the started script's file name, as tools/save-routes.mjs does: a wrong guess must never be a
+// search that quietly did not run, and no importer is named key-search.mjs.
+if (basename(process.argv[1] ?? '').toLowerCase() === 'key-search.mjs') {
+const files = process.env.SECRET_FILES ? process.env.SECRET_FILES.split(';').filter(Boolean) : settingsFiles();
 const secrets = [];   // [what, value]
 const left = new Set();   // the names left out, said in the first line
 for (const f of files) {
   if (!existsSync(f)) continue;
-  for (const line of readFileSync(f, 'utf8').split(/\r?\n/)) {
-    const m = /^\s*(?:export\s+)?([A-Za-z_][\w]*)\s*=\s*(.*)$/.exec(line);
-    if (!m) continue;
-    if (NOT_SECRET.has(m[1].toUpperCase())) { left.add(m[1]); continue; }
-    const v = m[2].trim().replace(/^['"]|['"]$/g, '');
+  for (const [name, v] of settingsIn(readFileSync(f, 'utf8'))) {
+    if (!isSecretName(name)) { left.add(name); continue; }
     // (a value under 6 characters would be found everywhere: left out, as before)
-    if (v.length >= 6 && !secrets.some(([, x]) => x === v)) secrets.push([`${m[1]} (${f})`, v]);
+    if (v.length >= 6 && !secrets.some(([, x]) => x === v)) secrets.push([`${name} (${f})`, v]);
   }
 }
 // Every kind of secret this computer holds must be known before "none found" means anything (Codex's review,
@@ -92,3 +110,4 @@ if (mode === '--git' || mode === '--staged') {
 console.log(found.length ? `secret search FAILED: ${found.join(', ')}`
   : `secret search ok: none of ${secrets.length} secrets in ${count} files (${(bytes / 1e6).toFixed(1)} MB), ${where}`);
 process.exit(found.length ? 1 : 0);
+}
