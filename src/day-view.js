@@ -59,15 +59,17 @@ const FRESH_MS = 8 * 60000;           // ... for this long after its end (the fe
 const AHEAD_S = 25;                   // a play fetches the slots it reaches within this many seconds
 const TRAIL_MS = 200;                 // the picked train's line worked out again at most this often
 // Trails (Max, 2026-11-28: "Give all moving trains a little trail that fades out after a while"; "this has to be tuned,
-// and should look good at all speeds"): as long as the speed chosen plays in TAIL_WATCH_S seconds of watching, at least
-// TAIL_MIN_MS and at most TAIL_MAX_MS of the trains' time (×1, ×10: 2 min; ×60: 4; ×180: 12; ×600: 40). A train that went
-// less than TAIL_MIN_M in it gets none (standing).
-// They fade with time (Max, 2026-11-29: "Rewind trails should fade with time. Now they seem to stay when stopped"): never
-// longer than what has played since the last jump (a scrub, a seek: they grow from nothing), and paused they draw back
-// into their trains in TAIL_FADE_MS of watching.
+// and should look good at all speeds"): the same at every speed, the train's last TAIL_MAX_MS of way, which is what
+// ×600 showed (Max, 2026-12-04: "They differ in length depending on rewind speed. They should all look like the trails
+// at 600, independant of rewind speed."; until then as long as the speed chosen played in TAIL_WATCH_S seconds of
+// watching, 2 to 40 minutes of the trains' time: ×1, ×10: 2 min; ×60: 4; ×180: 12; ×600: 40, and never longer than the
+// trains' time played, so ×1 showed next to nothing). A train that went less than TAIL_MIN_M in it gets none (standing).
+// They grow and fade with the time watched, not with the trains' time (Max, 2026-11-29: "Rewind trails should fade with
+// time. Now they seem to stay when stopped"): after a jump (a scrub, a seek) they grow from nothing to their whole
+// length in TAIL_WATCH_S seconds of play, at every speed as ×600 always did, and paused they draw back into their
+// trains in TAIL_FADE_MS of watching. Their way lies in the files before the moment's: need() asks for those too.
 const TAIL_WATCH_S = 4;
 const TAIL_FADE_MS = 4000;
-const TAIL_MIN_MS = 2 * 60000;
 const TAIL_MAX_MS = 40 * 60000;
 const TAIL_MIN_M = 50;
 
@@ -76,7 +78,8 @@ export function createDayView({ history, overview = async () => null, stationNam
   let day = null;                     // src/day-trains.js, made at the first open (the rail network is there by then)
   let shown = false, T = null, rate = 0, speed = FIRST_SPEED, lastTs = null, waiting = false, timer = null;
   let readyFns = [];   // (whenReady: waiting for the moment's file)
-  // the trails' length: the trains' time played since the last jump (ms), and, paused, the length then and when
+  // the trails' length (ms of the trains' time): grown by the play watched since the last jump, and, paused, the length
+  // then and when
   let played = 0, stillFrom = null, stillLen = 0;
   const slots = new Map();            // slot -> { state: 'loading' | 'ok' | 'gap', n, c: { ontime, some, late, unknown }, at }
   let sum = null, sumFirst = null, sumAt = 0;   // the day's overview: slot -> { n, c } (null: none yet), its first slot, made when
@@ -199,6 +202,8 @@ export function createDayView({ history, overview = async () => null, stationNam
     for (let k = ahead; k >= s - 1; k--) want(k, true);
     // (nearest first: the slot itself ends up at the front)
     want(s, true);
+    // (the trails reach TAIL_MAX_MS back at every speed, 2026-12-04: the files their way is in, after the moment's own)
+    if (settings.dayTrails) for (let k = s - 2; k >= historySlot(at - TAIL_MAX_MS); k--) want(k);
   }
   const ready = at => { const st = slots.get(historySlot(at))?.state; return st === 'ok' || st === 'gap'; };
   // Each second while open: the overview's newest; with none, the whole day as before.
@@ -290,7 +295,7 @@ export function createDayView({ history, overview = async () => null, stationNam
     const next = T + dt * rate;
     if (next >= upTo() - 1000) { live(); return true; }
     if (historySlot(next) !== historySlot(T)) need(next);
-    played = Math.min(TAIL_MAX_MS, played + (next - T));
+    played = Math.min(TAIL_MAX_MS, played + dt * TAIL_MAX_MS / (TAIL_WATCH_S * 1000));   // (by the time watched: at ×600 the trains' time played, as before)
     T = next;
     // (the handle, the clock and the thin line with the trains, 10 times a second: once a second the clock jumped 10
     // minutes at a time at ×600, out of step with the trains; found 2026-11-30)
@@ -300,10 +305,10 @@ export function createDayView({ history, overview = async () => null, stationNam
   const DRAW_PLAYING_MS = 100;
   let drawnAt = 0;
 
-  // The trails' length now (ms of the trains' time): the speed's, up to what has played since the last jump; paused, it
-  // draws back to nothing in TAIL_FADE_MS of watching.
+  // The trails' length now (ms of the trains' time): what has grown since the last jump, the same at every speed; paused,
+  // it draws back to nothing in TAIL_FADE_MS of watching.
   function tailMs() {
-    const full = Math.min(played, Math.max(TAIL_MIN_MS, Math.min(TAIL_MAX_MS, SPEEDS[speed] * TAIL_WATCH_S * 1000)));
+    const full = played;
     if (rate) { stillFrom = null; return full; }
     const t = performance.now();
     if (stillFrom === null) { stillFrom = t; stillLen = full; }
@@ -504,7 +509,8 @@ export function createDayView({ history, overview = async () => null, stationNam
   grabEl.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toCompact(!compact); } });
   speedEl.addEventListener('input', () => setSpeed(Number(speedEl.value)));
   liveBtn.addEventListener('click', (e) => { e.stopPropagation(); live(); });
-  trailsBtn.addEventListener('click', (e) => { e.stopPropagation(); setSetting('dayTrails', !settings.dayTrails); draw(); });
+  // (turned on at an earlier moment: the files the trails' way is in, need())
+  trailsBtn.addEventListener('click', (e) => { e.stopPropagation(); setSetting('dayTrails', !settings.dayTrails); if (T !== null) need(T); draw(); });
   el.querySelector('.day-x').addEventListener('click', (e) => { e.stopPropagation(); close(); });
   // (the ribbon is over the map: its touches are its own)
   for (const type of ['pointerdown', 'wheel', 'touchstart']) el.addEventListener(type, e => e.stopPropagation(), { passive: true });

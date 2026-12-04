@@ -115,6 +115,43 @@ const lateFilter = async (p) => {
   await dayShut(p); await openFromMenu(p, 'filter'); await sleep(800);
   await p.evaluate(() => document.querySelector('#sheet .lg-p.t-late, #sheet .lg-p.t-some')?.click()); await sleep(600); await toRest(p);
 };
+// Rewind's trails at each speed (Max, 2026-12-04: "They should all look like the trails at 600, independant of rewind
+// speed"). setup: Rewind paused at a busy moment (the latest 17:00, Swedish time, at least two hours before the live
+// end: the same moment for every speed and for a before and an after made the same night), Mälardalen far enough out
+// to hold a 40-minute trail, the trails on, the speed set. act: play, 6 s watched; what it says: the trails then, how
+// long (their middle one's and the longest's length along the line), and the page's own frames in those 6 s.
+const trailsSetup = async (p, speed) => {
+  await dayOpen(p);
+  await p.evaluate(() => {
+    const v = window.__day, s = v.state(), clock = t => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Stockholm', hour: '2-digit', minute: '2-digit' }).format(t);
+    if (s.rate) v.play();   // (the speed before it still playing: paused)
+    v.expand();
+    let at = Math.floor((s.edge - 2 * 3600000) / 900000) * 900000;
+    while (at > s.start + 3600000 && clock(at) !== '17:00') at -= 900000;
+    v.seek(at > s.start + 3600000 ? at : s.edge - 2 * 3600000);
+    window.__map.jumpTo({ center: [17.7, 59.4], zoom: 8, pitch: 0, bearing: 0 });
+  });
+  await until(p, () => !window.__day.state().waiting, 15000);
+  if (await p.evaluate(() => document.querySelector('#day .day-trails').getAttribute('aria-pressed') !== 'true')) await fingerTap(p, '#day .day-trails');
+  await speedTo(p, speed);
+  await sleep(2500);
+};
+const trailsWatch = async (p) => {
+  await playClick(p);
+  p.__said = await p.evaluate(() => new Promise((done) => {
+    const ts = [], t0 = performance.now();
+    const km = (line) => { let m = 0; for (let i = 1; i < line.length; i++) m += Math.hypot((line[i][0] - line[i - 1][0]) * Math.cos(line[i][1] * Math.PI / 180), line[i][1] - line[i - 1][1]) * 111.195; return m; };
+    const frame = (t) => {
+      ts.push(t);
+      if (t - t0 < 6000) { requestAnimationFrame(frame); return; }
+      const gaps = ts.slice(1).map((x, i) => x - ts[i]).sort((a, b) => a - b);
+      const lens = (window.__map.getSource('day-tails')?.serialize().data.features ?? []).map(f => km(f.geometry.coordinates)).sort((a, b) => a - b);
+      done(`after 6 s: ${lens.length} trails of ${(window.__day.tailMs() / 60000).toFixed(1)} min, the middle one ${(lens[lens.length >> 1] ?? 0).toFixed(1)} km, the longest ${(lens.at(-1) ?? 0).toFixed(1)} km; ` +
+        `the page drew ${gaps.length} frames (${(gaps.length / 6).toFixed(0)} a second), the middle one ${(gaps[gaps.length >> 1] ?? 0).toFixed(0)} ms, one in ten over ${(gaps[Math.floor(gaps.length * 0.9)] ?? 0).toFixed(0)} ms`);
+    };
+    requestAnimationFrame(frame);
+  }));
+};
 
 // The open train's trip goes on under its next internal number (VR 2021 at Nässjö, 23001 -> 23002, 2026-11-28): the card
 // follows it and its line stays (src/route-overlay.js handover). setup: the card open, the new number's first report in
@@ -169,7 +206,9 @@ const failing = (p, what, cut) => p.evaluate((what, cut) => window.__tv[what](as
 const openKey = (p, key) => p.evaluate(key => window.__stack.open(key, { fromMap: true }), key);
 
 // name, setup (to the moment before), act (the move filmed), ms (how long after it), live (only with --live), files
-// (only with --files), handover (only on the number change's replay), frames (most kept, 40 if not given)
+// (only with --files), handover (only on the number change's replay), frames (most kept, 40 if not given), spread (a
+// long move: that many frames evenly from all that were painted, each with its time after the move's start, not the
+// first ones numbered), whole (a computer's whole screen in each frame, not the sheet's corner). An act may leave a line in page.__said: written under the scene's name and beside its file.
 const SCENES = [
   { name: 'train number change', only: '-handover', frames: 150, setup: handoverSetup, act: handoverAct, ms: 2500 },
   // (the way ahead not known, TODO 77: VR 2021 at 09:17 with Skövde taken out; the line dashed straight to Alingsås, the
@@ -399,6 +438,11 @@ const SCENES = [
   { name: 'rewind trails pause', files: true, setup: async (p) => { await dayBack(p); await p.evaluate(() => { window.__map.jumpTo({ zoom: 10 }); }); await speedTo(p, 3);
     if (await p.evaluate(() => document.querySelector('#day .day-trails').getAttribute('aria-pressed') !== 'true')) await fingerTap(p, '#day .day-trails');
     await playClick(p); await sleep(2500); }, act: p => playClick(p), ms: 4800, frames: 60 },
+  // (the trails at each of the five speeds, 6 s of play from the same moment: the same length and fade at every speed,
+  // grown in the first 4 s; Max, 2026-12-04. spread: 12 frames evenly over the 6 s, each with its time; whole: a
+  // computer's whole screen)
+  ...[1, 10, 60, 180, 600].map((x, i) => ({ name: `rewind trails at each speed ×${x}`, files: true, spread: true, whole: true, frames: 12,
+    setup: p => trailsSetup(p, i), act: trailsWatch, ms: 0 })),
   { name: 'rewind close', files: true, setup: async (p) => { await dayBack(p); }, act: p => fingerTap(p, '#day .day-x'), ms: 1200 },
   // ---- last, in Swedish (inSwedish loads the page again): the ride page, then the scenes that take the page's saved
   // answers away, so nothing may come after them. ----
@@ -435,6 +479,7 @@ try {
       if (sc.wide && size !== 'pc') continue;   // (a computer's only)
       if ((sc.only ?? null) !== FIXTURE) continue;   // (a fixture's scenes: only on it, and only they there)
       await sc.setup(page);
+      page.__said = null;
       await sleep(400);
       const frames = [];
       const on = async (f) => { frames.push({ t: f.metadata.timestamp, data: f.data }); await cdp.send('Page.screencastFrameAck', { sessionId: f.sessionId }).catch(() => {}); };
@@ -450,21 +495,25 @@ try {
       // (the frames up to the last one that differs, at most 40: the rest is the same still picture)
       let last = shown.length - 1;
       while (last > 0 && shown[last].data === shown[last - 1].data) last--;
-      const keep = shown.slice(0, Math.min(last + 2, sc.frames ?? 40));
+      const most = sc.frames ?? 40;
+      const keep = sc.spread && shown.length > most ? Array.from({ length: most }, (_, i) => shown[Math.round(i * (shown.length - 1) / (most - 1))]) : shown.slice(0, Math.min(last + 2, most));
+      const said = page.__said ? String(page.__said).replace(/[<&]/g, '') : '';
       const part = size === 'phone' && PART ? PART : null;
-      const cols = size === 'pc' ? 4 : part ? 3 : 6, cw = size === 'pc' ? 460 : part ? 520 : 260, full = Math.round(cw * view.height / view.width);
-      const ch = size === 'pc' ? 300 : part ? Math.round(full * (part[1] - part[0])) : full, lift = part ? Math.round(full * part[0]) : 0;
+      const whole = size === 'pc' && sc.whole;   // (a computer's whole screen, three a row: a scene of the map, not of the sheet's corner)
+      const cols = whole ? 3 : size === 'pc' ? 4 : part ? 3 : 6, cw = whole ? 620 : size === 'pc' ? 460 : part ? 520 : 260, full = Math.round(cw * view.height / view.width);
+      const ch = whole ? full : size === 'pc' ? 300 : part ? Math.round(full * (part[1] - part[0])) : full, lift = part ? Math.round(full * part[0]) : 0;
       const html = `<body style="margin:0;padding:10px;background:#fff;font:600 15px 'Segoe UI',sans-serif;width:${cols * (cw + 6)}px">
         <div style="font:800 26px 'Segoe UI',sans-serif;margin-bottom:6px">${size === 'pc' ? 'Computer' : 'Phone'}: ${sc.name}</div>
-        <div style="color:#57606a;margin-bottom:8px">every painted frame, numbered (about 16 ms apart when the PC keeps up); ${args.includes('--live') ? 'live' : FILES ? "the fetcher's files" : REPLAY ? `replay ${REPLAY}` : 'replay 17 Nov 15:00'}${size === 'pc' ? '; the sheet\'s corner of the screen' : ''}</div>
-        <div style="display:grid;grid-template-columns:repeat(${cols},${cw}px);gap:6px">${keep.map((f, i) => `<div><div>${i + 1}</div><div style="width:${cw}px;height:${ch}px;overflow:hidden;border:2px solid #1b1f24;border-radius:4px"><img style="display:block;width:${size === 'pc' ? 920 : cw}px;margin-top:-${lift}px" src="data:image/jpeg;base64,${f.data}"></div></div>`).join('')}</div></body>`;
+        ${said ? `<div style="margin-bottom:6px">${said}</div>` : ''}
+        <div style="color:#57606a;margin-bottom:8px">${sc.spread ? `${keep.length} of the ${shown.length} painted frames, evenly spread, each with its time after the move's start` : 'every painted frame, numbered (about 16 ms apart when the PC keeps up)'}; ${args.includes('--live') ? 'live' : FILES ? "the fetcher's files" : REPLAY ? `replay ${REPLAY}` : 'replay 17 Nov 15:00'}${size === 'pc' && !whole ? '; the sheet\'s corner of the screen' : ''}</div>
+        <div style="display:grid;grid-template-columns:repeat(${cols},${cw}px);gap:6px">${keep.map((f, i) => `<div><div>${sc.spread ? `${Math.max(0, f.t - t0).toFixed(1)} s` : i + 1}</div><div style="width:${cw}px;height:${ch}px;overflow:hidden;border:2px solid #1b1f24;border-radius:4px"><img style="display:block;width:${size === 'pc' && !whole ? 920 : cw}px;margin-top:-${lift}px" src="data:image/jpeg;base64,${f.data}"></div></div>`).join('')}</div></body>`;
       const sheet = await browser.newPage();
       await sheet.setViewport({ width: cols * (cw + 6) + 20, height: 400 });
       await sheet.setContent(html);
       const file = `${OUT}/${size}${SLOW > 1 ? ` slow${SLOW}` : ''}${part ? ` part ${part.join('-')}` : ''} ${sc.name.replace(/[^\p{L}\p{N} →-]/gu, '')}.png`;
       await sheet.screenshot({ path: file, fullPage: true });
       await sheet.close();
-      made.push(`${file} (${keep.length} frames)`);
+      made.push(`${file} (${keep.length} frames)${said ? `: ${said}` : ''}`);
     }
     await page.close();
   }
