@@ -81,7 +81,7 @@ const inText = ms => {
 
 // The stops a passenger sees, one per station: arrival and departure at the same station merged (they can come in
 // either order when both have the same planned minute).
-function stopsOf(route) {
+export function stopsOf(route) {
   const stops = [];
   for (const s of route.stops.filter(x => x.advertised)) {
     const slot = s.activity === 'Avgang' ? 'dep' : 'arr';
@@ -93,9 +93,20 @@ function stopsOf(route) {
 }
 // The next stop and a stop's moment: src/next-stop.js (one rule for the card, its "i" page and the ride page).
 // Standing at stop s: arrived there, not left.
-const standing = s => Boolean(s?.arr?.actual && s.dep && !s.dep.actual);
+export const standing = s => Boolean(s?.arr?.actual && s.dep && !s.dep.actual);
+// When the train is (expected) at stop s, counting down to it: { at, kind } with kind 'actual', 'est'
+// (Trafikverket's expected time), 'guess' (planned plus the lateness now: Max, 2026-11-15, 1B) or 'planned'
+// (Debug → "With no expected time: Planned"). here: it stands there now, so: when it leaves.
+// (Also the ride page's rule, src/ride.js, with stopsOf and standing: the two pages cannot differ; v1 review r5-7.)
+export function whenAt(s, late, here) {
+  const x = here ? s.dep ?? s.arr : s.arr ?? s.dep;
+  if (x.actual) return { at: x.actual, kind: 'actual' };
+  if (x.estimated) return { at: x.estimated, kind: 'est' };
+  if (late > 0) return { at: x.planned + late * 60000, kind: 'guess' };
+  return { at: x.planned, kind: 'planned' };
+}
 // The lateness the route tells (a train not on the map): the last actual time against its plan.
-function routeLate(stops) {
+export function routeLate(stops) {
   for (let i = stops.length - 1; i >= 0; i--) {
     for (const x of [stops[i].dep, stops[i].arr]) {
       if (x?.actual && x.planned) return Math.round((x.actual - x.planned) / 60000);
@@ -310,17 +321,6 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
 
   // The minutes late now: as on the map while the train is on it, else from its route.
   const lateNow = stops => { const m = lateOf?.(openId); return m === undefined ? routeLate(stops) : m; };
-
-  // When the train is (expected) at stop s, counting down to it: { at, kind } with kind 'actual', 'est'
-  // (Trafikverket's expected time), 'guess' (planned plus the lateness now: Max, 2026-11-15, 1B) or 'planned'
-  // (Debug → "With no expected time: Planned"). here: it stands there now, so: when it leaves.
-  function whenAt(s, late, here) {
-    const x = here ? s.dep ?? s.arr : s.arr ?? s.dep;
-    if (x.actual) return { at: x.actual, kind: 'actual' };
-    if (x.estimated) return { at: x.estimated, kind: 'est' };
-    if (late > 0) return { at: x.planned + late * 60000, kind: 'guess' };
-    return { at: x.planned, kind: 'planned' };
-  }
 
   // The two tiles, the stop list and the trip line: everything that changes with the clock.
   function glance(stops, nextIdx) {

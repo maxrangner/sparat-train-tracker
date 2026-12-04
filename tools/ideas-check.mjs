@@ -9,7 +9,7 @@
 // idle, a touch ends it, off in Settings).
 // Not checkable here: a real phone's GPS, its share sheet, a charger, the Wake Lock, a real finger's hold.
 // Run: PAGE=http://localhost:5181/ node tools/ideas-check.mjs [--shots <folder>] [--theme light|dark]
-import { mkdirSync, existsSync } from 'node:fs';
+import { mkdirSync, existsSync, readFileSync } from 'node:fs';
 import { launch, CARD_HOUR, sleep, PAGE, PHONE } from './lib/browser.mjs';
 import { waitForMap, until, openTrainByNumber, openStationByName, toRest, setLevel, openChip } from './lib/screen.mjs';
 import { readPositions } from './lib/records.mjs';
@@ -487,6 +487,61 @@ try {
       await toRest(page);
     }
   }
+  // ---- 6b. The ride page's next stop, by the card's rules (v1 review r5-7, 2026-12-05) ----
+  // On made-up rows, the page's own rule (src/ride.js rideNext; train A → B → C, left A 12 min late): on the way to B
+  // the next stop is B; standing at B (arrived, not left) it is C ("Next stop: B" before); 12 min late with no expected
+  // time: the planned time plus 12, marked a guess, the card's "≈" ("0 min" at a time already past before); with an
+  // expected time: that, no mark; on time: the planned time; every stop cancelled: cancelled ("Arrived" before).
+  const made = await page.evaluate(async () => {
+    const { rideNext } = await import('/src/ride.js');
+    if (!rideNext) return { error: 'src/ride.js has no rideNext' };
+    const T = Date.parse('2026-11-17T16:00:00+01:00'), M = 60000;
+    const row = (station, activity, min, more = {}) => ({ station, activity, advertised: true, planned: T + min * M, estimated: null, actual: null, canceled: false, track: '', ...more });
+    const trip = (arrB = {}) => ({ stops: [row('A', 'Avgang', 0, { actual: T + 12 * M }), row('B', 'Ankomst', 10, arrB), row('B', 'Avgang', 12), row('C', 'Ankomst', 30, { track: '4' })] });
+    const every = fn => ({ stops: trip().stops.map(fn) });
+    const say = (x) => (x.state === 'next' ? `${x.station} +${(x.at - T) / M}${x.guess ? ' guess' : ''}${x.track ? ` track ${x.track}` : ''}` : x.state);
+    return { got: [rideNext(trip(), 0), rideNext(trip(), 12), rideNext(trip(), null), rideNext(trip({ estimated: T + 21 * M }), 12), rideNext(trip({ actual: T + 22 * M }), 12),
+      rideNext(every(r => ({ ...r, actual: null, canceled: true })), null), rideNext(every(r => ({ ...r, actual: r.planned })), 0)].map(say).join(' | ') };
+  }).catch(e => ({ error: String(e) }));
+  const madeWant = 'B +10 | B +22 guess | B +22 guess | B +21 | C +42 guess track 4 | cancelled | arrived';
+  ok(made.got === madeWant, `the ride page's rule on made-up stops (on time, 12 late, late by its route, expected time, standing at B, all cancelled, arrived): ${made.got ?? made.error}`);
+  // On the screen: a train of the replay standing at a station now (by the recording's saved routes: an arrival
+  // reported before the replay's clock, the same station's departure at least 20 s after it): its ride page names the
+  // stop after, not the station it stands at. (Only trips of one internal number, on the map now.)
+  const trips = new Map();
+  for (const line of readFileSync(`data/routes-${CARD_HOUR}.jsonl`, 'utf8').split('\n')) {
+    if (!line.includes('"Advertised":true')) continue;
+    const a = JSON.parse(line);
+    if (a.Deleted || !a.AdvertisedTrainIdent || !a.AdvertisedTimeAtLocation || !a.ScheduledDepartureDateTime) continue;
+    const k = `${a.AdvertisedTrainIdent}|${a.ScheduledDepartureDateTime.slice(0, 10)}`;
+    (trips.get(k) ?? trips.set(k, []).get(k)).push(a);
+  }
+  const onMap = new Map(await page.evaluate(() => window.__trains.reports().map(r => [`${r.number}|${r.date}`, r.id])));
+  const standers = () => page.evaluate(() => window.__now()).then((T) => {
+    const out = [];
+    for (const [k, rows] of trips) {
+      if (!onMap.has(k) || new Set(rows.map(a => a.OperationalTrainNumber)).size !== 1) continue;
+      rows.sort((x, y) => Date.parse(x.AdvertisedTimeAtLocation) - Date.parse(y.AdvertisedTimeAtLocation) || (x.ActivityType === 'Ankomst' ? -1 : 1));
+      const i = rows.findLastIndex(a => a.TimeAtLocation && Date.parse(a.TimeAtLocation) <= T), a = rows[i], d = rows[i + 1];
+      if (i < 0 || a.ActivityType !== 'Ankomst' || d?.ActivityType !== 'Avgang' || d.LocationSignature !== a.LocationSignature || d.Canceled) continue;
+      const after = rows.slice(i + 2).find(x => !x.Canceled && x.LocationSignature !== a.LocationSignature);
+      if (after && d.TimeAtLocation && Date.parse(d.TimeAtLocation) - T > 20000) out.push({ id: onMap.get(k), number: a.AdvertisedTrainIdent, at: a.LocationSignature, after: after.LocationSignature, leaves: Date.parse(d.TimeAtLocation) });
+    }
+    return out.sort((x, y) => y.leaves - x.leaves);   // (the one that stands longest first)
+  });
+  let stood = null, tried = 0;
+  for (const s of (await standers()).slice(0, 4)) {
+    tried++;
+    await page.evaluate(id => window.__stack.open(`ride:${id}`), s.id);
+    const up = await until(page, id => window.__stack.top() === `ride:${id}` && Boolean(document.querySelector(`.pg[data-key="ride:${id}"] .ride-next`)), 8000, s.id);
+    if (up) await sleep(1200);   // (the page draws itself each second)
+    const shown = await page.evaluate(id => { const el = document.querySelector(`.pg[data-key="ride:${id}"] .ride-next`); return { sig: el?.dataset.sig ?? null, text: el?.innerText.replace(/\n/g, ' ') ?? '', now: window.__now() }; }, s.id);
+    if (up && shown.now < s.leaves) { stood = { ...s, ...shown }; await shot(page, '13b-ride-standing'); }
+    await toRest(page);
+    if (stood) break;
+  }
+  if (stood) ok(stood.sig === stood.after, `${stood.number} standing at ${stood.at}: the ride page's next stop is ${stood.sig} (want ${stood.after}, the stop after): "${stood.text}"`);
+  else console.log(`     (no train standing at a station long enough now, ${tried} tried: the ride page of a standing train not seen on the screen)`);
   }
   await page.close();
 

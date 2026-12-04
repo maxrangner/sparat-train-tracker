@@ -16,12 +16,30 @@ import { icon } from './icons.js';
 import { minutesText } from './tag.js';
 import { lateClass } from './lateness.js';
 import { stateHtml } from './state.js';
-import { nextRow } from './next-stop.js';
+import { nextOf, momentOf, wholeCancelled } from './next-stop.js';
+import { stopsOf, standing, whenAt, routeLate } from './panel.js';
 
 const FEED_MS = 5000;           // a fix fed this often
 const KEEP_MS = 3 * 60 * 1000;  // fixes kept this long
 const LINE_KEEP_MS = 2 * 60 * 1000;   // the offer stays this long after the last fix that matched (a station with two trains)
 const ROUTE_MS = 60 * 1000;
+
+// What the ride page says of a route now (late: the train's minutes late on the map, null: not known), by the card's
+// own stops and rules (panel.js stopsOf, whenAt; next-stop.js), so the two pages cannot differ (v1 review r5-7,
+// 2026-12-05): { state: 'cancelled' } (every stop cancelled: "Arrived" before), { state: 'arrived' }, or
+// { state: 'next', station, at, guess, track }. Standing at a station (arrived, not left), the card names that station
+// ("At Lund C"); here the next stop is the first one after it ("Next stop: Lund C" while standing at Lund C before).
+// at: the card's whenAt; with no expected time on a late train the planned time plus the lateness, guess true, its
+// "≈" ("0 min" at a time already past before, while the card said "≈ 12 min").
+export function rideNext(route, late) {
+  const stops = stopsOf(route);
+  if (wholeCancelled(stops)) return { state: 'cancelled' };
+  let i = nextOf(stops);
+  if (i !== -1 && standing(stops[i])) i = stops.findIndex((s, j) => j > i && !momentOf(s).canceled);
+  if (i === -1) return { state: 'arrived' };
+  const s = stops[i], w = whenAt(s, late ?? routeLate(stops), false);
+  return { state: 'next', station: s.station, at: w.at, guess: w.kind === 'guess', track: (s.arr ?? s.dep).track || s.dep?.track || '' };
+}
 
 // deps: { map, stack, line, drawDelay, frame() -> the drawn trains [{ id, lon, lat, bearing, v (m/s), stale }],
 //   info(id) -> { number, operational, date } | null, stationName(sig), lateOf(id), follow(id), unfollow() }
@@ -99,17 +117,15 @@ export function createRide({ map, stack, line, drawDelay, frame, info, stationNa
     function draw() {
       if (!el) return;
       const late = lateOf(id), to = route?.to ? stationName(route.to) : null;
-      const stops = (route?.stops ?? []).filter(s => s.advertised);
-      const next = stops[nextRow(stops)];   // (the card's rule: a later stop with a time means this one is passed)
+      const next = route ? rideNext(route, late) : null;   // (the card's stops and rules: rideNext, above)
       let body;
       if (!route) body = stateHtml('loading', t('loadingRoute'));
-      else if (!next) body = stateHtml('empty', t('rideArrived'));
+      else if (next.state === 'cancelled') body = stateHtml('error', t('cancelled'));   // (as the card: never "Arrived")
+      else if (next.state === 'arrived') body = stateHtml('empty', t('rideArrived'));
       else {
-        const at = next.actual ?? next.estimated ?? next.planned, min = Math.max(0, Math.round((at - now()) / 60000));
-        const dep = stops.find(s => s.station === next.station && s.activity === 'Avgang');
-        const track = next.track || dep?.track || '';
-        body = `<div class="ride-next"><small>${esc(t('rideNextStop'))}</small><b>${esc(stationName(next.station))}</b>` +
-          `<span class="ride-min"><b>${min}</b> min</span><small>${esc(t('rideAt', hhmm(at)))}</small></div>` +
+        const { at, track } = next, min = Math.max(0, Math.round((at - now()) / 60000));
+        body = `<div class="ride-next" data-sig="${esc(next.station)}"><small>${esc(t('rideNextStop'))}</small><b>${esc(stationName(next.station))}</b>` +
+          `<span class="ride-min"><b>${next.guess ? '≈ ' : ''}${min}</b> min</span><small>${esc(t('rideAt', hhmm(at)))}</small></div>` +
           `<div class="tiles"><div class="tile t-${late === null || late === undefined ? 'unknown' : lateClass(late)}"><b>${late === null || late === undefined ? '–' : esc(minutesText(late))}</b><small>${esc(t('lateness'))}</small></div>` +
           `<div class="tile"><b>${esc(track || '–')}</b><small>${esc(t('track'))}</small></div></div>`;
       }

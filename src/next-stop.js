@@ -1,4 +1,5 @@
-// The next stop of a trip, one rule for the card (panel.js), its "i" page (train-info.js) and the ride page (ride.js).
+// The next stop of a trip, one rule for the card (panel.js), its "i" page (train-info.js) and the ride page (ride.js;
+// standing at a station it names the stop after: rideNext there).
 // A stop's moment: its departure, but its arrival where only the departure is cancelled (a train cut short ends there:
 // Trafikverket cancels the departure there, not the arrival; 35 such stops in the 17, 21 and 24 Nov routes, 1373 at
 // Malmö C on 17 Nov. It was taken for a cancelled stop: "Arrived" on the way there, the stop crossed out; the code review of 2026-11-28).
@@ -24,7 +25,8 @@ export function nextOf(stops) {
 // recordings, the review before version 1).
 export const wholeCancelled = stops => stops.length > 0 && stops.every(s => momentOf(s).canceled && !s.arr?.actual && !s.dep?.actual);
 
-// The same for a route's own rows (one per arrival or departure, as ride.js reads them): the index of the next row.
+// The same for a route's own rows (one per arrival or departure): the index of the next row. (ride.js read them so
+// until 2026-12-05: standing at a station, the next row was that station's own departure; it uses the card's stops now.)
 export function nextRow(rows) {
   let from = 0;
   for (let i = rows.length - 1; i >= 0; i--) if (rows[i].actual) { from = i; break; }
