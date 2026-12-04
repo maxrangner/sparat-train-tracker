@@ -248,7 +248,16 @@ add(check('monitor-check', depsOf('tools/monitor-check.mjs', 'monitor/main.mjs')
 // The viewer count (2026-11-23): the page's sending, the fetcher's counting, count/i.php on the portable PHP (data/php).
 add(check('viewers-check', [...depsOf('tools/viewers-check.mjs'), 'count/i.php', '.env'], plain(['tools/viewers-check.mjs'], { short: true })));
 // My trains: direct trains and changes from two whole-day boards, on the saved day of 17 Nov (offline, ~10 s; 2026-11-22).
-add(check('trips-check', [...depsOf('tools/trips-check.mjs'), 'data/measure/day-2026-11-17.json'], plain(['tools/trips-check.mjs'], { short: true })));
+// It also reads every code file under src/ (no look-behind anywhere: Safari 16.2-16.3 cannot read one), which the
+// imports don't show: named here, so a change in any of them runs it again (2026-12-05).
+add(check('trips-check', [...depsOf('tools/trips-check.mjs'), ...filesIn('src').filter(f => /\.m?js$/.test(f)), 'data/measure/day-2026-11-17.json'],
+  plain(['tools/trips-check.mjs'], { short: true })));
+// What the page keeps in the browser's storage (the settings, the stars, saved trips and pinned changes): stored text
+// of the wrong shape, a newer version's store, two tabs, a full storage, a phone with a wrong date (offline, Node only,
+// 49 cases in seconds; in the check since 2026-12-05). src/settings.js and src/favourites.js are named here: the tool
+// loads them by a path it builds (`../src/${file}`), which the imports don't show; today they are found only by way
+// of src/my-trains.js.
+add(check('store-check', depsOf('tools/store-check.mjs', 'src/settings.js', 'src/favourites.js'), plain(['tools/store-check.mjs'], { short: true })));
 // "You seem to be on 231": a phone riding recorded trains is offered the right one; standing, a car, poor fixes not (~5 s).
 add(check('seem-on-check', [...depsOf('tools/seem-on-check.mjs'), 'data/positions-2026-11-19T22-28-02-750Z.jsonl'], plain(['tools/seem-on-check.mjs'], { short: true })));
 // The shop window's tour: the fastest, a real meeting, when it starts (the rush of 17 Nov; ~20 s; 2026-11-22).
