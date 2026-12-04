@@ -1998,7 +1998,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   // live mark at the top; nothing else covers the map's top since the top bar went.
   let sheetH = Math.round(size.h * 0.12);
   const TOP = 48;
-  // On a phone (under 440 px wide; src/css/sheet.css) the card is a sheet at the bottom, at most 45 % high; wider, it hangs
+  // On a phone (under 600 px wide; src/css/sheet.css) the card is a sheet at the bottom, at most 45 % high; wider, it hangs
   // at the left under the search bar (Max, 2026-11-15: "on pc it should slide or expand from the top"), as tall as it
   // needs, so the free map is to its right.
   const narrow = () => !isWide();

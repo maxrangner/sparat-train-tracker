@@ -172,7 +172,7 @@ const SCENES = [
     act: async (p) => { if (p.__q) await fingerDrag(p, p.__q, { x: p.__q.x - 80, y: p.__q.y + 20 }); }, ms: 1600, frames: 60 },
   // (a phone's page at full: the only map is the strip at the top; one tap closes it, Max's question 2 of 2026-11-29)
   { name: 'page full map tap', setup: async (p) => { await openFromMenu(p, 'settings'); await p.evaluate(() => window.__stack.setLevel(2)); await sleep(900 * SLOW);
-    p.__q = await p.evaluate(() => { const top = document.getElementById('sheet').getBoundingClientRect().top, wide = innerWidth >= 440;
+    p.__q = await p.evaluate(() => { const top = document.getElementById('sheet').getBoundingClientRect().top, wide = innerWidth >= 600;
       for (let y = wide ? 300 : 8; y < (wide ? innerHeight - 60 : top - 6); y += 6) for (let x = wide ? 600 : 100; x < innerWidth - 80; x += 20) {
         if (document.elementFromPoint(x, y)?.tagName === 'CANVAS' && !window.__map.queryRenderedFeatures([[x - 30, Math.max(0, y - 30)], [x + 30, y + 30]]).some(f => /train|station/.test(f.layer.id) || f.layer.type === 'symbol')) return { x, y };
       }

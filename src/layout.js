@@ -1,13 +1,13 @@
-// What several parts of the page ask about where they run, answered in one place: a computer or a phone (440 px wide
-// and up is a computer: the sheet floats at the left, the stylesheet's @media (min-width: 440px) rules, src/css), the app or a
+// What several parts of the page ask about where they run, answered in one place: a computer or a phone (600 px wide
+// and up is a computer: the sheet floats at the left, the stylesheet's @media (min-width: 600px) rules, src/css), the app or a
 // browser, the phone's keyboard up, and the sheet's sizes (src/css/tokens.css :root --grab-h ...; src/stack.js, src/map.js and
 // src/main.js read them here rather than keeping copies).
 
 // ---------- a computer or a phone ----------
-// (CSS can't share a number in a media query: src/css's own @media rules say 440 px too)
-export const WIDE = typeof matchMedia === 'function' ? matchMedia('(min-width: 440px)') : null;
+// (CSS can't share a number in a media query: src/css's own @media rules say 600 px too)
+export const WIDE = typeof matchMedia === 'function' ? matchMedia('(min-width: 600px)') : null;
 export const isWide = () => Boolean(WIDE?.matches);
-// fn() when the screen crosses 440 px (a resized window, a turned tablet)
+// fn() when the screen crosses 600 px (a resized window, a turned tablet)
 export const onWideChange = (fn) => { WIDE?.addEventListener('change', fn); };
 
 // ---------- the app ----------

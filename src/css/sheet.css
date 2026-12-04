@@ -1,5 +1,5 @@
 /* The one sheet (src/stack.js): the handle (not at Home), the head (at Home the search and ☰; on a chip's card the
-   chips; on a page ‹ and its buttons), the pages; the start's chips (src/start-chips.js). A phone: at the bottom, pulled up it grows up. A computer (440 px and up): it hangs from the top left, 420 px
+   chips; on a page ‹ and its buttons), the pages; the start's chips (src/start-chips.js). A phone: at the bottom, pulled up it grows up. A computer (600 px and up): it hangs from the top left, 420 px
    wide, pulled down it grows down (src/stack.js turns the drag round). */
 @layer app {
   #sheet { position: fixed; z-index: 6; left: 0; right: 0; bottom: 0; box-sizing: border-box;
@@ -197,12 +197,12 @@
   /* (a phone only: a computer's menu window lies over the chips anyway (src/css/menu.css .over), and under the sheet's
      layer they took its shadow as they faded in, then lost it in one frame as the menu was gone; Max's PC, 2026-11-30:
      "Dismissing the menu has a short pop when a shadow cast on the pills under the search bar disappears") */
-  @media (max-width: 439px) { html.nav-closing #chips { z-index: 5; } }
+  @media (max-width: 599px) { html.nav-closing #chips { z-index: 5; } }
   /* (stepped aside: a page, the search or ☰'s menu open) */
   .chips-off #chips { opacity: 0; visibility: hidden; pointer-events: none; transition: transform calc(var(--t-glide) * var(--mk, 1)) var(--ez), top calc(var(--t-glide) * var(--mk, 1)) var(--ez), opacity .18s, visibility 0s .18s; }
 
   /* A computer */
-  @media (min-width: 440px) {
+  @media (min-width: 600px) {
     /* A page's title line (with ‹) stays at the top as the page scrolls, as the train card's head does; and a long list's
        "Fewer" (Statistik's companies, Filter's) stays in sight at the page's bottom while the list is open (2026-11-30,
        found with Max's notes of the train card's head and "Mindre") */

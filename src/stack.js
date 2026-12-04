@@ -1,6 +1,6 @@
 // The one sheet and its stack of pages (Max's pick A, "One sheet", 2026-11-22; the sketch:
 // docs/reviews/2026-11-22-ui/design/sketch/dir-a-sheet.js). One sheet never leaves the bottom of the screen (on a
-// computer, 440 px wide and up, it floats at the bottom left, 420 px wide). Everything opened is a page in it, on a
+// computer, 600 px wide and up, it floats at the bottom left, 420 px wide). Everything opened is a page in it, on a
 // stack: Home at the bottom, then a train, a station's board, a disruption, a company, Settings... Each page has a
 // key ('home', 'train:<id>', 'station:<sig>', 'dis:<id>', 'dislist', 'co:<brand>', 'kind:<k>', 'late', 'still',
 // 'pick:<ids>', 'page:settings', 'page:help', 'page:conn'). There is no back chip (Max, 2026-11-23: "Remove home
@@ -140,7 +140,7 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   // only one part is below ("Fler avgångar"), else "Mer" (Home: "There is more than störningar down there"); moreWord.
   fadeEl.innerHTML = `<button type="button" class="sh-more" tabindex="-1" aria-label="${esc(t('moreBelow'))}"><span class="sh-word"></span>${icon('chevronDown', 18)}</button>`;
   sheet.append(fadeEl);
-  // A computer (440 px wide and up): the handle's dash becomes a small arrow (Max, 2026-11-23: the dash is a phone
+  // A computer (600 px wide and up): the handle's dash becomes a small arrow (Max, 2026-11-23: the dash is a phone
   // thing): ⌃ at rest (a tap raises the sheet), ⌄ raised (a tap lowers it); src/css/sheet.css .sh-arrow. A phone keeps the dash.
   // With more below, the same word as the phone's sign beside it.
   // (the word and the arrow one pill, lit together under the mouse: Max, 2026-11-24 "v-pill background blocks 'mer'")

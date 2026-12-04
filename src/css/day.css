@@ -100,7 +100,7 @@
   /* (the picked train's own label: the bubble over it says it) */
   .day-past .sel-label { display: none; }
   /* (a phone with the bar open, at live too: its bubble is the label; src/day-view.js setMode) */
-  @media (max-width: 439px) { .day-open .sel-label { display: none; } }
+  @media (max-width: 599px) { .day-open .sel-label { display: none; } }
   .only-live { display: grid; gap: 12px; justify-items: start; padding: 6px 2px; }
   .only-live p { margin: 0; font-size: 16px; font-weight: 650; }
   .only-live-row { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -111,7 +111,7 @@
      sheet's head, src/stack.js counts it in the head): the card's pages and a chip's card open under it, the chips
      under the whole card (Max, 2026-11-27: "The rewind should always sit on top where it is when active, not pushed
      below saved etc"; and no shadow between the search box and it: it is the card's own) */
-  @media (min-width: 440px) {
+  @media (min-width: 600px) {
     #sheet #day { position: absolute; left: 0; right: 0; top: var(--head-h); bottom: auto; width: auto; z-index: auto;
       padding: 8px 0 4px; border-radius: 0; background: none; box-shadow: none; transition: opacity .18s; }
     .day-in #sheet .sh-head { height: calc(var(--head-h) + var(--day-in, 0px)); }
@@ -156,7 +156,7 @@
   .day-grab:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 6px; }
   .day-compact #chips { opacity: 0; visibility: hidden; pointer-events: none; }
   .day-compact #day { bottom: 0; padding: 12px calc(14px + env(safe-area-inset-right, 0px)) calc(14px + env(safe-area-inset-bottom, 0px)) calc(14px + env(safe-area-inset-left, 0px)); }
-  @media (max-width: 439px) {
+  @media (max-width: 599px) {
     /* (a phone at Home with Rewind open: the bar alone at the bottom, no search bar under it, src/day.js pad; the chips
        just above it) */
     .day-bare :is(#sheet, #sheet-grip) { visibility: hidden; }

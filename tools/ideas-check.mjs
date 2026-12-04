@@ -131,7 +131,7 @@ try {
   await setLevel(page, 1);
   await sleep(900);
   const sign = await page.evaluate(() => {
-    const sheet = document.getElementById('sheet'), edge = Math.min(innerHeight, sheet.getBoundingClientRect().bottom) - 4 - (innerWidth >= 440 ? sheet.querySelector('.sh-grab').offsetHeight : 0);
+    const sheet = document.getElementById('sheet'), edge = Math.min(innerHeight, sheet.getBoundingClientRect().bottom) - 4 - (innerWidth >= 600 ? sheet.querySelector('.sh-grab').offsetHeight : 0);
     const lab = document.querySelector('.pg[data-key="trip:Lu>Mc"] h4.lab');
     return { more: sheet.classList.contains('more-below'), word: document.querySelector('#sheet .sh-more .sh-word')?.textContent, labHidden: Boolean(lab) && lab.getBoundingClientRect().top >= edge };
   });
