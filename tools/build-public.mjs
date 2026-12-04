@@ -13,6 +13,7 @@
 // or the chats' preview readers that obey it could read nothing). Only the public build: the dev page and the app don't.
 import { spawnSync } from 'node:child_process';
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { isSecretName, settingsIn, projectSettingsFiles } from './key-search.mjs';
 
 const arg = name => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? null : process.argv[i + 1]; };
@@ -37,6 +38,19 @@ const OWN = { VITE_DATA_URL: data, VITE_MAP_URL: mapFile, VITE_COUNT_URL: countU
 const viteNames = new Set(['VITE_TRV_KEY', ...Object.keys(process.env),
   ...projectSettingsFiles().filter(f => existsSync(f)).flatMap(f => settingsIn(readFileSync(f, 'utf8')).map(([name]) => name))]
   .filter(n => n.startsWith('VITE_')));
+// The tracks and the stopping places are asked for by one name each and kept an hour by the web host
+// (tools/deploy.mjs HT_ROOT), so a visitor back within the hour after a release ran the new page on the old files
+// (2026-12-05, v1 review r7-8). The page now asks for them with ?v=<the first 10 characters of the file's SHA-256>
+// (src/main.js VITE_NET_V, src/station-list.js VITE_STOPS_V): a changed file has a new address, an unchanged one
+// keeps its address and its place in the visitor's cache. Set here only, in no settings file; the developer's page
+// and the app have none and ask as before.
+// The tracks file is made on this computer and is not in git (tools/rail-net.mjs), so a fresh folder has none: the
+// page would be built, pass, and show trains gliding in straight lines. The build stops instead.
+const NET = 'public/rail-net.json', STOPS = 'public/stop-places.json';
+if (!existsSync(NET)) { console.log(`build:public: ${NET} is not here (git does not hold it): make it first, node tools/rail-net.mjs, or copy it from the main folder. Nothing built.`); process.exit(2); }
+const hashOf = f => (existsSync(f) ? createHash('sha256').update(readFileSync(f)).digest('hex').slice(0, 10) : '');
+OWN.VITE_NET_V = hashOf(NET);
+OWN.VITE_STOPS_V = hashOf(STOPS);
 const emptied = [...viteNames].filter(n => isSecretName(n) && !(n in OWN)).sort();
 const env = { ...process.env, ...Object.fromEntries(emptied.map(n => [n, ''])), ...OWN };
 const build = spawnSync('npx', ['vite', 'build', '--outDir', 'dist-public', '--emptyOutDir', ...(base ? ['--base', base] : [])], { stdio: 'inherit', env, shell: true });
@@ -76,7 +90,7 @@ for (const note of stripped.notes) console.log(`${PAGE}: ${note}`);
 for (const m of html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) if (m[1].includes('/*')) console.log(`${PAGE}: a /* in a style block: not stripped (Vite's packing left it)`);
 writeFileSync(PAGE, html);
 console.log(`built dist-public/: data ${data}, map ${mapFile || 'OpenFreeMap'}${base ? `, in ${base}` : ''}, viewer count ${countUrl || 'off'}`
-  + `; emptied: ${emptied.join(', ')}; comments out of ${stripped.done} inline script${stripped.done === 1 ? '' : 's'}`);
+  + `; tracks ?v=${OWN.VITE_NET_V}, stopping places ?v=${OWN.VITE_STOPS_V || 'none'}; emptied: ${emptied.join(', ')}; comments out of ${stripped.done} inline script${stripped.done === 1 ? '' : 's'}`);
 // Every secret, and a search that can't run is a failure too (plan to beta phase B, 2026-11-17: exit 2 used to pass).
 const search = spawnSync('node', ['tools/key-search.mjs', 'dist-public'], { stdio: 'inherit' });
 process.exit(search.status === 0 ? 0 : 1);

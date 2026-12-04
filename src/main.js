@@ -107,7 +107,12 @@ translatePage();
 // trains gliding straight): again after 5, 15 and 30 s, then every minute. netReady (what the positions wait for)
 // settles at the first answer, or as nothing after 20 s (a slow line: the download goes on); netAny when it is in,
 // however late: the trains, the routes, the rail lines and an open card's line take it then.
-const netUrl = new URL('rail-net.json', location.href).href;
+// The public page asks for it with ?v=<a short hash of the file> (tools/build-public.mjs: VITE_NET_V; 2026-12-05,
+// v1 review r7-8): the web host lets a browser keep rail-net.json for an hour under its one name, so for an hour
+// after a release a returning visitor ran the new page on the old tracks. With the hash a changed file has a new
+// address. Without it (the developer's page, the app) the file is asked for as before.
+const netV = import.meta.env.VITE_NET_V;
+const netUrl = new URL(netV ? `rail-net.json?v=${netV}` : 'rail-net.json', location.href).href;
 const NET_RETRY_MS = [5000, 15000, 30000], NET_RETRY_LAST_MS = 60000, NET_WAIT_MS = 20000;
 let gotNet;
 const netAny = new Promise((r) => { gotNet = r; });
