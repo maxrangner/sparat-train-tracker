@@ -22,7 +22,7 @@ import { createServer } from 'node:net';
 import { RUSH_HOUR, CARD_HOUR, PAGE, launch } from './lib/browser.mjs';
 import { depsOf, filesIn, stampOf } from './lib/deps.mjs';
 import { capSelf, oneCheckAtATime } from './lib/cpu-cap.mjs';
-import { CHECKS, MARGINS, ALWAYS, FOLLOW_MIN, FOLLOW_ON, FOLLOW_FLIPS } from './check-limits.mjs';
+import { MARGINS, judge, FOLLOW_MIN, FOLLOW_ON, FOLLOW_FLIPS } from './check-limits.mjs';
 
 // The PC stays usable: one check at a time on this PC, the whole run at most 90 % of the CPU at below-normal priority
 // (Max, 2026-11-23; tools/lib/cpu-cap.mjs).
@@ -296,6 +296,7 @@ const replayJob = (name, run, order) => { if (!wanted(name, false, stamps[replay
 if (replaySkip) skipped.push([`replay (${recordings.length} ${MODE} recordings, routes, line follows)`, stamps[replayKey].when]);
 else for (const f of recordings) {
   const short = f.slice(10, 29), name = f.slice('positions-'.length, -'.jsonl'.length), mb = statSync(`data/${f}`).size / 1e6;
+  const tt = `data/${f.replace('positions-', 'timetable-')}`;
   add(replayJob(`replay ${short}`, async () => {
     const out = await tool(['tools/motion-check.mjs', `data/${f}`, '--json']);
     let r;
@@ -303,17 +304,16 @@ else for (const f of recordings) {
     r.extraTurnBacks = r.turnBacks - r.truthTurnBacks;
     const b = base.recordings[name];
     // Own baseline: the must-be-0 rules and the track limit, then each number against its own accepted value.
-    const bad = b
-      ? [...CHECKS.filter(([k, ok]) => ALWAYS.has(k) && !ok(r[k])),
-         ...Object.entries(MARGINS).filter(([k, [lim]]) => r[k] !== null && b[k] !== null && b[k] !== undefined && r[k] > lim(b[k]))
-           .map(([k, [lim, what]]) => [k, null, `${what}: ${r[k]}, accepted ${b[k]} (limit ${Number(lim(b[k]).toFixed(2))})`])]
-      : CHECKS.filter(([k, ok]) => !ok(r[k]));
+    // A number that came back empty fails as "no measurement" unless it is one named as allowed to be empty for this
+    // recording (tools/check-limits.mjs judge and MAY_BE_EMPTY; v1 review r9-7: an empty number was skipped here, so a
+    // replay that measured nothing passed).
+    const { bad, refuse } = judge(r, b, existsSync(tt));
     console.log(`${bad.length ? 'FAIL' : 'ok  '} ${f} (${r.minutes} min${r.routes ? `, ${r.routes} routes` : ''}${b ? ', own baseline' : ''}): ` +
       `frozen ${r.frozenPct} %, ${r.stopsPerMin} stops/min, 90 % within ${r.lag90S} s, through stops ${r.dwellThroughPct} %, track 99 % ${r.offTrack99M} m, ` +
       `grey ${r.greyPct} %, turn-backs ${r.turnBacks} (data ${r.truthTurnBacks}, unexplained ${r.unmatchedTurnBacks}), wrong way ${r.wrongWay}, past stop ${r.pastStop}, moved after standing ${r.movedAfterStanding}`);
     for (const [k, , why] of bad) console.log(`     ${why}${b ? '' : `: ${k} = ${r[k]}`}`);
     if (REBASE) {
-      if (CHECKS.filter(([k, ok]) => ALWAYS.has(k) && !ok(r[k])).length) { console.log('     not rebaselined: a must-be-0 rule or the track limit fails'); return false; }
+      if (refuse) { console.log('     not rebaselined: a must-be-0 rule or the track limit fails, or a number came back empty'); return false; }
       const now = Object.fromEntries(Object.keys(MARGINS).map(k => [k, r[k]]));
       console.log(b ? `     baseline: ${Object.keys(MARGINS).filter(k => b[k] !== now[k]).map(k => `${k} ${b[k]} -> ${now[k]}`).join(', ') || 'unchanged'}` : '     baseline: first numbers');
       base.recordings[name] = { ...now, when: new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm' }) };
@@ -321,13 +321,14 @@ else for (const f of recordings) {
     }
     return bad.length === 0;
   }, mb));
-  const tt = `data/${f.replace('positions-', 'timetable-')}`;
   if (existsSync(tt)) add(replayJob(`routes ${short}`, async () => {
     const out = await tool(['tools/path-check.mjs', tt, '--json']);
     try {
       const p = JSON.parse(lastLine(out.out));
-      console.log(`${p.straight ? 'FAIL' : 'ok  '} routes ${short}: ${p.straight} of ${p.pieces} pieces drawn straight (must be 0)`);
-      return !p.straight;
+      // (no piece looked at is no measurement, not "0 of 0, ok": the stations or the timetable's rows not read; r9-7)
+      const none = !(p.pieces > 0) || !Number.isFinite(p.straight);
+      console.log(`${p.straight || none ? 'FAIL' : 'ok  '} routes ${short}: ${p.straight} of ${p.pieces} pieces drawn straight (must be 0)${none ? ': no measurement, no piece of any route was looked at' : ''}`);
+      return !p.straight && !none;
     } catch { console.log(`FAIL routes ${f}: ${out.out.split('\n')[0]}`); return false; }
   }, 5));
   // (only with its timetable, as "routes": route-follow-check reads it, and a recording with positions only, the
