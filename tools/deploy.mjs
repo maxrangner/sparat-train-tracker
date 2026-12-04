@@ -13,6 +13,8 @@
 //   remove  undo: everything in the folder, the fetcher's data/ too; the address shows one.com's placeholder again.
 //           Stop the fetcher first (it writes into data/ on an open connection); its marker goes last, so a remove
 //           that stops halfway can be run again. Without --sub only with --yes <the site's address> (SITE_URL) typed out
+//   rules   only prints the rule texts (the .htaccess files) as JSON: no --env, no settings read, no connection
+//           (tools/deploy-rules-check.mjs reads them)
 // Options: only --env, --sub, --yes (`--sub dev` or `--sub=dev`); an unknown one or one without its value stops the
 // run before anything is read or sent.
 // --sub dev|dev-light (with page, list, remove, pause, resume): a test page in the site's folder dev/ (Max, 2026-11-24: the redesign at
@@ -58,30 +60,12 @@ const arg = n => opts[n];
 const SUBS = ['dev', 'dev-light'];   // test pages in a folder of the site (--sub); the site's own page never touches them
 // (dev-light: the lighter drawing tried beside /dev, Max 2026-12-01: "I don't want this to mess with the others")
 const SUB = arg('sub');
-if (!['tiles', 'page', 'all', 'mark', 'list', 'pause', 'resume', 'remove'].includes(what)) stop(`"${what ?? ''}" is not something it does`);
+if (!['tiles', 'page', 'all', 'mark', 'list', 'pause', 'resume', 'remove', 'rules'].includes(what)) stop(`"${what ?? ''}" is not something it does`);
 if (SUB !== undefined && (!SUBS.includes(SUB) || !['page', 'list', 'remove', 'pause', 'resume'].includes(what))) {
   stop(`--sub takes ${SUBS.join(', ')}, with page, list, remove, pause or resume`);
 }
 // --yes: only for remove without --sub (the whole real site), and there it must be typed (checked against SITE_URL below).
 if (arg('yes') !== undefined && (what !== 'remove' || SUB !== undefined)) stop('--yes goes only with remove without --sub');
-const envPath = arg('env');
-if (!envPath) stop('--env <settings file> is missing');
-let envText;
-try { envText = readFileSync(envPath, 'utf8'); } catch (e) { console.log(`deploy: can't read the settings file ${envPath}: ${e.message}`); process.exit(2); }
-const cfg = Object.fromEntries(envText.split(/\r?\n/).filter(l => /^[A-Z_]+=/.test(l))
-  .map(l => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1).trim()]));
-for (const k of ['SFTP_HOST', 'SFTP_USER', 'SFTP_PASS', 'SFTP_HOSTKEY', 'SITE_DIR', 'SITE_URL'])
-  if (!cfg[k]) { console.log(`${envPath} has no ${k}`); process.exit(2); }
-const SITE = cfg.SITE_DIR.replace(/\/$/, '');
-const URL_ = cfg.SITE_URL.replace(/\/$/, '');
-if (!/^\/webroots\/[0-9a-z]+$/.test(SITE)) { console.log(`SITE_DIR must be a one.com address folder like /webroots/4506cfb2 (got ${SITE})`); process.exit(2); }
-// remove without --sub deletes the whole site (page, data/, the map file, the count's days): only with its address typed.
-if (what === 'remove' && SUB === undefined && arg('yes')?.replace(/\/$/, '') !== URL_) {
-  console.log(`deploy: remove without --sub deletes EVERYTHING at ${URL_} (the page, data/, the map file, the count's days).`
-    + `${arg('yes') !== undefined ? ` --yes ${arg('yes')} is not that address.` : ''}\nIf that is meant, type:\n`
-    + `node tools/deploy.mjs remove --env ${envPath} --yes ${URL_}\n(only a test page: --sub dev or --sub dev-light instead)`);
-  process.exit(2);
-}
 const MARK = '.sparat-site';
 const DATA_MARK = '.sparat-data';   // the fetcher's folder marker (fetcher/upload.mjs MARK)
 const PAUSED_PAGE = 'paused.html';   // what every address answers while paused (pause)
@@ -91,6 +75,16 @@ const OURS = new Set(['data', 'api', 'tiles', 'count', MARK, PAUSED_PAGE, ...SUB
 // beside it are kept an hour. assets/: built names change with their content, so they are kept a year. map/, glyphs/,
 // fonts/: an hour. tiles/: the map file (a new map gets a new name) a week; pieces must reach the phone byte-exact
 // (no-gzip); any site may read it (the apps, later). Plain http goes to https.
+// Four safety headers on every answer, errors and redirects too ("always"), in the root's rules and in the paused
+// rules that replace them; the folders below inherit them (none sets one of the four itself). 2026-12-05, v1 review
+// r8-6: none was set. Https remembered a year, for this address only (no includeSubDomains, no preload: it is a
+// subdomain of the owner's other site); a file is only what its type says; another site gets the address's origin and
+// no more; the page can't be shown inside another site's frame. No Content-Security-Policy yet.
+// tools/deploy-rules-check.mjs holds them.
+const HT_SAFE = `Header always set Strict-Transport-Security "max-age=31536000"
+Header always set X-Content-Type-Options "nosniff"
+Header always set Referrer-Policy "strict-origin-when-cross-origin"
+Header always set X-Frame-Options "SAMEORIGIN"`;
 const HT_ROOT = `# Spårat's page (tools/deploy.mjs, public-plan step 7)
 Options -Indexes
 DirectoryIndex index.html
@@ -104,6 +98,7 @@ Require all denied
 <IfModule mod_headers.c>
 # Not listed by search engines (not announced, public-plan step 9); the chats' link previews may still read the page
 Header always set X-Robots-Tag "noindex, nofollow"
+${HT_SAFE}
 <FilesMatch "^(index\\.html)?$">
 Header set Cache-Control "no-cache"
 </FilesMatch>
@@ -153,6 +148,7 @@ Require all denied
 <IfModule mod_headers.c>
 Header always set Cache-Control "no-store"
 Header always set Retry-After "3600"
+${HT_SAFE}
 </IfModule>
 `;
 const PAUSED_HTML = `<!doctype html>
@@ -167,6 +163,32 @@ h1{font-size:28px;margin:0 0 12px}p{margin:4px 0}.en{color:#6b7090}
 // Search engines are kept off by noindex (HT_ROOT, the page's meta), not here: a chat's link preview reader that obeys
 // robots.txt must reach the page and its picture (2026-12-03). The heavy folders stay shut to every reader.
 const ROBOTS = '# Spårat is not announced yet (public-plan step 9): not listed (noindex).\nUser-agent: *\nDisallow: /data/\nDisallow: /tiles/\nDisallow: /count/\n';
+
+// rules: the rule texts as JSON, for tools/deploy-rules-check.mjs. It stops here: no settings read, nothing sent.
+if (what === 'rules') {
+  if (Object.keys(opts).length) stop('rules takes no options');
+  console.log(JSON.stringify({ root: HT_ROOT, paused: HT_PAUSED, hour: HT_HOUR, assets: HT_ASSETS, tiles: HT_TILES, count: HT_COUNT, days: HT_DAYS }));
+  process.exit(0);
+}
+// The settings (read only now, after the rule texts, so `rules` needs none; the options above were checked first).
+const envPath = arg('env');
+if (!envPath) stop('--env <settings file> is missing');
+let envText;
+try { envText = readFileSync(envPath, 'utf8'); } catch (e) { console.log(`deploy: can't read the settings file ${envPath}: ${e.message}`); process.exit(2); }
+const cfg = Object.fromEntries(envText.split(/\r?\n/).filter(l => /^[A-Z_]+=/.test(l))
+  .map(l => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1).trim()]));
+for (const k of ['SFTP_HOST', 'SFTP_USER', 'SFTP_PASS', 'SFTP_HOSTKEY', 'SITE_DIR', 'SITE_URL'])
+  if (!cfg[k]) { console.log(`${envPath} has no ${k}`); process.exit(2); }
+const SITE = cfg.SITE_DIR.replace(/\/$/, '');
+const URL_ = cfg.SITE_URL.replace(/\/$/, '');
+if (!/^\/webroots\/[0-9a-z]+$/.test(SITE)) { console.log(`SITE_DIR must be a one.com address folder like /webroots/4506cfb2 (got ${SITE})`); process.exit(2); }
+// remove without --sub deletes the whole site (page, data/, the map file, the count's days): only with its address typed.
+if (what === 'remove' && SUB === undefined && arg('yes')?.replace(/\/$/, '') !== URL_) {
+  console.log(`deploy: remove without --sub deletes EVERYTHING at ${URL_} (the page, data/, the map file, the count's days).`
+    + `${arg('yes') !== undefined ? ` --yes ${arg('yes')} is not that address.` : ''}\nIf that is meant, type:\n`
+    + `node tools/deploy.mjs remove --env ${envPath} --yes ${URL_}\n(only a test page: --sub dev or --sub dev-light instead)`);
+  process.exit(2);
+}
 
 const sha = b => createHash('sha256').update(b).digest('hex');
 const mapFiles = () => readdirSync(join(ROOT, 'data/map')).filter(f => /^sweden-\d{4}-\d\d-\d\d\.pmtiles$/.test(f)).sort();
