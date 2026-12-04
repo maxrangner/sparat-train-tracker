@@ -156,7 +156,9 @@ const failures = [];
 // The stamp: the files' contents, the check's name and ENV (and for the screens the browser they ran in, SCREEN_ENV).
 // Computed again after the run and saved only if the same (a file changed during a 20-minute run: the pass was for
 // neither version; the test review, 2026-12-03). A pass with parts not checked (live data not there now: a tool's
-// "not checked" lines) is kept as partial: named at the end, a release lists them.
+// "not checked" lines) is partial: named at the end, a release lists them, and it is not stamped, so it runs again
+// next time (2026-12-04, v1 review r9-1, Max: all ticked: it was stamped as a full pass, and the release then skipped
+// it without a word); a stamp saved partial before that is not skipped either.
 const partial = [];     // [name, the lines]
 // Every failure, written down (2026-12-03, the test review: false alarms were fixed one by one and never counted, so they
 // kept coming): data/.check-failures.jsonl, one line each: when, folder, branch, commit, the check, its FAIL lines, and
@@ -172,7 +174,7 @@ function logFailure(name, stamp) {
 function check(name, files, run, { wait = false, order = 0, alone = false, beforeMain = false, screen = false } = {}) {
   const stampNow = () => (files ? stampOf(files, `${name}; ${ENV}${screen ? `; ${SCREEN_ENV}` : ''}`) : null);
   const stamp = stampNow();
-  if (!ALL && stamp && stamps[name]?.stamp === stamp) { skipped.push([name, stamps[name].when]); return null; }
+  if (!ALL && stamp && stamps[name]?.stamp === stamp && !stamps[name].partial) { skipped.push([name, stamps[name].when]); return null; }
   if (!wanted(name, beforeMain)) return null;
   return { name, wait, order: lastTimes[name] ?? order, alone, go: async () => {
     const t = Date.now();
@@ -184,8 +186,9 @@ function check(name, files, run, { wait = false, order = 0, alone = false, befor
     if (!ok) { failures.push(name); logFailure(name, stamp); return false; }
     const half = Array.isArray(ok) ? ok : null;
     if (half) partial.push([name, half]);
-    if (stamp && stampNow() !== stamp) console.log(`note ${name}: a file it reads changed during the run: not stamped, it runs again next time`);
-    else if (stamp) saveStamp(name, stamp, half, screen ? SCREEN_ENV : null);
+    if (half && stamp) console.log(`note ${name}: passed with parts not checked: not stamped, it runs again next time`);
+    else if (stamp && stampNow() !== stamp) console.log(`note ${name}: a file it reads changed during the run: not stamped, it runs again next time`);
+    else if (stamp) saveStamp(name, stamp, null, screen ? SCREEN_ENV : null);
     return true;
   } };
 }
