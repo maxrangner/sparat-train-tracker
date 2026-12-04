@@ -53,6 +53,16 @@ export function whenGuess(r, late) {
   return { at: when(r), guess: false };
 }
 
+// A row as a trip's page shows it: { at: when it happens (whenGuess, with the train's minutes late now), late: its
+// minutes after the plan (0 when not late), guess: at is a guess, shown with "≈" }. A cancelled row: its own times, no
+// lateness, no guess. (The rest of v1 review r5-4: the change answer was a guess while the train's own row showed the
+// planned time and no lateness; the same rule for both, whenGuess.)
+export function rowTime(r, late = null) {
+  if (r.canceled) return { at: when(r), late: 0, guess: false };
+  const w = whenGuess(r, late);
+  return { at: w.at, late: Math.max(0, Math.round((w.at - r.planned) / 60000)), guess: w.guess };
+}
+
 // A change at C: how it looks for a first train arriving at C (arrC row) and a second leaving C (depC row).
 // { minutes: expected minutes between them, lost: under 0 (the second leaves before the first arrives), tight: under
 // MIN_CHANGE_MIN, tracks: [arrival track, departure track], guess }.

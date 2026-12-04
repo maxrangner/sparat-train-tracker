@@ -14,7 +14,7 @@
 // The rows: src/trafikverket.js fetchStationDay (whole-day boards, the files' day kind), each kept a minute; the trains
 // matched by src/trips.js. Refreshed about every minute while shown (the line, a trip's page), not while the page is
 // hidden.
-import { direct, nextTwo, withChange, change, changeLook, when, lateAt, titleSpaces, pinnedRows, changePast, answerTime } from './trips.js';
+import { direct, nextTwo, withChange, change, changeLook, when, lateAt, titleSpaces, pinnedRows, changePast, answerTime, rowTime } from './trips.js';
 import { favourites, tripKey } from './favourites.js';
 import { fetchStationDay, fetchRoute, boardGone, trainKey } from './trafikverket.js';
 import { now, hhmm, swedishDay, addDays } from './clock.js';
@@ -137,6 +137,14 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
   const lateTag = r => (r?.canceled ? `<span class="tag late">${t('cancelled')}</span>` : late(r) > 0 ? tagHtml(late(r), { short: true }) : '');
   // "16:52" with the expected time under it when late.
   const timeHtml = r => `${hhmm(r.planned)}${!r.canceled && late(r) > 0 ? `<small class="m ${lateClass(late(r))}">${hhmm(when(r))}</small>` : ''}`;
+  // A train's row on a trip's page (a saved trip's, "My trip"): a train late now with no expected time gets the card's
+  // guess, the planned time plus its lateness on the map, with "≈" before it, and that lateness as its tag (src/trips.js
+  // rowTime; the rest of v1 review r5-4: until 2026-12-05 only the change answer said "≈", the train's own row showed
+  // the planned time and no lateness). With an expected time, or no known lateness: as timeHtml and lateTag above.
+  const shown = r => rowTime(r, lateNow(r));
+  const approx = r => `${shown(r).guess ? '≈ ' : ''}${hhmm(shown(r).at)}`;
+  const rowTag = r => (r?.canceled ? lateTag(r) : shown(r).late > 0 ? tagHtml(shown(r).late, { short: true }) : '');
+  const rowTimeHtml = r => `${hhmm(r.planned)}${shown(r).late > 0 ? `<small class="m ${lateClass(shown(r).late)}">${approx(r)}</small>` : ''}`;
   const tripName = trip => `${stationName(trip.from)} → ${stationName(trip.to)}`;
   // (a guess, the first train's lateness now added where it has no expected time: "≈" before it, yellow at best; v1
   // review r5-4)
@@ -220,9 +228,9 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
   // and kind, the lateness, the track. In the board's style.
   function legRow(leg, toSig, { dim = false } = {}) {
     const d = leg.dep, a = leg.arr, gone = leg.canceled;
-    return `<button type="button" class="bd-row${gone ? ' canceled' : ''}${dim ? ' gone' : ''}" data-train="${trainAttr(d)}"><span class="bd-time">${timeHtml(d)}</span>` +
-      `<span class="bd-name"><b>${esc(`→ ${stationName(toSig)} ${hhmm(when(a))}`)}</b><small>${esc(`${d.number} ${d.product ?? ''}`)}</small></span>` +
-      `<span class="bd-tag">${lateTag(gone ? { canceled: true } : d)}</span><span class="tl-trk">${esc(d.track || '')}</span></button>`;
+    return `<button type="button" class="bd-row${gone ? ' canceled' : ''}${dim ? ' gone' : ''}" data-train="${trainAttr(d)}"><span class="bd-time">${rowTimeHtml(d)}</span>` +
+      `<span class="bd-name"><b>${esc(`→ ${stationName(toSig)} ${approx(a)}`)}</b><small>${esc(`${d.number} ${d.product ?? ''}`)}</small></span>` +
+      `<span class="bd-tag">${rowTag(gone ? { canceled: true } : d)}</span><span class="tl-trk">${esc(d.track || '')}</span></button>`;
   }
   const chgAt = at => (at ? ` data-at="${esc(at)}" role="button" tabindex="0"` : '');
   // (partial: only part of the day known, the onward train may come later: said so, not "none today")
@@ -294,10 +302,10 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
         // most apart from the time. Maybe put train number, operator -> destination on one row and the Track number bigger
         // above to the right"): the time and the track big on one row, the train and where it goes on the next.
         const big = `<button type="button" class="trip-next" data-train="${trainAttr(d)}"><small>${esc(t('nextTrain'))}</small>` +
-          `<b class="tn-time">${hhmm(d.planned)}${late(d) > 0 ? ` <span class="m ${lateClass(late(d))}">${hhmm(when(d))}</span>` : ''}</b>` +
+          `<b class="tn-time">${hhmm(d.planned)}${shown(d).late > 0 ? ` <span class="m ${lateClass(shown(d).late)}">${approx(d)}</span>` : ''}</b>` +
           (d.track ? `<span class="tn-track"><small>${esc(t('track'))}</small><b>${esc(d.track)}</b></span>` : '') +
-          `<span class="tn-line">${esc(`${n.next.number} ${d.product ?? ''}`.trim())} <span class="tn-to">${esc(`→ ${stationName(stop)} ${hhmm(when(a))}`)}</span></span>` +
-          `${lateTag(d)}<span class="tn-go">${icon('chevron', 20)}</span></button>` +
+          `<span class="tn-line">${esc(`${n.next.number} ${d.product ?? ''}`.trim())} <span class="tn-to">${esc(`→ ${stationName(stop)} ${approx(a)}`)}</span></span>` +
+          `${rowTag(d)}<span class="tn-go">${icon('chevron', 20)}</span></button>` +
           (n.pair ? `<div class="trip-next-chg">${chgBox(n.pair.change, n.pair.second, n.pair.rescue, trip.via, r.partial)}${n.pair.second ? legRow(n.pair.second, trip.to) : ''}</div>` : '') +
           (n.after ? `<p class="trip-fails">${esc(t('ifItFails', hhmm(when(n.after.dep))))}</p>` : `<p class="trip-fails">${esc(t('lastToday'))}</p>`);
         let list;
@@ -351,9 +359,9 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
       else if (!r.arr || !r.dep) body = stateHtml('empty', t('tripNoAnswer'));
       else {
         const ch = change(r.arr, r.dep, lateNow);
-        const row = (x, words) => `<button type="button" class="bd-row${x.canceled ? ' canceled' : ''}" data-train="${trainAttr(x)}"><span class="bd-time">${timeHtml(x)}</span>` +
+        const row = (x, words) => `<button type="button" class="bd-row${x.canceled ? ' canceled' : ''}" data-train="${trainAttr(x)}"><span class="bd-time">${rowTimeHtml(x)}</span>` +
           `<span class="bd-name"><b>${esc(words)}</b><small>${esc(`${x.number} ${x.product ?? ''}`)}</small></span>` +
-          `<span class="bd-tag">${lateTag(x)}</span><span class="tl-trk">${esc(x.track || '')}</span></button>`;
+          `<span class="bd-tag">${rowTag(x)}</span><span class="tl-trk">${esc(x.track || '')}</span></button>`;
         body = `<div class="trip-next ${changeClass(ch)}"><small>${esc(t('toChangeAt', stationName(c.at)))}</small><b>${about(ch)}${ch.lost ? esc(t('changeLost')) : esc(t('minutesN', ch.minutes))}</b>` +
           `<span>${esc(`${t('trackShort')} ${ch.tracks[0] ?? '–'} → ${ch.tracks[1] ?? '–'}`)}</span></div>` +
           (ch.tight && !ch.lost ? `<p class="trip-fails">${esc(t('changeTight'))}</p>` : '') +

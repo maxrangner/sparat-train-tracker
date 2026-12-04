@@ -3,9 +3,9 @@
 // (Uppsala C → Malmö C), the next train and the one after, and changes worked out on made-up rows. Offline, seconds.
 // Run: node tools/trips-check.mjs
 import { readFileSync, readdirSync } from 'node:fs';
-import { direct, ahead, nextTwo, withChange, change, lineOf, MIN_CHANGE_MIN, titleSpaces, pinnedRows, changePast, changeLook } from '../src/trips.js';
+import { direct, ahead, nextTwo, withChange, change, lineOf, MIN_CHANGE_MIN, titleSpaces, pinnedRows, changePast, changeLook, when, rowTime } from '../src/trips.js';
 import { trainKey, fetchStationDay, useSavedBoards } from '../src/trafikverket.js';
-import { swedishDay, hhmm } from '../src/clock.js';
+import { swedishDay, hhmm, setClock } from '../src/clock.js';
 
 let failed = 0;
 const ok = (good, what) => { console.log(`${good ? 'ok  ' : 'FAIL'} ${what}`); if (!good) failed++; };
@@ -163,6 +163,73 @@ ok(change(arr(T), arr(T + 10 * m)).minutes === 10 && !change(arr(T), arr(T + 10 
     `pinned yesterday, in 23:52, on 00:45: both trains found after midnight, kept, ${rUnder.arr && rUnder.dep ? change(rUnder.arr, rUnder.dep).minutes : '?'} min to change`);
   ok(rFresh.dep && !changePast(fresh, rFresh.dep, D1, now), 'pinned today and done: stays in Saved ("Change done"), as before');
   ok(!changePast(done, null, D1, now), 'a change whose second train is not known is never dropped');
+  useSavedBoards(null);
+}
+// A trip page's train rows (the rest of v1 review r5-4, left by 6fd2e53): a train late now with no expected time got
+// "≈" in the change answer only; its own row showed the planned time and no lateness, as if on time. The row now gets
+// the same guessed time (src/trips.js rowTime, on whenGuess: one rule), "≈" before it, and the lateness as its tag.
+{
+  const row = (number, planned, extra = {}) => ({ key: `${number}/${DAY}`, number, date: DAY, planned, estimated: null, actual: null, track: '3', canceled: false, ...extra });
+  const in531 = row('531', T), on = row('77', T + 8 * m);
+  const g = rowTime(in531, 20);
+  ok(g.guess === true && g.at === T + 20 * m && g.late === 20, `a row of a train 20 min late now, no expected time: ${hhmm(g.at)}, +${g.late}, a guess`);
+  ok(Math.round((when(on) - g.at) / m) === change(in531, on, () => 20).minutes, 'the row and the change answer count from the same arrival');
+  const e = rowTime(row('531', T, { estimated: T + 2 * m }), 20);
+  ok(e.guess === false && e.at === T + 2 * m && e.late === 2, 'the same with an expected time (2 min late): that time, +2, no guess');
+  const none = rowTime(in531, null), plain = rowTime(in531);
+  ok(!none.guess && none.at === T && none.late === 0 && !plain.guess && plain.late === 0, 'no known lateness: the planned time, as before');
+  ok(!rowTime(in531, -2).guess && !rowTime(row('531', T, { actual: T + m }), 20).guess && rowTime(row('531', T, { actual: T + m }), 20).late === 1, 'early now, or already there: no guess');
+  const c = rowTime(row('531', T, { canceled: true }), 20);
+  ok(!c.guess && c.late === 0 && c.at === T, 'a cancelled row: no guess, no lateness');
+
+  // The pages themselves: src/my-trains.js run here with stand-ins for the page round it (nothing stored, no timers
+  // run), the stations' days answered from made-up rows, the clock at 09:40. Train 531 is 20 min late on the map, 535
+  // 5 min; neither has an expected time; 533 is not on the map.
+  globalThis.location ??= { hash: '', search: '' };
+  Object.defineProperty(globalThis, 'localStorage', { value: { getItem: () => null, setItem() {}, removeItem() {} }, configurable: true, writable: true });
+  globalThis.document ??= { hidden: false, addEventListener() {}, documentElement: { dataset: {}, style: { setProperty() {} } } };
+  const { createMyTrains } = await import('../src/my-trains.js');
+  const { favourites } = await import('../src/favourites.js');
+  const iso = t => new Date(t).toISOString(), made = [];
+  const put = (sig, act, number, planned) => made.push({ LocationSignature: sig, ActivityType: act, Advertised: true, AdvertisedTrainIdent: number,
+    OperationalTrainNumber: number, ScheduledDepartureDateTime: `${DAY}T00:00:00.000+01:00`, AdvertisedTimeAtLocation: iso(planned), TrackAtLocation: '3' });
+  // X → Y: 531 10:00 → 10:30, 533 11:00 → 11:30, 535 12:00 → 12:30. At C: 531 arrives 10:00, 77 leaves 10:08.
+  put('X', 'Avgang', '531', T); put('Y', 'Ankomst', '531', T + 30 * m);
+  put('X', 'Avgang', '533', T + 60 * m); put('Y', 'Ankomst', '533', T + 90 * m);
+  put('X', 'Avgang', '535', T + 120 * m); put('Y', 'Ankomst', '535', T + 150 * m);
+  put('C', 'Ankomst', '531', T); put('C', 'Avgang', '77', T + 8 * m);
+  useSavedBoards(async (sig, act) => ({ TrainAnnouncement: made.filter(a => a.LocationSignature === sig && a.ActivityType === act) }));
+  setClock(T - 20 * m);
+  const lateOnMap = { [`531/${DAY}`]: 20, [`535/${DAY}`]: 5 };
+  const realTimeout = globalThis.setTimeout, realInterval = globalThis.setInterval;
+  globalThis.setTimeout = () => 0; globalThis.setInterval = () => 0;
+  let mt;
+  try {
+    mt = createMyTrains({ stack: { refreshBar() {}, top: () => '', open() {}, close() {} }, line: { clear() {} }, stationName: sig => sig, findStations: () => [],
+      openTrain() {}, trainInfo: () => null, redrawHome() {}, lateOf: key => lateOnMap[key] ?? null });
+  } finally { globalThis.setTimeout = realTimeout; globalThis.setInterval = realInterval; }
+  // A page's html once its rows are in.
+  const htmlOf = async (key) => {
+    const el = { innerHTML: '', addEventListener() {}, querySelector: () => null }, page = mt.define(key);
+    page.mount(el); page.show();
+    for (let i = 0; i < 50 && !el.innerHTML.includes('bd-row'); i++) { await new Promise(r => realTimeout(r, 0)); page.redraw(); }
+    return el.innerHTML;
+  };
+  const count = (text, part) => text.split(part).length - 1;
+  const trip = await htmlOf('trip:X>Y');
+  // (the next train, 531, is the big button: its time, where it gets to and when, its tag)
+  const big = trip.slice(trip.indexOf('class="trip-next"'), trip.indexOf('trip-fails'));
+  ok(big.includes('≈ 10:20') && big.includes('→ Y ≈ 10:50') && big.includes('>+20<'), 'a trip\'s page, its next train 20 min late now: "10:00 ≈ 10:20", "→ Y ≈ 10:50" and +20');
+  const rows = trip.slice(trip.indexOf('trip-list')).split('<button').slice(1);
+  const r533 = rows.find(x => x.includes('533')) ?? '', r535 = rows.find(x => x.includes('535')) ?? '';
+  ok(r535.includes('≈ 12:05') && r535.includes('→ Y ≈ 12:35') && r535.includes('>+5<'), 'a later row, 5 min late now: "12:00 ≈ 12:05", "→ Y ≈ 12:35" and +5');
+  ok(r533.includes('11:00') && r533.includes('→ Y 11:30') && !r533.includes('≈') && !r533.includes('class="tag'), 'a train not on the map: its planned times, no "≈", no tag, as before');
+  const item = { key: `531@C>77/${DAY}`, day: DAY, at: 'C', a: { number: '531', operational: '531', date: DAY }, b: { number: '77', operational: '77', date: DAY } };
+  favourites.addChange(item);
+  const mine = await htmlOf(`change:${item.key}`), mineRows = mine.split('<button').slice(1);
+  const r531 = mineRows.find(x => x.includes('531')) ?? '', r77 = mineRows.find(x => x.includes('>77 ')) ?? '';
+  ok(r531.includes('≈ 10:20') && r531.includes('>+20<') && count(r77, '≈') === 0, '"My trip": the first train\'s row says "10:00 ≈ 10:20" and +20, the second train\'s row is as planned');
+  favourites.removeChange(item.key);
   useSavedBoards(null);
 }
 console.log(failed ? `${failed} failed` : 'trips-check: all good');
