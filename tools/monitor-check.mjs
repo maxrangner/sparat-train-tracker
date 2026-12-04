@@ -163,6 +163,22 @@ const cases = [
     if (i === 5) r.restarts = 1;
     if (i >= 25 && i < 50) r.late = [{ kind: 'stations', age: (i - 5) * 60, every: 86400, never: true }, { kind: 'stats', age: 1500, every: 300 }];
   }), ['problem data-late', 'ok data-late']],
+  // The timetable stuck while positions still come (2026-12-05, v1 review, Codex's point 3): the fetcher's status says
+  // how long ago its timetable was last known good (the row's tapsAgo); the monitor dropped it, and nothing was mailed.
+  ['the timetable not heard of for 30 minutes, everything else fine', run('2026-11-17T10:00', 80, (i, r) => {
+    r.tapsAgo = i >= 30 && i < 60 ? (i - 29) * 60 + 20 : 8;
+  }), ['problem timetable-stuck', 'ok timetable-stuck']],
+  ['the timetable not heard of for 9 minutes only: not mailed', run('2026-11-17T10:00', 60, (i, r) => {
+    r.tapsAgo = i >= 30 && i < 39 ? (i - 29) * 60 + 20 : 8;
+  }), []],
+  ['the timetable stuck at 02:00 (night): mailed too', run('2026-11-17T02:00', 60, (i, r) => {
+    r.tapsAgo = i >= 10 && i < 40 ? (i - 9) * 60 + 20 : 8;
+  }), ['problem timetable-stuck', 'ok timetable-stuck']],
+  // (a fetcher restarted while it is open: not told until a day is loaded, then over)
+  ['the timetable stuck, the fetcher restarted: over when its timetable is loaded again', run('2026-11-17T10:00', 60, (i, r) => {
+    r.tapsAgo = i >= 20 && i < 40 ? (i - 19) * 60 + 20 : i >= 40 && i < 43 ? null : 8;
+    if (i === 40) r.restarts = 1;
+  }), ['problem timetable-stuck', 'ok timetable-stuck']],
   // Finding 8: a stall like 2026-11-24's (no error since the last good upload) said as such, not an old error.
   ['uploads stalled with an old error', run('2026-11-17T10:00', 40, (i, r) => {
     r.upError = 'No response from server'; r.upErrorAt = at('2026-11-17T08:00');
@@ -208,6 +224,12 @@ for (const [name, mails, want] of cases) {
     && !/missing for viewers/.test(late?.text ?? '');
   if (!okN) bad++;
   console.log(`${okN ? 'ok  ' : 'FAIL'} a kind never made since the start: the mail says so and since when, not "newest ... old"${okN ? '' : `: ${never?.text}`}`);
+  const tapsCase = cases.find(c => c[0].startsWith('the timetable not heard of for 30 minutes'))[1];
+  const taps = tapsCase.find(x => x.kind === 'problem'), tapsOk = tapsCase.find(x => x.kind === 'ok');
+  const okT = /^No timetable changes from Trafikverket \(since about 10:40\)\.\n\nThe fetcher last heard from Trafikverket about the timetable \(changed times, tracks, cancellations\) 11 min ago\. Station boards and train cards show what was known then, and say "updated" with that time\.\n\nWhat to do: Trafikverket's stream of timetable changes may be down/.test(taps?.text ?? '')
+    && taps.i === 40 && tapsOk?.subject === 'OK again: timetable changes arrive' && tapsOk.i === 60;
+  if (!okT) bad++;
+  console.log(`${okT ? 'ok  ' : 'FAIL'} the stuck timetable's mail: at the second minute past 10, how long ago it was heard of, what viewers see; "OK again" the minute it is back${okT ? '' : `: [${taps?.i}] ${taps?.text} | [${tapsOk?.i}] ${tapsOk?.subject}`}`);
   const full = cases.find(c => c[0].startsWith('one.com refuses every write'))[1].find(x => x.key === 'writes-refused' && x.kind === 'problem');
   const ok3 = /^one\.com refuses every write/.test(full?.text ?? '') && /refused since 10:30/.test(full.text) && /one\.com's answer: "Failure"/.test(full.text)
     && /web space/.test(full.text) && /does not restart/.test(full.text);
@@ -393,6 +415,7 @@ async function live() {
       feeds: { positions: { mode: 'stream' }, passings: { mode: 'stream' }, newestReport: now - 3000 }, state: { trains: 100 },
       load: { asks: 1, askBytes: 1, streamBytes: 1 }, sizes: {}, cpu: { user: 0, system: 0 },
       history: { quarters: 96, missing: 2, since: now - 3 * 86400000, more: '<b>' },   // (Rewind's holes, fetcher/history.mjs status; 2026-12-05)
+      taps: { rows: 9, changes: 2, lastChangeAgo: 4, goodAgo: 42, messagesAgo: 60, days: ['<b>'] },   // (the timetable, fetcher/timetable.mjs stats; 2026-12-05)
       // (the kinds the fetcher calls late, fetcher/files.mjs lateKinds: until 2026-11-28 the monitor dropped them on the
       // way in and the "data stopped updating" mail never went; this pretend status had none, so nothing would have
       // caught it. An odd kind name is dropped. Not mailed here: the pretend fetcher has run only 10 minutes.)
@@ -445,6 +468,7 @@ async function live() {
         && !/part of the map's data stopped updating/.test(a.out), a.out);
     check(`the monitor live: the fetcher's count of quarters without history reaches the rows (${r1.at(-1)?.historyMissing} of ${r1.at(-1)?.historyQuarters}) and the day file`,
       r1.at(-1)?.historyMissing === 2 && r1.at(-1).historyQuarters === 96 && dayLine.historyMissing === 2, JSON.stringify(r1.at(-1)));
+    check(`the monitor live: how long ago the fetcher's timetable was last known good reaches the rows (${r1.at(-1)?.tapsAgo} s)`, r1.at(-1)?.tapsAgo === 42, JSON.stringify(r1.at(-1)));
     // The website's file is read, not only asked for: an error page sent as "found" is told in the rows and mailed.
     check(`the monitor live: the website answers 200 with an error page: the rows say the file can't be read ("${r1.at(-1)?.one?.bad}") and it is mailed`,
       siteGets > 0 && r1.slice(-3).every(r => r.one?.status === 200 && r.one.bad === 'not JSON') && /problem: the map's data on one\.com cannot be read/.test(a.out), a.out);

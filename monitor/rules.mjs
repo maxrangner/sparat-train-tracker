@@ -11,6 +11,8 @@ import { summaryHtml } from './summary-mail.mjs';
 //   reportAge (s since the newest position report, null: none yet), trains
 //   historyMissing, historyQuarters (Rewind: of the last day's quarters of an hour, how many have no history file, as
 //          the fetcher counts them, fetcher/history.mjs status; null: not told, a fetcher before 2026-12-05 or not up)
+//   tapsAgo (s since the fetcher's timetable was last known good: an answer of its changes stream or a day loaded,
+//          fetcher/timetable.mjs stats goodAgo; null: not told, a fetcher before 2026-12-05, not up, or none loaded yet)
 //   one: { status: 200 | 404 | 429 | 'error' | 'off' (not set), age (s, null: no file found),
 //          bad (only with 200: why what came is not the live file, liveFileProblem below) }
 //   offline (the monitor couldn't reach the internet: its read of one.com failed with no answer at all)
@@ -54,6 +56,7 @@ export const LIMITS = {
   fileS: 60,               // the newest file on one.com older than 60 s
   siteRows: 3,             // the website answering neither 200 nor 404, 3 minutes running
   reportS: 600, dayFrom: 6, dayTo: 23,   // no new train report for 10 minutes, 06:00-23:00
+  tapsS: 600,              // the timetable not heard of for 10 minutes (day and night)
   offlineRows: 3,          // an internet loss is mailed (afterwards) from 3 minutes
   settleRows: 3,           // after an internet loss, the network rules wait 3 minutes (streams come back after ~1)
   clearRows: 10,           // "too many requests" counts as over after 10 quiet minutes
@@ -136,6 +139,17 @@ const PROBLEMS = {
     on: r => r.up && r.upFor >= LIMITS.reportS && r.hour >= LIMITS.dayFrom && r.hour < LIMITS.dayTo && (r.reportAge === null || r.reportAge > LIMITS.reportS),
     off: r => r.up && r.reportAge !== null && r.reportAge <= 120,
     subject: 'no new train positions from Trafikverket', ok: 'train positions arrive', look: 'Trafikverket\'s stream may be down (the fetcher retries every minute). ' + LOOK.fetcher },
+  // The timetable stuck (2026-12-05, v1 review, Codex's point 3): the fetcher's timetable has its own stream of changes
+  // from Trafikverket, and its status says how long ago it was last known good (the row's tapsAgo). Positions may still
+  // come and every file is still made, so no other rule sees it, and until then the monitor dropped that part of the
+  // status. 10 minutes, two rows running, as "no new train positions"; day and night (a quiet stream is opened again
+  // after 3 minutes and that answer counts). Not told (an older fetcher, no day loaded yet): not judged; a timetable
+  // that never loads is told by 'data-late' (its files never made).
+  'timetable-stuck': { net: true,
+    on: (r, h) => h.slice(-2).length === 2 && h.slice(-2).every(x => x.up && x.tapsAgo != null && x.tapsAgo > LIMITS.tapsS),
+    off: r => r.up && r.tapsAgo != null && r.tapsAgo <= 120,
+    subject: 'no timetable changes from Trafikverket', ok: 'timetable changes arrive',
+    look: 'Trafikverket\'s stream of timetable changes may be down (the fetcher opens it again by itself and, after a long break, loads the days again). ' + LOOK.fetcher },
   // One kind of the map's data no longer made (2026-11-24, the hang review, finding 4): the fetcher's status says which
   // kinds' newest file is older than 3 times its period (fetcher/files.mjs lateKinds). Not in the first 20 minutes.
   'data-late': { net: true,
@@ -266,6 +280,7 @@ function detail(key, r) {
     case 'site-unreadable': return `one.com's website answered the monitor's read of the newest file with "found" (status 200), but what came is not the map's data (${r.one.bad}), for ${LIMITS.siteRows} minutes running. Viewers' pages most likely cannot read it either.`;
     case 'stale-file': return r.one.age === null ? 'No recent file is found on one.com.' : `The newest file on one.com is ${r.one.age} s old.`;
     case 'clock-off': return `The Linux PC's clock is ${Math.abs(r.one.clockOff)} s ${r.one.clockOff > 0 ? 'ahead of' : 'behind'} one.com's.`;
+    case 'timetable-stuck': return `The fetcher last heard from Trafikverket about the timetable (changed times, tracks, cancellations) ${Math.round(r.tapsAgo / 60)} min ago. Station boards and train cards show what was known then, and say "updated" with that time.`;
     case 'no-reports': return r.reportAge === null ? 'No position report since the fetcher started.' : `The newest position report is ${Math.round(r.reportAge / 60)} min old.`;
     default: return '';
   }
