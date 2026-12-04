@@ -3,7 +3,7 @@
 //   1. main, with nothing uncommitted;
 //   2. the check (tools/check.mjs): what has changed since it last passed (seconds right after the check before main;
 //      since 2026-12-03, docs/test-system.md: it ran everything again, ~30 minutes); the screens must run (a page
-//      answering, this folder's); a failure stops everything, nothing goes online;
+//      answering, this folder's); two checks at a time; a failure stops everything, nothing goes online;
 //   3. the version (docs/versions.md): --feature the middle number (something he can see or use), --fix the last;
 //      its own branch chore/version-X.Y.Z, merged --no-ff, tag vX.Y.Z;
 //   4. the page online (tools/deploy.mjs page), then the site is read to see it serves the new version;
@@ -68,8 +68,11 @@ if (dry) {
 // The screen checks must run for a release (SPARAT_RELEASE: tools/check.mjs fails, instead of skipping them, when no
 // dev page answers, and fails a check that had nothing to check with; Codex's beta review point 8). Not --full: a
 // check that passed on these very files is not run again (2026-12-03).
+// Two checks at a time, not the check's usual four (SPARAT_AT_ONCE; one set by the caller is kept): steadier, a few
+// minutes slower when much has changed. The 0.11.0 release stopped once on a timing test (day-check, 3641cbd) under
+// four at a time, and a release that stops costs more than those minutes.
 step('the check');
-if (spawnSync(process.execPath, ['tools/check.mjs'], { stdio: 'inherit', env: { ...process.env, SPARAT_RELEASE: '1' } }).status !== 0)
+if (spawnSync(process.execPath, ['tools/check.mjs'], { stdio: 'inherit', env: { ...process.env, SPARAT_AT_ONCE: process.env.SPARAT_AT_ONCE || '2', SPARAT_RELEASE: '1' } }).status !== 0)
   stop('the check did not pass (or no dev page ran for the screen checks: start npm run dev)');
 
 step(`the version: ${pkgVersion()} -> ${next} (${kind})`);
