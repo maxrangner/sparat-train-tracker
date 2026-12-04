@@ -66,6 +66,15 @@
           el.style.cssText = 'opacity:1;max-width:min(340px,86vw);text-align:center;line-height:1.45';
           document.getElementById('splash').classList.remove('gone');
         };
+        // A slow start (the program not running after 20 s: a weak connection): the start screen stays and says so,
+        // in the page's language. Until 2026-12-04 it went, and the pill said "Error: the page's program did not start
+        // within 20 s" in English, for good (the review before version 1).
+        window.__slowStart = function () {
+          if (window.__unsupported) return;
+          var el = document.querySelector('#splash .splash-loading');
+          el.removeAttribute('data-t');
+          el.textContent = sv ? 'Laddar fortfarande… anslutningen är långsam.' : 'Still loading… the connection is slow.';
+        };
         var css = window.CSS && CSS.supports;
         window.__oldBrowser = typeof WebGL2RenderingContext === 'undefined' || !window.AbortSignal || !AbortSignal.timeout ||
           !Object.hasOwn || !css || !CSS.supports('color', 'color-mix(in srgb, red, blue)');
@@ -124,7 +133,9 @@
           worker.onmessage = function (e) { window.__splashStats = e.data; done(); };   // (its frames, longest pause, start: tools/splash-check.mjs)
           // the worker stays while the start screen does (stopped, its canvas would go blank), and goes with it
           new MutationObserver(function (c, o) { if (splash.hidden) { worker.terminate(); o.disconnect(); } }).observe(splash, { attributes: true, attributeFilter: ['hidden'] });
-          worker.onerror = function () { svg.style.display = ''; canvas.remove(); done(); };
+          // (preventDefault: the worker's error is not also the page's, which would end the start screen; the review
+          // before version 1, 2026-12-04)
+          worker.onerror = function (e) { if (e && e.preventDefault) e.preventDefault(); svg.style.display = ''; canvas.remove(); done(); };
           worker.postMessage({ canvas: off, strokes: strokes, ink: inkNow(), go: true }, [off]);
           svg.style.display = 'none';
           box.appendChild(canvas);
@@ -263,7 +274,10 @@
         if (splash) splash.classList.add('gone');
         var el = document.getElementById('status');
         if (!el) return;
-        el.textContent = 'Error: ' + text;
+        // (into the pill's words, never over the whole pill: the program fills .count when it starts, and with .count gone
+        // it failed every second, the chips and Statistik standing still; the review before version 1, 2026-12-04)
+        var words = el.querySelector('.count');
+        if (words) { words.removeAttribute('data-t'); words.textContent = 'Error: ' + text; } else el.textContent = 'Error: ' + text;
         el.classList.add('problem');
         el.style.whiteSpace = 'normal';
         shown = true;
@@ -273,9 +287,7 @@
       }, true);
       window.addEventListener('unhandledrejection', function (e) { show(String(e.reason && e.reason.message || e.reason)); });
       setTimeout(function () {
-        var el = document.getElementById('status');
-        if (!shown && el && el.textContent.indexOf('connecting') === 0 && !window.__started)
-          show('the page\'s program did not start within 20 s');
+        if (!shown && !window.__started && window.__slowStart) window.__slowStart();
       }, 20000);
     })();
   </script>
