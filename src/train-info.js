@@ -14,6 +14,7 @@ import { lateClass } from './lateness.js';
 import { minutesText } from './tag.js';
 import { HEAT } from './colours.js';
 import { reduceMotion } from './motion.js';
+import { nextOf, wholeCancelled } from './next-stop.js';
 
 const MAXV = 250;                 // the speedometer's end, km/h (the highest reported in Sweden: 206)
 const SPAN_MS = 10 * 60 * 1000;   // the speed graph's window
@@ -140,12 +141,11 @@ export function drawInfo(box, ctx) {
   // ---- The trip ----
   const shape = path ? shapeOf(path, net) : null;
   const sm = path ? stopMetres(path, stops, ctx.station) : [];
-  // (a stop whose departure alone is cancelled is where a train cut short ends: its arrival counts, as src/panel.js
-  // momentOf; the code review of 2026-11-28)
-  const nextIdx = stops.findIndex(s => { const x = s.dep?.canceled && s.arr && !s.arr.canceled ? s.arr : s.dep ?? s.arr; return !x.actual && !x.canceled; });
+  // (the card's own rule, src/next-stop.js)
+  const nextIdx = nextOf(stops), gone = wholeCancelled(stops);
   let km = null;
   if (path && place) km = alongOf(path, place);
-  else if (path && nextIdx !== 0) { const i = nextIdx === -1 ? stops.length - 1 : nextIdx - 1; km = sm[i]; }
+  else if (path && nextIdx !== 0 && !gone) { const i = nextIdx === -1 ? stops.length - 1 : nextIdx - 1; km = sm[i]; }
   q('.ti-trip').hidden = !shape;
   if (shape) {
     const total = shape.total;
@@ -175,7 +175,8 @@ export function drawInfo(box, ctx) {
   const passed = new Set((route?.stops ?? []).filter(s => s.actual && s.actual <= now).map(s => s.station));
   const made = stops.filter(s => (s.arr ?? s.dep)?.actual).length;
   let still = 0;
-  for (const s of stops) if (s.arr?.actual && s.dep) still += Math.max(0, (s.dep.actual ?? now) - s.arr.actual);
+  // (a passed stop whose departure was never reported counts nothing: it grew a minute a minute for the rest of the trip)
+  stops.forEach((s, i) => { if (s.arr?.actual && s.dep && (s.dep.actual || i === nextIdx)) still += Math.max(0, (s.dep.actual ?? now) - s.arr.actual); });
   q('.ti-d-km').textContent = km === null ? '–' : fmt(km / 1000);
   q('.ti-d-passed').textContent = passed.size;
   q('.ti-d-stops').textContent = made;
