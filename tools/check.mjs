@@ -106,9 +106,13 @@ const recordings = (MODE === 'all' ? inData.filter(f => statSync(`data/${f}`).si
 // The replay: the train code the replaying tools use (found from their imports), the limits, the accepted numbers,
 // the rail network, the stations and the replayed recordings' contents. Not this file and not the list's other
 // entries (since 2026-11-21: an edit to either started a 7-minute replay for nothing).
+// Also the stopping places (public/stop-places.json: motion-check and route-follow-check read it with readFileSync,
+// so the imports don't find it) and each recording's saved routes (data/routes-<name>.jsonl, read by route-follow-check
+// when it is there): a new stop-places file from tools/stop-places.mjs left the replay "skipped", its numbers (past
+// stop, a must-be-0 rule; the stand without GPS; the line-follow share) not measured again (v1 review r9-6).
 const REPLAY_FILES = [...depsOf('tools/motion-check.mjs', 'tools/path-check.mjs', 'tools/route-follow-check.mjs'),
-  'src/clock.js', 'tools/check-limits.mjs', 'tools/baseline.json', 'public/rail-net.json', 'data/stations.json'];
-const replayExtra = MODE + recordings.flatMap(f => [f, f.replace('positions-', 'timetable-')]).filter(f => existsSync(`data/${f}`))
+  'src/clock.js', 'tools/check-limits.mjs', 'tools/baseline.json', 'public/rail-net.json', 'public/stop-places.json', 'data/stations.json'];
+const replayExtra = MODE + recordings.flatMap(f => [f, f.replace('positions-', 'timetable-'), f.replace('positions-', 'routes-')]).filter(f => existsSync(`data/${f}`))
   .map(f => `${f}:${sums.get(`data/${f}`) ?? createHash('sha256').update(readFileSync(`data/${f}`)).digest('hex')}`).join();
 // The page: all its code, its files, its build settings and libraries, and the recordings the screens replay.
 const replayData = name => ['positions', 'timetable', 'routes'].map(k => `data/${k}-${name}.jsonl`);
@@ -337,7 +341,8 @@ else for (const f of recordings) {
 // Max's screenshots of 19 Nov 23:26 (trains beside their painted route): 2576 and 2277 stay on their line in the
 // recording made just after (on main before: 2576 17 m beside it). Seconds.
 const FOLLOW_CASE = 'data/positions-2026-11-19T22-28-02-750Z.jsonl';
-if (existsSync(FOLLOW_CASE)) add(check('case 2576/2277', [...REPLAY_FILES, FOLLOW_CASE], async () => {
+// (its timetable and saved routes in the stamp too: route-follow-check reads them beside the positions; r9-6)
+if (existsSync(FOLLOW_CASE)) add(check('case 2576/2277', [...REPLAY_FILES, ...['positions', 'timetable', 'routes'].map(k => FOLLOW_CASE.replace('positions-', `${k}-`))], async () => {
   const r = await tool(['tools/route-follow-check.mjs', FOLLOW_CASE, '--train', '2576,2277', '--min-on', '99.9', '--max-flips', '0']);
   const line = r.out.split('\n').find(l => l.includes('on its line')) ?? '';
   console.log(`${r.status === 0 ? 'ok  ' : 'FAIL'} case 2576/2277 on their line (19 Nov 23:28):${line.split(':').slice(1).join(':')}`);
