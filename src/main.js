@@ -285,7 +285,7 @@ const pageData = {
 const start = createStart(pageData);
 let chips = null;
 const line = createLine(document.getElementById('line'));
-window.__line = line;   // (for the tools: set(id, { html, onTap, onClose, priority }), clear(id))
+if (import.meta.env.DEV) window.__line = line;   // (for the tools: set(id, { html, onTap, onClose, priority }), clear(id); not in a build)
 const pills = createFilterPills({ get stack() { return stack; }, filter, line, home: start, frame });
 map.showRail('trv');
 
@@ -387,7 +387,8 @@ document.getElementById('sheet').addEventListener('click', (e) => {
   else if (b.dataset.id && b.classList.contains('dis-row')) stack.open(`dis:${b.dataset.id}`);
 });
 // For the tools (tools/lib/screen.mjs): the stack's keys, its top, the sheet's height; opening and going back.
-window.__stack = {
+// Only on the developer's page, as the other tool hooks (v1 review r8-9: these two were set in every build).
+if (import.meta.env.DEV) window.__stack = {
   keys: () => stack.keys(), top: () => stack.top(), names: () => stack.names(), get level() { return stack.level; },
   get heights() { return stack.heights; }, get searching() { return stack.searching; }, get target() { return stack.target; },
   whenSettled: () => stack.whenSettled(), onSettled: fn => stack.onSettled(fn),
