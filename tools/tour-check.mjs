@@ -1,12 +1,14 @@
 // The shop window's tour (src/tour.js) on the rush hour of 17 Nov (the last report of each train at 16:40 Swedish
 // time): the fastest train, a meeting of two trains really passing each other a little later, and when it starts.
 // Offline, ~20 s (the recording is big). Run: node tools/tour-check.mjs
+import { fileURLToPath } from 'node:url';
 import { stops, meeting, shouldRun, IDLE_MS } from '../src/tour.js';
 import { readPositions } from './lib/records.mjs';
 
 let failed = 0;
 const ok = (good, what) => { console.log(`${good ? 'ok  ' : 'FAIL'} ${what}`); if (!good) failed++; };
-const file = new URL('../data/positions-2026-11-17T15-00-00-001Z.jsonl', import.meta.url).pathname.replace(/^\/(\w:)/, '$1');
+// (fileURLToPath, not the URL's pathname: percent-encoded in a folder with a space or å, ä, ö; v1 review r9-10)
+const file = fileURLToPath(new URL('../data/positions-2026-11-17T15-00-00-001Z.jsonl', import.meta.url));
 const T = Date.parse('2026-11-17T16:40:00+01:00');
 const recs = readPositions(file, line => line.includes('"Speed"'));
 const latest = new Map();
