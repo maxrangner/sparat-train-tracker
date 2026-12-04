@@ -504,9 +504,13 @@ if (unchecked.length) console.log(`not checked (the tool had nothing to check wi
 if (held.length) console.log(`not run this time: ${held.map(([n, w]) => `${n} (${w})`).join(', ')}; a plain node tools/check.mjs runs them`);
 const total = failures.length + failed;
 // What failed, for --failed next time (per folder; written by a plain, --round or --failed run, not by a release).
-if (!RELEASE) {
+// A release's run leaves only its partly checked list there (`release`, beside what --failed reads, which stays):
+// tools/release.mjs reads it and shows the list itself before it goes on (TODO 114: it was seen only here, far up in
+// the release's output).
+{
   const now = existsSync(LAST) ? JSON.parse(readFileSync(LAST, 'utf8')) : {};
-  now[process.cwd()] = { failed: failed ? [...failures, PLAIN_RUN] : failures, when: new Date().toLocaleString('sv-SE', { timeZone: 'Europe/Stockholm' }).slice(0, 16) };
+  if (RELEASE) now[process.cwd()] = { ...now[process.cwd()], release: { at: new Date().toISOString(), partial } };
+  else now[process.cwd()] = { failed: failed ? [...failures, PLAIN_RUN] : failures, when: new Date().toLocaleString('sv-SE', { timeZone: 'Europe/Stockholm' }).slice(0, 16) };
   // (the temporary file named per run, as the stamps': two working folders share data/, TODO 56)
   writeFileSync(`${LAST}.${process.pid}.tmp`, JSON.stringify(now, null, 1));
   renameSync(`${LAST}.${process.pid}.tmp`, LAST);

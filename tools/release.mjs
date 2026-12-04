@@ -3,7 +3,9 @@
 //   1. main, with nothing uncommitted;
 //   2. the check (tools/check.mjs): what has changed since it last passed (seconds right after the check before main;
 //      since 2026-12-03, docs/test-system.md: it ran everything again, ~30 minutes); the screens must run (a page
-//      answering, this folder's); two checks at a time; a failure stops everything, nothing goes online;
+//      answering, this folder's); two checks at a time; a failure stops everything, nothing goes online; the checks
+//      that passed only partly (no live data for a part) are listed, and the release goes on; then main is looked at
+//      once more: a file changed while the check ran stops everything;
 //   3. the version (docs/versions.md): --feature the middle number (something he can see or use), --fix the last;
 //      its own branch chore/version-X.Y.Z, merged --no-ff, tag vX.Y.Z;
 //   4. the page online (tools/deploy.mjs page), then the site is read to see it serves the new version;
@@ -73,8 +75,24 @@ if (dry) {
 // minutes slower when much has changed. The 0.11.0 release stopped once on a timing test (day-check, 3641cbd) under
 // four at a time, and a release that stops costs more than those minutes.
 step('the check');
+const checkStarted = Date.now();
 if (spawnSync(process.execPath, ['tools/check.mjs'], { stdio: 'inherit', env: { ...process.env, SPARAT_AT_ONCE: process.env.SPARAT_AT_ONCE || '2', SPARAT_RELEASE: '1' } }).status !== 0)
   stop('the check did not pass (or no dev page ran for the screen checks: start npm run dev)');
+// The checks that passed only partly (parts not checked for want of live data now), shown here by the release itself
+// (TODO 114): the check names them at its own end, hundreds of lines up by the time the release is done, and the
+// release went on without a word. Listed, not fatal (docs/test-system.md: "a release lists those parts"; the check
+// says "the release goes on"). The check leaves the list in data/.check-last.json (this folder's `release`); one from
+// an earlier run is not shown. The release's last line names them once more.
+let partly = [];
+{
+  let rec = null;
+  try { rec = JSON.parse(readFileSync('data/.check-last.json', 'utf8'))[process.cwd()]?.release ?? null; } catch { /* said below */ }
+  if (!rec || !Array.isArray(rec.partial) || !(Date.parse(rec.at) >= checkStarted)) console.log('\nnote: the check left no list of partly checked parts (data/.check-last.json): its own "partly checked" lines above tell');
+  else if (!rec.partial.length) console.log('\nok: no check passed only partly');
+  else partly = rec.partial.map(([name]) => name);
+  if (partly.length) console.log(`\n!! PARTLY CHECKED: ${rec.partial.length} check(s) passed with parts NOT checked (no live data for them now). The release goes on; tell Max these parts were not checked:`
+    + rec.partial.map(([name, lines]) => `\n!!   ${name}: ${lines.join(' | ')}`).join(''));
+}
 // The first step's look once more (v1 review r9-5): the check takes minutes to half an hour, and the version commit
 // below is `git commit -a`. A tracked file saved in this folder meanwhile (another session, a tool), or a branch merged
 // into main, went into "version X" unseen and online, with no check run on it. Now that stops the release here, the
@@ -142,7 +160,7 @@ else if (node('docs/kit/push.mjs') !== 0) stop('the push stopped (its searches f
 
 step('the Linux PC');
 linuxReport();
-console.log(`\nrelease ${next} done. Left for the session: the ${next} section in docs/versions.md${app ? `, sending dist/sparat-${next}.apk` : ''}.`);
+console.log(`\nrelease ${next} done. Left for the session: the ${next} section in docs/versions.md${app ? `, sending dist/sparat-${next}.apk` : ''}${partly.length ? `, telling Max what was only partly checked (${partly.join(', ')}: the lines after step 2)` : ''}.`);
 
 // The Linux PC: the package is made (tools/pack-linux.mjs) and its manifest (every file with its fingerprint: code,
 // libraries, service files, the sparat command) compared with the one recorded for what runs there
