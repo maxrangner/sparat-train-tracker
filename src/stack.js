@@ -1193,6 +1193,14 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     onSearch(false);
   }
   input.addEventListener('focus', openSearch);
+  // The search opened on a word, without the keyboard (a shared or starred train with no run now: the search's own
+  // "No train 531 today."; the review before version 1, 2026-12-04).
+  function searchFor(q) {
+    if (srch) { input.value = q; input.dispatchEvent(new Event('input')); return; }
+    if (stack.length > 1) backTo(0, 0);
+    input.value = q;
+    openSearch();
+  }
   // (only while searching: a field left focused after the search closed took Esc and did nothing, so the first Esc over
   // a page was lost; stats-board-check, 2026-11-24)
   input.addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; if (!srch) { input.blur(); return; } e.stopPropagation(); closeSearch(); setIndex(preSearch); });
@@ -1277,7 +1285,7 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     get target() { return { ...target }; },
     whenSettled: () => (gliding ? new Promise((r) => { waiters.push(r); }) : Promise.resolve({ ...target })),
     onSettled(fn) { settledFns.add(fn); return () => settledFns.delete(fn); },
-    openSearch, closeSearch, refreshBar: syncBar, recent: () => [...lately], remember: recent,
+    openSearch, closeSearch, searchFor, refreshBar: syncBar, recent: () => [...lately], remember: recent,
     onSearch(fn) { onSearch = fn; },
     pageEl: key => stack.find(p => p.key === key)?.el ?? null,
     pageDef: key => stack.find(p => p.key === key)?.def ?? null,

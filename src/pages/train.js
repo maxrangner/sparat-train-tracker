@@ -243,10 +243,13 @@ export function createTrainPages(ctx) {
   async function pickFavourite(number) {
     const r = trains.reports().find(x => String(x.number) === number);
     if (r) return pick({ id: r.id, operational: r.operational, date: r.date, number: r.number, onMap: true });
+    // (no run now, or the lookup failed: the search on that number says so in its own words; nothing happened and nothing
+    // was said before, the review before version 1, 2026-12-04)
     try {
       const run = pickRun(await fetchRunsByNumber(number, now()), now());
       if (run) pick({ id: run.key, operational: run.operational, date: run.date, number: run.number, onMap: false });
-    } catch (e) { console.warn('favourite:', e.message); }
+      else ctx.stack.searchFor(number);
+    } catch (e) { console.warn('favourite:', e.message); ctx.stack.searchFor(number); }
   }
 
   return {
