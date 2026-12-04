@@ -48,10 +48,11 @@ function newWorld() {
   return w;
 }
 // A page opened: the file loaded fresh (its own copy of everything it keeps in memory). -> { page, listeners }
-async function open(file) {
+// own: the file as the other page files load it (one copy for the whole run; only the first such call hears).
+async function open(file, own = false) {
   const tab = { listeners: [], page: null };
   opening = tab;
-  try { tab.page = await import(`../src/${file}?open=${++loads}`); } finally { opening = null; }
+  try { tab.page = await import(own ? `../src/${file}` : `../src/${file}?open=${++loads}`); } finally { opening = null; }
   world.tabs.push(tab);
   return tab;
 }
@@ -258,6 +259,126 @@ const readAll = f => ({ stations: f.stations, trains: f.trains, trips: f.trips, 
     const s = stored(w);
     return same(s.trains, ['531', '2611', '99']) && s.trips.length === 3 && same(s.stations, ['Cst', 'Lu', 'Hm']);
   });
+}
+
+// ---------- pinned changes and a phone whose date is wrong (the review before version 1, Codex's point 8) ----------
+// Reading the pinned changes also deleted the ones over by the page's clock, and My trains read them 3 seconds after
+// the start, before the files had corrected a wrong clock: a phone dated days ahead lost changes still running. Now
+// reading never deletes; My trains (src/my-trains.js, run here with stand-ins for the page around it) cleans only by a
+// time an answer has shown: when the files it came from were made, or, straight from Trafikverket, its newest real time.
+{
+  await check('reading the pinned changes with a day far ahead shows none and deletes none', async () => {
+    const w = newWorld(), text = JSON.stringify(GOOD);
+    w.seed('favourites', text);
+    const f = (await open('favourites.js')).page.favourites;
+    return f.changes('2100-01-01').length === 0 && w.text('favourites') === text && w.writes === 0 && same(f.changes(DAY), [CHANGE]) && same(f.change(CHANGE.key), CHANGE);
+  });
+  await check('dropChanges forgets the changes over before a day, keeps the others, and saves', async () => {
+    const w = newWorld(), old = { ...CHANGE, key: 'old', day: '2026-12-02', a: { ...CHANGE.a, date: '2026-12-02' }, b: { ...CHANGE.b, date: '2026-12-02' } };
+    const night = { ...CHANGE, key: 'night', day: '2026-12-04', b: { ...CHANGE.b, date: DAY } };   // (pinned the day before, its second train runs today)
+    w.seed('favourites', JSON.stringify({ ...GOOD, changes: [old, CHANGE, night] }));
+    const a = await open('favourites.js'), b = await open('favourites.js');
+    w.as(b, p => p.favourites.addChange({ ...CHANGE, key: 'from tab 2' }));   // (the first tab has not heard of it)
+    w.as(a, p => p.favourites.dropChanges(DAY));
+    return same(JSON.parse(w.text('favourites')).changes.map(x => x.key), [CHANGE.key, 'night', 'from tab 2']) && a.page.favourites.change('old') === null;
+  });
+  await check('dropChanges on a newer version\'s store: nothing written', async () => {
+    const w = newWorld(), text = JSON.stringify({ ...GOOD, v: 2 });
+    w.seed('favourites', text);
+    (await open('favourites.js')).page.favourites.dropChanges('2100-01-01');
+    return w.text('favourites') === text && w.writes === 0;
+  });
+
+  // My trains itself. Its own favourites file (loaded once, as on a page) is told of each case's storage as another
+  // tab's save would tell it; the timers it starts are not run (the cases call its refresh themselves).
+  globalThis.document = { hidden: false, addEventListener() {}, documentElement: { dataset: {}, style: { setProperty() {} } } };
+  newWorld();
+  const own = await open('favourites.js', true);
+  const { setClock } = await import('../src/clock.js');
+  const { setTapAsker } = await import('../src/trafikverket.js');
+  const { createMyTrains } = await import('../src/my-trains.js');
+  // answer(p) -> what the station's day question p ({ sig, act, day }) is answered with.
+  const page = (stored, answer) => {
+    const w = newWorld();
+    w.tabs.push(own);
+    w.seed('favourites', JSON.stringify(stored));
+    for (const fn of own.listeners) fn({ key: 'favourites' });
+    const asked = [];
+    setTapAsker(async (kind, p) => { asked.push(p); return answer(p); });
+    const realTimeout = globalThis.setTimeout, realInterval = globalThis.setInterval;
+    globalThis.setTimeout = () => 0; globalThis.setInterval = () => 0;
+    let mt;
+    try {
+      mt = createMyTrains({ stack: {}, line: { clear() {} }, stationName: sig => sig, findStations: () => [], openTrain() {}, trainInfo: () => null, redrawHome() {} });
+    } finally { globalThis.setTimeout = realTimeout; globalThis.setInterval = realInterval; }
+    const shown = key => mt.mineHtml().rows.some(row => row.includes(`data-go="change:${key}"`));
+    return { w, mt, asked, shown, keys: () => JSON.parse(w.text('favourites')).changes.map(x => x.key) };
+  };
+  const at = (day, hm) => Date.parse(`${day}T${hm}:00+01:00`);
+  const pinned = (key, day, bDay = day) => ({ key, day, at: 'Hm', a: { number: '531', operational: '531', date: day }, b: { number: '1042', operational: '1042', date: bDay } });
+  const NOW = at(DAY, '12:00'), AHEAD = at('2026-12-08', '12:00');
+  const fromFiles = made => () => ({ asOf: made(), TrainAnnouncement: [] });
+  const noTrips = { v: 1, stations: [], trains: [], trips: [], changes: [] };
+
+  await check('a phone dated three days ahead: the change pinned today is not shown yet, and is still stored after the first refresh', async () => {
+    setClock(AHEAD);   // (the phone's own date, before the files have corrected it)
+    const p = page({ ...noTrips, trips: [TRIP], changes: [pinned('mine', DAY)] }, fromFiles(() => NOW));
+    if (p.shown('mine')) return false;
+    await p.mt.refresh();   // (the trip's stations are asked; the files' answers were made at the real time)
+    if (!p.asked.length || !same(p.keys(), ['mine'])) return false;
+    await p.mt.refresh();
+    return same(p.keys(), ['mine']) && p.w.writes === 0;
+  });
+  await check('and once the clock is corrected the change is there again, shown and stored', async () => {
+    setClock(AHEAD);
+    const p = page({ ...noTrips, trips: [TRIP], changes: [pinned('mine', DAY)] }, fromFiles(() => NOW));
+    await p.mt.refresh();
+    setClock(NOW);
+    if (!p.shown('mine')) return false;
+    await p.mt.refresh();
+    return p.shown('mine') && same(p.keys(), ['mine']) && p.w.writes === 0;
+  });
+  await check('the same phone with no trip saved (nothing is asked): shown none, deleted none', async () => {
+    setClock(AHEAD);
+    const p = page({ ...noTrips, changes: [pinned('mine', DAY)] }, fromFiles(() => NOW));
+    await p.mt.refresh();
+    return !p.shown('mine') && !p.asked.length && same(p.keys(), ['mine']) && p.w.writes === 0;
+  });
+  await check('a right clock, a change really three days old: gone from what is stored after the first answers, today\'s kept', async () => {
+    setClock(NOW);
+    const p = page({ ...noTrips, trips: [TRIP], changes: [pinned('old', '2026-12-02'), pinned('mine', DAY)] }, fromFiles(() => NOW - 40000));
+    if (p.shown('old') || !p.shown('mine')) return false;
+    await p.mt.refresh();
+    return same(p.keys(), ['mine']) && p.shown('mine') && p.w.writes === 1;
+  });
+  await check('answers straight from Trafikverket (the key, no files): cleaned by the newest real time among their rows', async () => {
+    setClock(NOW);
+    const iso = t => new Date(t).toISOString();
+    const row = (number, planned, real) => ({ LocationSignature: 'Hm', ActivityType: 'Avgang', Advertised: true, AdvertisedTrainIdent: number, OperationalTrainNumber: number,
+      ScheduledDepartureDateTime: iso(at(DAY, '00:00')), AdvertisedTimeAtLocation: iso(planned), ...(real ? { TimeAtLocation: iso(real) } : {}) });
+    const p = page({ ...noTrips, changes: [pinned('old', '2026-12-02'), pinned('mine', DAY)] },
+      () => ({ TrainAnnouncement: [row('1', at(DAY, '11:40'), at(DAY, '11:58')), row('1042', at(DAY, '12:30'), null)] }));
+    await p.mt.refresh();
+    return same(p.keys(), ['mine']);
+  });
+  await check('answers with no time to tell by (no files, no real times): nothing deleted', async () => {
+    setClock(AHEAD);
+    const p = page({ ...noTrips, trips: [TRIP], changes: [pinned('mine', DAY)] }, () => ({ TrainAnnouncement: [] }));
+    await p.mt.refresh();
+    return p.asked.length > 0 && same(p.keys(), ['mine']) && p.w.writes === 0;
+  });
+  await check('yesterday\'s change is kept through the night until 04:00, as before, and cleaned after', async () => {
+    setClock(at(DAY, '02:00'));
+    let made = at(DAY, '01:59');
+    const p = page({ ...noTrips, trips: [TRIP], changes: [pinned('late', '2026-12-04'), pinned('older', '2026-12-03')] }, fromFiles(() => made));
+    await p.mt.refresh();
+    if (!same(p.keys(), ['late']) || !p.shown('late')) return false;
+    setClock(at(DAY, '05:00')); made = at(DAY, '04:59');
+    const q = page({ ...noTrips, trips: [TRIP], changes: [pinned('late', '2026-12-04'), pinned('mine', DAY)] }, fromFiles(() => made));
+    await q.mt.refresh();
+    return same(q.keys(), ['mine']);
+  });
+  setTapAsker(null);
 }
 
 console.log(failed ? `${failed} of ${cases} failed` : `store-check: all good (${cases} cases)`);

@@ -59,6 +59,8 @@ function save() {
   try { const text = JSON.stringify(fav); localStorage.setItem(STORE, text); seen = text; unsaved = false; } catch { unsaved = true; /* kept until the page closes */ }
 }
 const listOf = kind => (kind === 'station' ? fav.stations : fav.trains);
+// A pinned change's last day: the later of the day it was pinned and its two trains' run dates.
+const lastDay = x => [x.day, x.a?.date, x.b?.date].filter(Boolean).sort().at(-1);
 
 // A trip's key: "Lu>Mc", with a change "U>Cst>Mc".
 export const tripKey = (from, to, via = null) => [from, via, to].filter(Boolean).join('>');
@@ -103,14 +105,19 @@ export const favourites = {
     return key;
   },
   removeTrip(key) { read(); const n = fav.trips.length; fav.trips = fav.trips.filter(x => x.key !== key); if (fav.trips.length !== n) save(); },
-  // The pinned changes still running (YYYY-MM-DD, Swedish): kept while their last day (the later of the day pinned and
-  // both trains' run dates) is keepFrom or later; older ones are dropped. (Until 2026-11-28 a change was dropped at
-  // midnight, even from a 23:30 train to a 00:15 one, under way; Max, 2026-11-28, "Fix all" on the code review's questions (TODO 78).)
-  changes(keepFrom) {
-    const lastDay = x => [x.day, x.a?.date, x.b?.date].filter(Boolean).sort().at(-1);
-    let keep = fav.changes.filter(x => lastDay(x) >= keepFrom);
-    if (keep.length !== fav.changes.length) { read(); keep = fav.changes.filter(x => lastDay(x) >= keepFrom); if (keep.length !== fav.changes.length) { fav.changes = keep; save(); } }
-    return keep.map(x => ({ ...x }));
+  // The pinned changes still running (YYYY-MM-DD, Swedish): those whose last day (the later of the day pinned and both
+  // trains' run dates) is keepFrom or later. (Until 2026-11-28 a change was dropped at midnight, even from a 23:30
+  // train to a 00:15 one, under way; Max, 2026-11-28, "Fix all" on the code review's questions (TODO 78).)
+  // Reading deletes nothing (the review before version 1, Codex's point 8; tools/store-check.mjs): until 2026-12-05 the
+  // older ones were also taken out of what is stored here, by whatever day the caller's clock said, and a phone dated
+  // days ahead lost its changes still running before the page's clock had been corrected. Forgetting them is
+  // dropChanges, called only with a day that is known to have come (src/my-trains.js clean).
+  changes(keepFrom) { return fav.changes.filter(x => lastDay(x) >= keepFrom).map(x => ({ ...x })); },
+  // The pinned changes over before keepFrom are forgotten for good.
+  dropChanges(keepFrom) {
+    read();
+    const keep = fav.changes.filter(x => lastDay(x) >= keepFrom);
+    if (keep.length !== fav.changes.length) { fav.changes = keep; save(); }
   },
   change: key => fav.changes.find(x => x.key === key) ?? null,
   addChange(item) {

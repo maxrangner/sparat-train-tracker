@@ -14,7 +14,7 @@
 // The rows: src/trafikverket.js fetchStationDay (whole-day boards, the files' day kind), each kept a minute; the trains
 // matched by src/trips.js. Refreshed about every minute while shown (the line, a trip's page), not while the page is
 // hidden.
-import { direct, nextTwo, withChange, change, changeLook, when, lateAt, titleSpaces, pinnedRows, changePast } from './trips.js';
+import { direct, nextTwo, withChange, change, changeLook, when, lateAt, titleSpaces, pinnedRows, changePast, answerTime } from './trips.js';
 import { favourites, tripKey } from './favourites.js';
 import { fetchStationDay, fetchRoute, boardGone, trainKey } from './trafikverket.js';
 import { now, hhmm, swedishDay, addDays } from './clock.js';
@@ -45,13 +45,14 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
   // day asked (today; for a pinned change the day it was pinned, so after midnight it still finds yesterday's rows).
   const thisDay = () => swedishDay(now());
   const cache = new Map();   // 'sig|act|day' -> { at, rows, p }
+  let sureAt = 0;   // the latest moment an answer has shown to have been (src/trips.js answerTime); 0: none yet
   function day(sig, act, d = thisDay()) {
     const k = `${sig}|${act}|${d}`, c = cache.get(k);
     if (c?.p) return c.p;
     if (c?.rows && Date.now() - c.at < FRESH_MS) return Promise.resolve(c.rows);
     // (a new day's first question: the days before yesterday are let go)
     if (!c) { const old = addDays(thisDay(), -1); for (const key of [...cache.keys()]) if (key.slice(key.lastIndexOf('|') + 1) < old) cache.delete(key); }
-    const p = fetchStationDay(sig, act, now(), { day: d, over: true }).then((rows) => { cache.set(k, { at: Date.now(), rows, p: null }); return rows; },
+    const p = fetchStationDay(sig, act, now(), { day: d, over: true }).then((rows) => { cache.set(k, { at: Date.now(), rows, p: null }); sureAt = Math.max(sureAt, answerTime(rows)); return rows; },
       (e) => { cache.set(k, { at: Date.now() - FRESH_MS + RETRY_MS, rows: c?.rows ?? null, p: null }); throw e; });
     cache.set(k, { at: c?.at ?? 0, rows: c?.rows ?? null, p });
     return p;
@@ -112,7 +113,20 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
     return changeRows.get(c.key);
   }
   // (yesterday's too until 04:00: a train run dated yesterday can still be on its way after midnight; Max, 2026-11-28, "Fix all" on the code review's questions (TODO 78))
-  const todayChanges = () => { const t = now(); return favourites.changes(swedishDay(Number(hhmm(t).slice(0, 2)) < 4 ? t - 86400000 : t)); };
+  const keepDay = t => swedishDay(Number(hhmm(t).slice(0, 2)) < 4 ? t - 86400000 : t);
+  const todayChanges = () => favourites.changes(keepDay(now()));
+  // The older ones are forgotten for good only by a time that is known to have come (the review before version 1,
+  // Codex's point 8): the earlier of the page's clock and the latest moment an answer has shown (sureAt). Until
+  // 2026-12-05 reading them deleted by the page's clock alone, and the first read comes 3 seconds after the start,
+  // before the files have corrected a wrong clock (src/files-source.js learnClock): a phone dated three days ahead
+  // lost its changes of today. With no answer yet (no trip saved and no change of today: nothing is asked) the old
+  // ones stay stored, unseen, until one comes. Once for each day that comes.
+  let cleanedFrom = '';
+  const clean = () => {
+    if (!sureAt) return;
+    const from = keepDay(Math.min(now(), sureAt));
+    if (from > cleanedFrom) { cleanedFrom = from; favourites.dropChanges(from); }
+  };
   // One of an earlier day whose second train has left: not in Saved any more, and not asked for again (src/trips.js
   // changePast; it stays stored until its day is dropped, above).
   const past = c => changePast(c, changeRows.get(c.key)?.dep ?? null, thisDay(), now());
@@ -182,6 +196,7 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
     try {
       await Promise.all([...favourites.trips.filter(due).map(load), ...todayChanges().filter(c => !past(c) && (stale(c.at, pinDay(c)) || !changeRows.has(c.key))).map(loadChange)]);
     } finally { busy = false; }
+    clean();
     drawLine();
     redrawHome();
   }

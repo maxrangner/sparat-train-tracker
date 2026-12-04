@@ -82,6 +82,12 @@ export function pinnedRows(c, arrs, deps) {
 export const changePast = (c, dep, today, now) => Boolean(dep) && c.day < today
   && Boolean((dep.actual && dep.actual < now) || when(dep) < now - 30 * 60000);
 
+// The latest moment an answer (fetchStationDay's rows) shows to have been: when the files it came from were made (asOf,
+// the fetcher's clock), or, straight from Trafikverket, the newest real time among its rows; 0 when it has neither.
+// The real time now is at least this, whatever the phone's own date says: src/my-trains.js forgets old pinned changes
+// only by it (the review before version 1, Codex's point 8).
+export const answerTime = rows => rows.asOf ?? rows.reduce((latest, r) => (r.actual > latest ? r.actual : latest), 0);
+
 // A trip with a change at C: each first train A → C paired with the first second train C → B leaving at least
 // MIN_CHANGE_MIN minutes after the first's expected arrival at C (planned times, so a late first train shows its
 // change as tight or lost instead of quietly pairing with a later train). Each { first, second, change, rescue } where
