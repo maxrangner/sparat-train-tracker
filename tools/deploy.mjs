@@ -34,10 +34,71 @@
 import { readFileSync, writeFileSync, readdirSync, statSync, existsSync, mkdirSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
-import { join, posix } from 'node:path';
+import { join, posix, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ssh2 from 'ssh2';
 
+// --- Two pieces the run's safety rests on, kept apart from the run so that tools/deploy-rules-check.mjs can try
+// them against a pretend web host: imported, this file reads no settings and connects nowhere (MAIN below). ---
+
+// A file uploaded whole under a temporary name goes into place over the one that is there (put). `call` is the
+// run's own: call(<SFTP request>, ...arguments), a promise. Until 2026-12-05 a refused posix rename was answered by
+// deleting the file in place and then renaming: with the line dropping between the two, the site was left without
+// its index.html (v1 review, Codex's point 6). Now, in this order:
+//  1. posix rename (OpenSSH's own request): the host swaps the files in one step; a reader gets the old or the new.
+//  2. the plain rename, straight over the file in place: a host that takes that swaps in one step too, and it is
+//     all a new file needs. (one.com refused a plain rename over a file when measured, 2026-11-15, docs/data.md;
+//     whether it takes the posix rename was never looked at, so on one.com a changed file may well go by 3.)
+//  3. only when the host refuses both: the file in place is moved aside, not deleted (<name>.old-<pid>-<n>.tmp),
+//     and the new one renamed in, the two requests sent right after each other, without waiting for the first
+//     answer: a line that drops once they have left can't come between them. If the rename fails it is tried once
+//     more; if it fails again the file that was moved aside is renamed back and the run stops with the error.
+// What holds: in 1 and 2 the real name is never without a file. In 3 it is without one for the moment between the
+// host's two steps, and a file is never deleted before the new one is in place. What does not: in 3, a line cut
+// in the instant between the two requests leaving, or a host that goes down between its two steps, leaves the real
+// name empty; the old file then lies beside it under its .old- name, and the next `page` run uploads the file again.
+let asides = 0;
+export async function intoPlace(call, tmp, to) {
+  try { await call('ext_openssh_rename', tmp, to); return; } catch { /* the host has no such request, or refuses it: 2 */ }
+  try { await call('rename', tmp, to); return; } catch { /* the host won't rename over a file (or the line is down: 3 then fails too, nothing moved) */ }
+  const aside = `${to}.old-${process.pid}-${++asides}.tmp`;
+  const [moved, placed] = await Promise.allSettled([call('rename', to, aside), call('rename', tmp, to)]);
+  let err = placed.status === 'rejected' ? placed.reason : null;
+  if (err) { try { await call('rename', tmp, to); err = null; } catch (e) { err = e; } }
+  if (!err) {
+    if (moved.status === 'fulfilled') { try { await call('unlink', aside); } catch { /* left beside it; a .tmp name is never taken for a page file */ } }
+    return;
+  }
+  if (moved.status !== 'fulfilled') throw new Error(`${to}: the new file could not be put in place (${err.message}); the one that was there is untouched`);
+  try { await call('rename', aside, to); }
+  catch (e) { throw new Error(`${to}: the new file could not be put in place (${err.message}) and the one that was there could not be put back (${e.message}): it lies in ${aside}, the new one in ${tmp}. Run the same command again (it uploads this file anew); if the name is still empty, rename one of the two back by hand`); }
+  try { await call('unlink', tmp); } catch { /* left; a .tmp name is never taken for a page file */ }
+  throw new Error(`${to}: the new file could not be put in place (${err.message}); the one that was there is back in place`);
+}
+
+// Which files on the host the new page no longer has, and what becomes of each: kept until a day after it left the
+// page (pages already open may still ask for it), then deleted. record.gone holds when each left. inPage: the new
+// page's files (a Set); onHost: the files on the host that may be judged at all (page() leaves out the site's own
+// folders and temporary files before asking). A file that is in the page again loses its stamp (v1 review r7-11:
+// it kept it when it came back unchanged, so the next time it left, the old stamp, more than a day old, had it
+// deleted in that same run, under pages opened minutes before). Returns { drop, wait }: to delete now, and kept.
+const KEPT_MS = 24 * 3600e3;
+export function leftThePage(record, inPage, onHost, now) {
+  for (const rel of inPage) delete record.gone[rel];
+  const drop = [], wait = [];
+  for (const rel of onHost) {
+    if (inPage.has(rel)) continue;
+    record.gone[rel] ??= now;
+    (now - record.gone[rel] > KEPT_MS ? drop : wait).push(rel);
+  }
+  return { drop, wait };
+}
+
+// The run itself: only when this file is the script that was started (`node tools/deploy.mjs ...`: by hand, by
+// tools/release.mjs, by the rules check), told by the started script's name as tools/key-search.mjs does; imported
+// (tools/deploy-rules-check.mjs, for the two functions above), nothing below runs. (Not indented: the run was the
+// whole file until 2026-12-05.)
+if (basename(process.argv[1] ?? '').toLowerCase() === 'deploy.mjs') {
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
 // The options, read before anything else (2026-12-04, v1 review r7-4, Max: all ticked): until then only the exact word
 // was looked for and anything else ignored, so `--sub=dev`, `--sbu dev` or `--sub` with its value forgotten acted on
@@ -223,16 +284,14 @@ async function mkdirs(dir) {
     made.add(at);
   }
 }
-// A whole file under a temporary name, then into place: a reader never gets half a file.
+// A whole file under a temporary name, then into place: a reader never gets half a file, and the file in place is
+// never deleted to make room (intoPlace, at the top).
 async function put(rel, buf) {
   if ((/\.(php|phtml|phar)$/i.test(rel) && rel !== COUNT_PHP) || rel.split('/')[0] === 'api') throw new Error(`refusing ${rel}: no scripts and nothing under api/ on one.com`);
   const to = inside(`${SITE}/${rel}`), tmp = `${to}.up-${process.pid}.tmp`;
   await mkdirs(posix.dirname(to));
   await call('writeFile', tmp, buf);
-  try { await call('ext_openssh_rename', tmp, to); } catch {
-    try { await call('unlink', to); } catch { /* not there */ }
-    await call('rename', tmp, to);
-  }
+  await intoPlace(call, tmp, to);
 }
 // Everything under p but the names in keep (in p itself). A folder something still writes into (the fetcher's data/) is
 // emptied again, a few times, before giving up.
@@ -346,9 +405,10 @@ async function page() {
   const order = [...files.keys()].filter(k => k !== 'index.html').concat('index.html');
   for (const rel of order) {
     const buf = files.get(rel), h = sha(buf);
+    delete record.gone[rel];   // in the page (again), sent or unchanged: no "left the page" stamp (r7-11; leftThePage)
     if (rel !== 'index.html' && record.files[rel] === h && remote.get(rel)?.size === buf.length) { kept++; continue; }
     await put(pre + rel, buf);
-    record.files[rel] = h; delete record.gone[rel];
+    record.files[rel] = h;
     sent++; bytes += buf.length;
   }
   saveRecord();
@@ -357,12 +417,11 @@ async function page() {
 
   // Files the new page no longer has: kept a day after they left it, then deleted.
   const now = Date.now();
-  let dropped = 0, waiting = 0;
-  for (const [rel] of remote) {
-    if ((!SUB && OURS.has(rel.split('/')[0])) || files.has(rel) || rel.endsWith('.tmp')) continue;
-    record.gone[rel] ??= now;
-    if (now - record.gone[rel] > 24 * 3600e3) { await call('unlink', inside(`${HOME}/${rel}`)); delete record.gone[rel]; delete record.files[rel]; dropped++; } else waiting++;
-  }
+  const judged = [...remote.keys()].filter(rel => !((!SUB && OURS.has(rel.split('/')[0])) || rel.endsWith('.tmp')));
+  const { drop, wait } = leftThePage(record, new Set(files.keys()), judged, now);
+  let dropped = 0;
+  for (const rel of drop) { await call('unlink', inside(`${HOME}/${rel}`)); delete record.gone[rel]; delete record.files[rel]; dropped++; }
+  const waiting = wait.length;
   saveRecord();
   if (dropped || waiting) log(`page: ${dropped} old files deleted, ${waiting} kept until a day after they left the page`);
   log(`page: ${PAGE_URL}`);
@@ -410,3 +469,4 @@ try {
   }
 } catch (e) { console.log('deploy: ' + e.message); process.exitCode = 1; }
 conn.end();
+}
