@@ -500,12 +500,60 @@ for (const [name, entries, dirOrRe, re] of refusals) {
     s.fs.has(`${DIR}/${before}`) && s.fs.has(`${DIR}/${oldCard}`), JSON.stringify(del()));
   check('the first sweep after a restart: older files of that kind, a kind made anew, live files and temporary files go as before',
     JSON.stringify(del()) === JSON.stringify([oldDis, 'live-1.json', 'stations-1.json.tmp', older2].sort()) && s.fs.has(`${DIR}/${newDis}`), JSON.stringify(del()));
-  check('a file kept from before is not named by this run', up.names().stations === undefined && up.names().disruptions === newDis, JSON.stringify(up.names()));
+  // (until 2026-12-05 later that night the stations file from before was only kept, not named: section 15)
+  check('a card file kept from before is not named by this run', up.names()['card-07'] === undefined && up.names().disruptions === newDis, JSON.stringify(up.names()));
   const newSt = `stations-${t + 1}.json`;
   up.add(newSt, { kind: 'stations', gz: Buffer.from('s') }); await wait(30);
   up.sweep(); await wait(60);
   check('a new stations file is up: the one from before goes at the next sweep', !s.fs.has(`${DIR}/${before}`) && s.fs.has(`${DIR}/${newSt}`) && s.fs.has(`${DIR}/${oldCard}`) && up.names().stations === newSt, JSON.stringify(del()));
   await up.close();
+}
+
+// 15. The stations file from before the restart is named too (2026-12-05, the rest of Codex's point 4): section 14 kept
+// it on one.com, but the new run's live files named only its own uploads, so a page opened while Trafikverket's station
+// question failed had no stations at all. Now the live files name the file from before of the two kinds an old file is
+// right for (the stations; the day's overview while no older than a day), until this run has one of its own there.
+// Nothing that tells of trains now is named from before.
+{
+  const t = Date.now(), H = 3600000, MIN = 60000;
+  const st = `stations-${t - 30 * H}.json`, stOlder = `stations-${t - 54 * H}.json`, sum = `daysum-${t - 20 * MIN}.json`;
+  const others = [`disruptions-${t - 20 * MIN}.json`, `stats-${t - 20 * MIN}.json`, `passings-${t - 20 * MIN}.json`, `planned-${t - 20 * MIN}.json`, `arrivals-${t - 20 * MIN}.json`,
+    `card-07-${t - 20 * MIN}.json`, `board-07-${t - 20 * MIN}.json`, `day-07-${t - 20 * MIN}.json`, `taps-add-${t - 20 * MIN}.json`, `taps-index-${t - 20 * MIN}.json`, `messages-${t - 20 * MIN}.json`];
+  const s = space(marked(Object.fromEntries([st, stOlder, sum, ...others].map(n => [`${DIR}/${n}`, file()]))));
+  const up = createUploader(cfg(DIR), () => {}, { Client: s.Client });
+  await wait(30);
+  const newDis = `disruptions-${t}.json`;
+  up.add(newDis, { kind: 'disruptions', gz: Buffer.from('d') }); await wait(30);
+  check('before the folder has been listed: only this run\'s own files are named', JSON.stringify(up.names()) === JSON.stringify({ disruptions: newDis }), JSON.stringify(up.names()));
+  up.sweep(); await wait(60);
+  const n1 = up.names();
+  check('after a restart with no stations made: the live files name the newest stations file from before, and it is there',
+    n1.stations === st && s.fs.has(`${DIR}/${st}`), JSON.stringify(n1));
+  check('... and the day\'s overview from before (20 minutes old)', n1.daysum === sum && s.fs.has(`${DIR}/${sum}`), JSON.stringify(n1));
+  check('... and nothing else from before: what tells of trains now is named only when this run has made it',
+    JSON.stringify(Object.keys(n1).sort()) === JSON.stringify(['daysum', 'disruptions', 'stations']) && n1.disruptions === newDis, JSON.stringify(n1));
+  // (what a page gets: fetcher/main.mjs puts these names in the live file as they are)
+  const live1 = JSON.parse(JSON.stringify({ files: n1 }));
+  check('the name is a plain file name of its kind, as a page reads it', NAME.test(live1.files.stations) && /^stations-\d+\.json$/.test(live1.files.stations));
+  const newSt = `stations-${t + 1}.json`;
+  up.add(newSt, { kind: 'stations', gz: Buffer.from('s') }); await wait(30);
+  check('this run\'s own stations file is up: it is the one named, at once', up.names().stations === newSt && up.names().daysum === sum, JSON.stringify(up.names()));
+  up.sweep(); await wait(60);
+  check('... and the one from before goes at the next sweep, the overview from before stays named', !s.fs.has(`${DIR}/${st}`) && up.names().stations === newSt && up.names().daysum === sum && s.fs.has(`${DIR}/${sum}`), JSON.stringify(up.names()));
+  await up.close();
+
+  // An overview more than a day old (the fetcher was off for a day): kept as before, not named.
+  const oldSum = `daysum-${t - 25 * H}.json`;
+  const s2 = space(marked({ [`${DIR}/${oldSum}`]: file(), [`${DIR}/${st}`]: file() }));
+  const up2 = createUploader(cfg(DIR), () => {}, { Client: s2.Client });
+  await wait(30);
+  up2.sweep(); await wait(60);
+  check('an overview from before more than a day old: not named (the stations are, whatever their age)', up2.names().daysum === undefined && up2.names().stations === st && s2.fs.has(`${DIR}/${oldSum}`), JSON.stringify(up2.names()));
+  // The file from before gone from the folder (deleted by hand): no longer named after the next listing.
+  s2.fs.delete(`${DIR}/${st}`);
+  up2.sweep(); await wait(60);
+  check('a file from before that is gone from the folder is no longer named', up2.names().stations === undefined, JSON.stringify(up2.names()));
+  await up2.close();
 }
 
 console.log(failed ? `${failed} failed` : 'upload-check: all hold');

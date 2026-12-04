@@ -177,8 +177,19 @@ export function createUploader(cfg, log, { keep = () => false, Client = ssh2.Cli
   // first (a file tried again can arrive after a newer one). Live files are not kept here (they are never named).
   const onSite = new Map();
   const madeOf = name => Number(/-(\d+)\.json$/.exec(name)?.[1] ?? 0);
+  // The file of a kind left on one.com by the run before, named by this run's live files until it has put one of its own
+  // there (2026-12-05, the rest of Codex's point 4: the sweep kept that file, but a page opened after a restart while
+  // Trafikverket's station question failed was told of no stations file at all). Only the kinds an old file is right
+  // for (kind -> named while no older than this): the stations (they change a few times a year) and the day's overview
+  // (the counts of quarters that are past; while its day is still Rewind's). Never what tells of trains now: passings,
+  // planned routes, disruptions, today's cancelled trains and arrivals, the cards, boards and days with their changes
+  // and index, the station messages: a page opened then has none of those until this run has made them, as before.
+  // Known from the sweep's listing of the folder (the first a minute after the start), so not in the first minute.
+  const NAMED_FROM_BEFORE = { stations: Infinity, daysum: 24 * 3600000 };
+  const fromBefore = new Map();   // kind -> the name
   function arrived(kind, name) {
     if (kind === 'live') return;
+    fromBefore.delete(kind);
     const l = onSite.get(kind) ?? [];
     if (!l.some(x => x.name === name)) { l.push({ name, n: madeOf(name) }); l.sort((a, b) => a.n - b.n); }
     onSite.set(kind, l);
@@ -364,8 +375,8 @@ export function createUploader(cfg, log, { keep = () => false, Client = ssh2.Cli
   // The newest file of a kind stays while this run has none of that kind on one.com (2026-12-05, v1 review, Codex's
   // point 4: a start while Trafikverket's station question failed had no stations file, and the first sweep deleted the
   // one the run before had left, a minute after the start). It goes at the first sweep after this run's own file of
-  // that kind is up. Not live files (a page works their names out from the clock) and not history files (above). It is
-  // only kept, not named: the live files name this run's own files (names() below). At most one file per kind stays so.
+  // that kind is up. Not live files (a page works their names out from the clock) and not history files (above). At
+  // most one file per kind stays so. Of two kinds it is named too (NAMED_FROM_BEFORE above), of the others only kept.
   const kindOf = name => name.replace(/-\d+\.json$/, '');
   async function sweep() {
     if (!sftp) return;
@@ -383,6 +394,9 @@ export function createUploader(cfg, log, { keep = () => false, Client = ssh2.Cli
         if (kind === 'live' || kind === 'history' || onSite.has(kind)) continue;
         if (!lastOf.has(kind) || madeOf(filename) > madeOf(lastOf.get(kind))) lastOf.set(kind, filename);
       }
+      // (as the folder is now: one that is gone, or too old by now, is no longer named)
+      fromBefore.clear();
+      for (const [kind, filename] of lastOf) if (now - madeOf(filename) <= (NAMED_FROM_BEFORE[kind] ?? -1)) fromBefore.set(kind, filename);
       for (const { filename } of list) {
         if (!NAME.test(filename) && !TMP.test(filename)) continue;
         if (keep(filename)) continue;
@@ -421,8 +435,9 @@ export function createUploader(cfg, log, { keep = () => false, Client = ssh2.Cli
       queue.push({ op: 'rm', name }); work();
     },
     stats: () => ({ ...stats, waiting: queue.length }),
-    // kind -> the newest file of that kind on one.com, for the live file (fetcher/main.mjs liveTick).
-    names: () => Object.fromEntries([...onSite].map(([kind, l]) => [kind, l[l.length - 1].name])),
+    // kind -> the newest file of that kind on one.com, for the live file (fetcher/main.mjs liveTick): this run's own,
+    // and of a kind it has none of there yet, the one from the run before (stations, the day's overview: fromBefore).
+    names: () => Object.fromEntries([...[...fromBefore].filter(([kind]) => !onSite.has(kind)), ...[...onSite].map(([kind, l]) => [kind, l[l.length - 1].name])]),
     sweep,
     // The viewer count's day files (count/i.php writes them; fetcher/viewers.mjs counts; 2026-11-23): only reading,
     // only that folder beside Spårat's data folder (<site>/count/days), only names like 2026-11-23.txt.
