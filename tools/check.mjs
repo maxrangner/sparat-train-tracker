@@ -272,6 +272,32 @@ add(check('history-check', [...depsOf('tools/history-check.mjs'), 'data/position
 // A full round of tap files stays quick (the saved day of 17 Nov; ~5 s; 2026-11-22).
 add(check('tap-round-check', [...depsOf('tools/tap-round-check.mjs'), 'data/measure/day-2026-11-17.json'],
   plain(['tools/tap-round-check.mjs'], { short: true })));
+// Guard tools that nothing started (v1 review r9-9; in the check since 2026-12-05, each run alone first: all passed,
+// 7 s at most). Offline, no browser, each skipped until a file it reads changes.
+// What a page reads back from the fetcher's files is what Trafikverket sent: every train, every passing, nearly every
+// position report, the rows unchanged (the core recordings through fetcher/state.mjs and fetcher/files.mjs; ~7 s).
+const CORE_NAMES = LIST.slots.map(s => s.core).filter(Boolean);   // (as fetcher-check picks them)
+add(check('fetcher-check', [...depsOf('tools/fetcher-check.mjs'), 'tools/recordings.json', ...CORE_NAMES.flatMap(n => [`data/positions-${n}.jsonl`, `data/timetable-${n}.jsonl`])],
+  plain(['tools/fetcher-check.mjs'], { short: true })));
+// The stops taken out of trains' plans (TODO 77), on the recording of 28 Nov (VR 2021 and 2023, Skövde taken out):
+// kept, saved and written to the card file (deleted-check), and the way not known minute by minute as a passenger
+// could have known it (way-check). Seconds. That recording is not in tools/recordings.json: without it way-check
+// checks nothing (not run then) and deleted-check skips its third part, both said here.
+const DETOUR = k => `data/${k}-2026-11-28T08-16-23-004Z.jsonl`;
+add(check('deleted-check', [...depsOf('tools/deleted-check.mjs'), DETOUR('routes')], plain(['tools/deleted-check.mjs'], { short: true })));
+if (existsSync(DETOUR('timetable'))) add(check('way-check', [...depsOf('tools/way-check.mjs'), DETOUR('timetable'), DETOUR('routes')], plain(['tools/way-check.mjs'], { short: true })));
+else console.log(`note way-check not run: ${DETOUR('timetable')} is not here`);
+if (!existsSync(DETOUR('routes'))) console.log(`note deleted-check runs without its third part (the card file of VR 2023): ${DETOUR('routes')} is not here`);
+// The rule texts tools/deploy.mjs puts on the web host (the safety headers, https, the paused page, the count's
+// folders), read with `deploy.mjs rules`: no settings file, no connection (v1 review r8-6; a second).
+add(check('deploy-rules-check', depsOf('tools/deploy-rules-check.mjs'), plain(['tools/deploy-rules-check.mjs'], { short: true })));
+// The route worker gives the same path as the page's own search (TODO 77 c; 50 searches from the first core
+// recording's timetable; ~6 s). src/path-worker.js is named here: src/path-async.js starts it by a URL, which the
+// imports don't show.
+const WORKER_TT = LIST.recordings.filter(x => x.role === 'core' && x.timetable).map(x => `data/timetable-${x.name}.jsonl`).find(f => existsSync(f));   // (as path-worker-check picks it)
+add(check('path-worker-check', [...depsOf('tools/path-worker-check.mjs', 'src/path-worker.js'), 'tools/recordings.json', 'public/rail-net.json', 'public/stop-places.json', 'data/stations.json', ...(WORKER_TT ? [WORKER_TT] : [])],
+  plain(['tools/path-worker-check.mjs'], { short: true })));
+// Not in the check: tools/resume-check.mjs (back from the background) measures and prints, it has no pass or fail.
 
 // The replays: each recording through the train code, its routes (none drawn straight across: tools/path-check.mjs,
 // 0 of 73,368 pieces since 2026-11-14), and the open train's line following the train (tools/route-follow-check.mjs).
