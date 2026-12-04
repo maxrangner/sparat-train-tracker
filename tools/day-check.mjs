@@ -669,6 +669,9 @@ try {
   const mid = await day();
   expect(mid.T !== null && Math.abs((mid.T - mid.start) / (mid.edge - mid.start) - 0.5) < 0.03, `a finger's drag on the whole bar's timeline to its middle: at ${mid.T === null ? 'live' : ((mid.T - mid.start) / (mid.edge - mid.start)).toFixed(2)}`);
   await fingerTap(page, '#day .day-live');
+  // (waited for, not a fixed 300 ms: with four checks at once the page was still at the earlier moment; the release of
+  // 2026-12-04 stopped on it, and the live-train tap after it found no train)
+  await until(page, () => !window.__day.past && document.getElementById('day-frame').hidden, 5000);
   await sleep(300);
   const back = await page.evaluate(() => ({ past: window.__day.past, frame: !document.getElementById('day-frame').hidden, status: getComputedStyle(document.getElementById('status')).visibility,
     trail: window.__map.getSource('day-trail')?.serialize?.().data?.features?.length ?? 0 }));
