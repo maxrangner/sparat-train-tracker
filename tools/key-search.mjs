@@ -1,9 +1,10 @@
 // Searches for our secrets and fails if one is found (public-plan step 3: "a search of the built page finds no key";
 // plan to beta phase B, 2026-11-17: the search covers every secret and can't be skipped by mistake).
 // The secrets: the Trafikverket key and the passwords, read from the settings files on this computer (SECRETS below,
-// or SECRET_FILES=<file>;<file> to name others). Only values whose name says key, password, secret or token count
-// (not SFTP_HOSTKEY: one.com's public host key). Nothing found to search for is a failure, never a pass. The
-// secrets themselves are never printed.
+// or SECRET_FILES=<file>;<file> to name others). Every value in them counts as a secret unless its name is on the
+// short list NOT_SECRET below (since 2026-12-05, v1 review r7-7: until then only names saying key, password, secret
+// or token counted, so a key named, say, TRAFIKLAB_SWEDEN3_RT was never searched for). Nothing found to search for
+// is a failure, never a pass. The secrets themselves are never printed, only their names.
 // Run: node tools/key-search.mjs [folder]   a folder (default dist-public), every file in it
 //      node tools/key-search.mjs --git      the files git tracks, as they are now on disk (tools/check.mjs)
 //      node tools/key-search.mjs --staged   what is about to be committed (the pre-commit hook)
@@ -14,16 +15,33 @@ import { execFileSync } from 'node:child_process';
 
 // The project's .env, then the settings files kept beside the project folder (D:/dev here; one level up from any
 // working folder of the project, so second working folders find them too).
-const SECRETS = ['.env', '../sparat-site.env', '../sparat-fetcher.env', '../sparat-monitor.env'];
+// Also every other settings file Vite reads in the project folder (.env.local, .env.production, ...: a key put there
+// was never searched for), not the examples git holds (.env.example).
+const SECRETS = [...new Set(['.env', ...readdirSync('.').filter(n => /^\.env\../.test(n) && !/\.example$/.test(n) && statSync(n).isFile()).sort(),
+  '../sparat-site.env', '../sparat-fetcher.env', '../sparat-monitor.env'])];
 const files = process.env.SECRET_FILES ? process.env.SECRET_FILES.split(';').filter(Boolean) : SECRETS;
 
+// The names that are NOT secrets, each one read in the code for what it holds: addresses the public page is built
+// with or anyone may know (the site's, the files', the map's, the counter's; one.com's and the mail server's names),
+// folders, ports, one.com's public host key, the monitor's local address of the fetcher (its usual values stand in
+// monitor/main.mjs), an on/off switch and a time of day. A name not on this list is a secret, whatever it is called:
+// a new harmless setting whose value stands in the code stops the search, by name, until it is added here.
+// Not on it, on purpose: MONITOR_PING_URL (who knows that address can silence the outside warning), LINUX_HOST and
+// the mail addresses (private, not for the public code).
+const NOT_SECRET = new Set(['VITE_DATA_URL', 'VITE_MAP_URL', 'VITE_COUNT_URL', 'SITE_URL', 'SITE_DIR',
+  'SFTP_HOST', 'SFTP_PORT', 'SFTP_HOSTKEY', 'SFTP_DIR', 'MAIL_HOST', 'MAIL_PORT', 'MAIL_SECURE',
+  'MONITOR_DATA_URL', 'MONITOR_DAY_DIR', 'MONITOR_PORT', 'MONITOR_FETCHER', 'MONITOR_SUMMARY_AT']);
+
 const secrets = [];   // [what, value]
+const left = new Set();   // the names left out, said in the first line
 for (const f of files) {
   if (!existsSync(f)) continue;
   for (const line of readFileSync(f, 'utf8').split(/\r?\n/)) {
-    const m = /^\s*([A-Za-z_][\w]*)\s*=\s*(.*)$/.exec(line);
-    if (!m || !/KEY|PASS|SECRET|TOKEN/i.test(m[1]) || /HOSTKEY/i.test(m[1])) continue;
+    const m = /^\s*(?:export\s+)?([A-Za-z_][\w]*)\s*=\s*(.*)$/.exec(line);
+    if (!m) continue;
+    if (NOT_SECRET.has(m[1].toUpperCase())) { left.add(m[1]); continue; }
     const v = m[2].trim().replace(/^['"]|['"]$/g, '');
+    // (a value under 6 characters would be found everywhere: left out, as before)
     if (v.length >= 6 && !secrets.some(([, x]) => x === v)) secrets.push([`${m[1]} (${f})`, v]);
   }
 }
@@ -34,17 +52,20 @@ const KINDS = [['the Trafikverket key', /TRV_KEY$/, true], ['the one.com passwor
 const has = re => secrets.some(([what]) => re.test(what.split(' ')[0]));
 const missing = KINDS.filter(([, re, must]) => must && !has(re)).map(([name]) => name);
 if (missing.length) { console.log(`secret search FAILED: ${missing.join(' and ')} not found to search for (in ${files.join(', ')})`); process.exit(2); }
-console.log(`secret search: looking for ${KINDS.filter(([, re]) => has(re)).map(([name]) => name).join(', ')}`);
+const more = [...new Set(secrets.map(([what]) => what.split(' ')[0]).filter(n => !KINDS.some(([, re]) => re.test(n))))];
+console.log(`secret search: looking for ${KINDS.filter(([, re]) => has(re)).map(([name]) => name).join(', ')}`
+  + (more.length ? `, and ${more.join(', ')}` : '') + (left.size ? ` (not secrets by their names: ${[...left].join(', ')})` : ''));
 
 // A value is found whole, or (16 characters or longer) as its first or last 12 characters: a key cut in two by a
-// build would still show.
-const parts = secrets.map(([what, v]) => [what, v.length >= 16 ? [v, v.slice(0, 12), v.slice(-12)] : [v]]);
+// build would still show. Compared as bytes (until 2026-12-05 as latin1 text: a password with å, ä or ö, two bytes
+// each in a file, never matched; r7-7): the value as UTF-8, and as one byte a letter where that differs.
+const bytesOf = p => { const u = Buffer.from(p, 'utf8'), l = Buffer.from(p, 'latin1'); return u.equals(l) ? [u] : [u, l]; };
+const parts = secrets.map(([what, v]) => [what, (v.length >= 16 ? [v, v.slice(0, 12), v.slice(-12)] : [v]).flatMap(bytesOf)]);
 const found = [];
 let count = 0, bytes = 0;
 function look(name, buf) {
   count++; bytes += buf.length;
-  const s = buf.toString('latin1');
-  for (const [what, ps] of parts) if (ps.some(p => s.includes(p))) found.push(`${what} in ${name}`);
+  for (const [what, ps] of parts) if (ps.some(p => buf.includes(p))) found.push(`${what} in ${name}`);
 }
 
 const mode = process.argv[2] ?? 'dist-public';
