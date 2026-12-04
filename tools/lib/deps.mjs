@@ -25,8 +25,14 @@ function edges(file) {
 }
 
 // Every project code file the entries use (the entries included), sorted.
+// An entry that is not there stops with its name (v1 review r9-10's rest): it was left out without a word, so a check
+// whose tool had been renamed or deleted got a list without it (an empty one, when it was the only entry), its stamp
+// stayed as when it last passed, and the check was "skipped, nothing it reads has changed" for good. Only the entries:
+// a file named inside another's text and not there is still left out (edges), the text may name it without using it.
 export function depsOf(...entries) {
-  const seen = new Set(), todo = entries.flat().filter(f => existsSync(join(ROOT, f)));
+  const seen = new Set(), todo = entries.flat();
+  const gone = todo.filter(f => !existsSync(join(ROOT, f)) || !statSync(join(ROOT, f)).isFile());
+  if (gone.length) throw new Error(`depsOf: no such file: ${gone.join(', ')} (looked for in ${ROOT}; renamed or deleted? name the file as it is now where depsOf is called)`);
   while (todo.length) {
     const f = todo.pop();
     if (seen.has(f)) continue;
