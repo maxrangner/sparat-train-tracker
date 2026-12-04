@@ -236,7 +236,10 @@ const viewText = map => {
 const readView = text => {
   const [zoom, lat, lon, bearing = 0, pitch = 0] = String(text ?? '').split('/').map(Number);
   if (![zoom, lat, lon, bearing, pitch].every(Number.isFinite)) return null;
-  return { zoom, center: [lon, lat], bearing, pitch };
+  // (a latitude past ±90 stopped the page before it started: "Invalid LngLat"; zoom and tilt kept to what the map
+  // takes; the review before version 1, 2026-12-04)
+  if (Math.abs(lat) > 90 || Math.abs(lon) > 360) return null;
+  return { zoom: Math.min(Math.max(zoom, 0), MAX_ZOOM), center: [lon, lat], bearing, pitch: Math.min(Math.max(pitch, 0), 70) };
 };
 // Where the map opens (Max, 2026-11-18: the view is no longer shown in the address): a link's #view=..., else all of
 // Sweden zoomed out. The last place is not remembered any more (Max, 2026-11-18: "change it back ... It should start

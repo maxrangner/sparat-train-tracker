@@ -79,7 +79,10 @@ import { reduceMotion } from './motion.js';
 // from its start); the public page reads the fetcher's files (VITE_DATA_URL; the dev page also #files=<address>, only
 // there: a link can't point the public page elsewhere); else the key (the dev page, the Android dev app). ----
 const hash = hashParams();
-const replay = hash.get('replay');
+// (the public page, the site and the public app, ignores #replay: a link opened it dead, a map with no data that asked
+// Trafikverket with no key; the review before version 1, 2026-12-04)
+const PUBLIC = Boolean(import.meta.env.VITE_DATA_URL);
+const replay = PUBLIC ? null : hash.get('replay');
 const filesBase = replay ? null : (import.meta.env.DEV && hash.get('files')) || import.meta.env.VITE_DATA_URL || null;
 const fromFiles = Boolean(filesBase);
 const live = !replay && (hasKey || fromFiles);   // live data of some kind: stations, disruptions, stats, messages
@@ -240,7 +243,7 @@ const trainPages = createTrainPages({ get stack() { return stack; }, trains, pan
 const stationPages = createStationPages({ get stack() { return stack; }, stations, map, route, favourites, holder, pickTrain: tr => trainPages.pick(tr), trains, live, settings, now });
 const picker = createPicker({ get stack() { return stack; }, holder, openTrain: id => trainPages.open(id) });
 const disPages = createDisruptionPages({ get stack() { return stack; }, disruptions, stationName: stations.name, map, now });
-const about = createAbout({ map, panel, trains, lateness, mode: modeName, debugAsked: hash.get('debug') });
+const about = createAbout({ map, panel, trains, lateness, mode: modeName, debugAsked: hash.get('debug'), keepAsked: !PUBLIC });
 
 // ---- ☰'s menu, The day, the way back ----
 const day = createDay({ map, panel, panelEl, stack: () => stack, frame, feeds: () => feeds, net: () => net, fromFiles, now, drawDelay: DRAW_DELAY_MS,
