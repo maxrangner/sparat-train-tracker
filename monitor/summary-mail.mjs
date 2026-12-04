@@ -134,7 +134,7 @@ export function summaryHtml({ rows, mails, openKeys, ctx = {}, d, day, fine, pro
       viewersOn ? `app ${n0(vDay?.app ?? 0)} · site ${n0(vDay?.site ?? 0)}${vToday ? ` · today so far ${n0(vToday.people)}${vToday.atLeast ? '+' : ''}` : ''}` : 'counted from the next release'),
     tile('Most at once', viewersOn ? n0(vDay?.peak ?? 0) : '–', viewersOn && vDay?.peakAt ? `at ${hm(vDay.peakAt)}` : 'people in the same 5 minutes'),
     tile('Trains at once', n0(d.trainsMax), `most in the 24 hours`),
-    tile('Data freshness', d.fileAgeMed === null ? '–' : `${d.fileAgeMed} s`, `the file viewers read, middle; worst ${secs(d.fileAgeMax)}${d.fileMissingMin ? `; none recent ${d.fileMissingMin} min` : ''}${d.siteDownMin ? `; website down ${d.siteDownMin} min` : ''}`, d.fileAgeMax > 60 || d.siteDownMin ? 'warn' : null),
+    tile('Data freshness', d.fileAgeMed === null ? '–' : `${d.fileAgeMed} s`, `the file viewers read, middle; worst ${secs(d.fileAgeMax)}${d.fileMissingMin ? `; none recent ${d.fileMissingMin} min` : ''}${d.siteDownMin ? `; website down ${d.siteDownMin} min` : ''}${d.siteUnreadableMin ? `; data unreadable ${d.siteUnreadableMin} min` : ''}`, d.fileAgeMax > 60 || d.siteDownMin || d.siteUnreadableMin ? 'warn' : null),
     // (Rewind's holes: the quarters with no history file, monitor/rules.mjs dayNumbers historyMissing; 2026-12-05)
     tile('Fetcher running', d.upPct === null ? '–' : `${d.upPct} %`, `${d.restarts} restart(s)${d.offlineMin ? ` · internet out ${d.offlineMin} min` : ''}${d.historyMissing ? ` · Rewind: no history for ${d.historyMissing} quarter(s) of an hour` : ''}`,
       d.upPct !== null && d.upPct < 99 ? 'bad' : d.historyMissing ? 'warn' : null),

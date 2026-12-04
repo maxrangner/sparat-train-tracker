@@ -271,9 +271,15 @@ function detail(key, r) {
     case 'writes-refused': return `The fetcher is connected to one.com, but every file it tries to write is refused${r.writesRefusedSince ? ` (refused since ${hm(r.writesRefusedSince)})` : ''}. one.com's answer: "${r.writesRefused}". Nothing new reaches the site: viewers see "live data paused".`;
     // (never: none made since the fetcher started, fetcher/files.mjs lateKinds; its age is the time since the start.
     // 2026-12-05, v1 review, Codex's point 4: such a kind was not told at all)
-    case 'data-late': return `Late: ${(r.late ?? []).map(k => k.never ? `${k.kind} (none made since the fetcher started ${Math.round(k.age / 60)} min ago)`
-      : `${k.kind} (newest ${Math.round(k.age / 60)} min old; made every ${k.every >= 60 ? `${Math.round(k.every / 60)} min` : `${k.every} s`})`).join(', ')}. The fetcher's log says why (a question to Trafikverket failing, or the timetable not loading).${
-      (r.late ?? []).some(k => k.never) ? ' A part with none made since the start is missing for viewers who open the page now.' : ''}`;
+    // (of the stations and the day's overview the file from before the restart is named again by the new run, fetcher/
+    // upload.mjs NAMED_FROM_BEFORE, 2026-12-05: those are not missing for a page opened now, when one was on the site)
+    case 'data-late': {
+      const never = (r.late ?? []).filter(k => k.never).map(k => k.kind), old = never.filter(k => k === 'stations' || k === 'daysum');
+      return `Late: ${(r.late ?? []).map(k => k.never ? `${k.kind} (none made since the fetcher started ${Math.round(k.age / 60)} min ago)`
+        : `${k.kind} (newest ${Math.round(k.age / 60)} min old; made every ${k.every >= 60 ? `${Math.round(k.every / 60)} min` : `${k.every} s`})`).join(', ')}. The fetcher's log says why (a question to Trafikverket failing, or the timetable not loading).${
+        never.length > old.length ? ` A part with none made since the start is missing for viewers who open the page now${old.length ? ` (not ${old.join(' and ')})` : ''}.` : ''}${
+        old.length ? ` Of ${old.join(' and ')}, viewers who open the page now get the last file from before the restart, when there was one.` : ''}`;
+    }
     case 'onecom-refused': return 'one.com refused the monitor\'s read of the newest file.';
     case 'site-down': return `${r.one.status === 'error' ? 'The monitor\'s read of the newest file on one.com got no answer at all (status: none)'
       : `one.com's website answered the monitor's read of the newest file with an error (status ${r.one.status})`} for ${LIMITS.siteRows} minutes running, while the home internet works. Viewers see "live data paused" or no page at all.`;
@@ -311,6 +317,9 @@ export function dayNumbers(rows) {
     // the minutes the website did not answer, as the site-down rule judges a row (2026-12-05, TODO 114 "the daily
     // mail": only the 429 and 404 minutes were counted, so a day with the site down read like any other)
     siteDownMin: rows.filter(x => siteDown(x)).length,
+    // ... and the minutes the website answered "found" with something that is not the map's data, as the
+    // site-unreadable rule judges a row (2026-12-05: that state was mailed, but not counted in the day)
+    siteUnreadableMin: rows.filter(x => x.one?.status === 200 && Boolean(x.one.bad)).length,
     // Rewind's holes (2026-12-05, v1 review r7-10): the quarters of the last day with no history file, as the fetcher
     // said last (it counts the day up to then itself: the fetcher was stopped over the whole of such a quarter)
     historyMissing: hist?.historyMissing ?? null, historyQuarters: hist?.historyQuarters ?? null,
@@ -360,7 +369,7 @@ export function summary(rows, mails, openKeys, ctx = {}) {
     '',
     `Fetcher: running ${d.upPct} % of the time, ${d.restarts} restart(s)${d.offlineMin ? `; internet out ${d.offlineMin} min in all` : ''}${d.historyMissing ? `; Rewind has no history for ${d.historyMissing} quarter(s) of an hour${d.historyQuarters ? ` of the last ${d.historyQuarters}` : ''}` : ''}.`,
     `Trafikverket: ${d.asks} questions (${(d.asks / Math.max(1, d.minutes)).toFixed(1)} a minute, most ${d.asksMax} in one minute), ${d.streamsOpened} stream(s) opened, ${d.refused} "too many requests", ${d.trvFailed} failed, ${MB(d.bytesIn)} received.`,
-    `one.com: ${d.upOk} uploads, ${d.upFailed} failed, ${d.reconnects} reconnects, ${MB(d.bytesOut)} sent; the file viewers read was ${d.fileAgeMed ?? '-'} s old in the middle, ${d.fileAgeMax ?? '-'} s at worst when found${d.fileMissingMin ? `, none recent in ${d.fileMissingMin} minute(s)` : ''}${d.siteDownMin ? `, the website did not answer in ${d.siteDownMin} minute(s)` : ''}${d.oneRefused ? `; "too many requests" ${d.oneRefused} time(s)` : ''}.`,
+    `one.com: ${d.upOk} uploads, ${d.upFailed} failed, ${d.reconnects} reconnects, ${MB(d.bytesOut)} sent; the file viewers read was ${d.fileAgeMed ?? '-'} s old in the middle, ${d.fileAgeMax ?? '-'} s at worst when found${d.fileMissingMin ? `, none recent in ${d.fileMissingMin} minute(s)` : ''}${d.siteDownMin ? `, the website did not answer in ${d.siteDownMin} minute(s)` : ''}${d.siteUnreadableMin ? `, the map's data could not be read in ${d.siteUnreadableMin} minute(s)` : ''}${d.oneRefused ? `; "too many requests" ${d.oneRefused} time(s)` : ''}.`,
     `Train positions: the newest report ${d.reportAgeMed ?? '-'} s old in the middle, ${d.reportAgeMax === null ? '-' : d.reportAgeMax < 120 ? d.reportAgeMax + ' s' : Math.round(d.reportAgeMax / 60) + ' min'} at worst; up to ${d.trainsMax ?? '-'} trains at once.`,
     `File sizes (as viewers get them): ${Object.entries(d.sizes).map(([k, s]) => `${k} ${kB(s.med)} (max ${kB(s.max)})`).join(', ')}.`,
     `Fetcher memory: up to ${d.memMax ?? '-'} MB; CPU ${cpuAvg ?? '-'} % on average.`,

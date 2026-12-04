@@ -163,6 +163,10 @@ const cases = [
     if (i === 5) r.restarts = 1;
     if (i >= 25 && i < 50) r.late = [{ kind: 'stations', age: (i - 5) * 60, every: 86400, never: true }, { kind: 'stats', age: 1500, every: 300 }];
   }), ['problem data-late', 'ok data-late']],
+  ['a restart, and no stations file and no number index made since', run('2026-11-17T10:00', 60, (i, r) => {
+    if (i === 5) r.restarts = 1;
+    if (i >= 25 && i < 50) r.late = [{ kind: 'stations', age: (i - 5) * 60, every: 86400, never: true }, { kind: 'taps-index', age: (i - 5) * 60, every: 600, never: true }];
+  }), ['problem data-late', 'ok data-late']],
   // The timetable stuck while positions still come (2026-12-05, v1 review, Codex's point 3): the fetcher's status says
   // how long ago its timetable was last known good (the row's tapsAgo); the monitor dropped it, and nothing was mailed.
   ['the timetable not heard of for 30 minutes, everything else fine', run('2026-11-17T10:00', 80, (i, r) => {
@@ -220,10 +224,17 @@ for (const [name, mails, want] of cases) {
   if (!ok2) bad++;
   console.log(`${ok2 ? 'ok  ' : 'FAIL'} the late data's mail names the kind and its period${ok2 ? '' : `: ${late?.text}`}`);
   const never = cases.find(c => c[0] === 'a restart, and no stations file made since')[1].find(x => x.kind === 'problem');
-  const okN = /Late: stations \(none made since the fetcher started 22 min ago\), stats \(newest 25 min old; made every 5 min\)\./.test(never?.text ?? '') && /missing for viewers who open the page now/.test(never.text)
-    && !/missing for viewers/.test(late?.text ?? '');
+  // (2026-12-05, later: of the stations and the day's overview the file from before the restart is named again, fetcher/
+  // upload.mjs, so the mail no longer calls those missing for viewers; another kind never made still is)
+  const okN = /Late: stations \(none made since the fetcher started 22 min ago\), stats \(newest 25 min old; made every 5 min\)\./.test(never?.text ?? '')
+    && / not loading\)\. Of stations, viewers who open the page now get the last file from before the restart, when there was one\.\n/.test(never.text)
+    && !/missing for viewers/.test(never.text) && !/missing for viewers|from before the restart/.test(late?.text ?? '');
   if (!okN) bad++;
-  console.log(`${okN ? 'ok  ' : 'FAIL'} a kind never made since the start: the mail says so and since when, not "newest ... old"${okN ? '' : `: ${never?.text}`}`);
+  console.log(`${okN ? 'ok  ' : 'FAIL'} a kind never made since the start: the mail says so and since when, not "newest ... old"; of the stations, that the file from before is read${okN ? '' : `: ${never?.text}`}`);
+  const mixed = cases.find(c => c[0] === 'a restart, and no stations file and no number index made since')[1].find(x => x.kind === 'problem');
+  const okM = / not loading\)\. A part with none made since the start is missing for viewers who open the page now \(not stations\)\. Of stations, viewers who open the page now get the last file from before the restart, when there was one\.\n/.test(mixed?.text ?? '');
+  if (!okM) bad++;
+  console.log(`${okM ? 'ok  ' : 'FAIL'} ... and with another kind never made too: that part is missing for viewers, the stations not${okM ? '' : `: ${mixed?.text}`}`);
   const tapsCase = cases.find(c => c[0].startsWith('the timetable not heard of for 30 minutes'))[1];
   const taps = tapsCase.find(x => x.kind === 'problem'), tapsOk = tapsCase.find(x => x.kind === 'ok');
   const okT = /^No timetable changes from Trafikverket \(since about 10:40\)\.\n\nThe fetcher last heard from Trafikverket about the timetable \(changed times, tracks, cancellations\) 11 min ago\. Station boards and train cards show what was known then, and say "updated" with that time\.\n\nWhat to do: Trafikverket's stream of timetable changes may be down/.test(taps?.text ?? '')
@@ -327,6 +338,24 @@ else console.log('ok   the summary after a restart lists the problem mailed befo
     d.siteDownMin === 15 && d.offlineMin === 20 && /, the website did not answer in 15 minute\(s\)/.test(line) && s.html.includes('website down 15 min')
       && dayNumbers(rows.slice(0, 90)).siteDownMin === 0 && !/website/.test(quiet.text) && !quiet.html.includes('website down'),
     `siteDownMin ${d.siteDownMin}, offlineMin ${d.offlineMin}; ${line}`);
+}
+// ... and the minutes the website answered "found" with something that is not the map's data (2026-12-05, left over
+// from 3e26b45: that state got its mail, but the day's numbers did not count it).
+{
+  const t0 = at('2026-11-23T07:01');
+  const rows = Array.from({ length: 600 }, (_, i) => {
+    const r = normal(t0 + i * MIN, { ver: '0.8.0' });
+    if (i >= 100 && i < 112) r.one = { status: 200, age: 5, clockOff: 0, bad: 'not JSON' };
+    if (i >= 200 && i < 203) r.one = { status: 503, age: null };
+    r.offline = isOffline(r);
+    return r;
+  });
+  const d = dayNumbers(rows), s = summary(rows, [], [], {}), quiet = summary(rows.slice(0, 90), [], [], {});
+  const line = s.text.split('\n').find(l => l.startsWith('one.com')) ?? '';
+  check('the daily mail counts the minutes the map\'s data could not be read (12; the 3 minutes of 503 are the website\'s, not these)',
+    d.siteUnreadableMin === 12 && d.siteDownMin === 3 && /, the website did not answer in 3 minute\(s\), the map's data could not be read in 12 minute\(s\)\.$/.test(line)
+      && s.html.includes('; website down 3 min; data unreadable 12 min') && dayNumbers(rows.slice(0, 90)).siteUnreadableMin === 0 && !/could not be read/.test(quiet.text) && !quiet.html.includes('unreadable'),
+    `siteUnreadableMin ${d.siteUnreadableMin}, siteDownMin ${d.siteDownMin}; ${line}`);
 }
 // The daily mail says how many quarters of the day Rewind has no history for (2026-12-05, v1 review r7-10; the
 // fetcher's status counts them, fetcher/history.mjs, and the rows carry its newest word: historyMissing). A fetcher
