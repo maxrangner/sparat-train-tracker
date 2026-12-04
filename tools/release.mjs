@@ -55,6 +55,7 @@ const message = text => (trailer ? `${text}\n\n${trailer}` : text);
 step('main, nothing uncommitted');
 if (git('branch', '--show-current') !== 'main') stop('not on main');
 if (git('status', '--porcelain', '--untracked-files=no')) stop('uncommitted changes in main');
+const headAtStart = git('rev-parse', 'HEAD');   // (for the second look, after the check)
 console.log(`ok: main at ${git('log', '--oneline', '-1')}`);
 
 const [a, b, c] = pkgVersion().split('.').map(Number);
@@ -74,6 +75,25 @@ if (dry) {
 step('the check');
 if (spawnSync(process.execPath, ['tools/check.mjs'], { stdio: 'inherit', env: { ...process.env, SPARAT_AT_ONCE: process.env.SPARAT_AT_ONCE || '2', SPARAT_RELEASE: '1' } }).status !== 0)
   stop('the check did not pass (or no dev page ran for the screen checks: start npm run dev)');
+// The first step's look once more (v1 review r9-5): the check takes minutes to half an hour, and the version commit
+// below is `git commit -a`. A tracked file saved in this folder meanwhile (another session, a tool), or a branch merged
+// into main, went into "version X" unseen and online, with no check run on it. Now that stops the release here, the
+// files named, before any version, tag, upload or push. (Tracked files only, as the first look: a new file never added
+// and the files git ignores, public/rail-net.json among them, are not seen by either.)
+{
+  const names = out => out.split('\n').map(l => l.trim()).filter(Boolean);
+  const list = f => `${f.slice(0, 12).join(', ')}${f.length > 12 ? `, … (${f.length} files)` : ''}`;
+  const branchNow = git('branch', '--show-current');
+  if (branchNow !== 'main') stop(`this folder was switched from main to ${branchNow || 'no branch'} while the check ran`);
+  const head = git('rev-parse', 'HEAD');
+  const committed = head === headAtStart ? [] : names(git('diff', '--name-only', headAtStart, head));
+  const edited = names(git('status', '--porcelain', '--untracked-files=no')).map(l => l.replace(/^\S+\s+/, ''));
+  if (committed.length || edited.length) stop('files changed while the check ran, so the check did not run on what would be released: '
+    + [committed.length ? `main moved from ${headAtStart.slice(0, 7)} to ${head.slice(0, 7)} (${list(committed)})` : '',
+       edited.length ? `changed and not committed: ${list(edited)}` : ''].filter(Boolean).join('; ')
+    + '. Look at them, commit or take them back, then start the release again (its check runs only what they touch)');
+  console.log(`ok: main as it was before the check (${head.slice(0, 7)}${head === headAtStart ? '' : `, moved from ${headAtStart.slice(0, 7)} with no file changed`}, nothing uncommitted)`);
+}
 
 step(`the version: ${pkgVersion()} -> ${next} (${kind})`);
 const branch = `chore/version-${next}`;
