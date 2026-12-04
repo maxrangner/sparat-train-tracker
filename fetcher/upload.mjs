@@ -2,8 +2,8 @@
 // measured"). One connection is kept open; each file is written under a temporary name and then renamed to its new
 // name, so a page never reads half a file (renaming onto a NEW name works there; onto an existing one it doesn't, and
 // every file has a new name anyway). Old names are deleted when the shelf lets go of them. A broken connection is
-// opened again (1 s, 2 s, 5 s ... 30 s) and the waiting files go then: only what the newest live file needs, that
-// file first after them, deletes last (order() below).
+// opened again (1 s, 2 s, 5 s ... 30 s) and the waiting files go then: the newest live file first, then only the
+// newest of each kind, deletes last (order() below).
 // While the line is down the waiting list doesn't grow (2026-11-19, TODO 40; Codex's beta review point 4: 1,427 jobs
 // and 23 MB an hour before): a file the shelf lets go of before it was sent is simply forgotten (its upload and its
 // delete both dropped), so only what is still current waits, plus the deletes of files already on one.com. A file
@@ -94,11 +94,13 @@ export function folderCheck(cfg, { Client = ssh2.Client } = {}) {
 // The order of the waiting jobs, so the map comes back first after a break (2026-11-18: after 40 minutes offline
 // 1708 jobs waited, sent oldest first, and the map stayed empty ~3 minutes after the connection was back).
 // The live files name the newest file of every kind (since 2026-11-21 only once it is on one.com: names() below; puts
-// are queued in the order they are made). So: of the files waiting before the newest live file, only the newest of
-// each kind goes (the next live files name them), then the live file, then the files made after it; deletes last.
+// are queued in the order they are made). So: the newest live file goes first (2026-12-04, v1 review r7-3: behind a
+// round of ~96 tap files at 18:00, midnight, 03:30 and every start it waited 20-50 s, and pages saw nothing new; it
+// names only files already on one.com, so nothing it names is among those waiting), then of the files waiting before
+// it only the newest of each kind (the next live files name them), then the files made after it; deletes last.
 // Older files are never sent (no live file names them), and their deletes are dropped (nothing there to delete).
-// Except the day's history files (2026-11-22): every one waiting goes, right after the live file (a page works their
-// names out from the clock, and each 15 minutes of the day is only in its own file).
+// Except the day's history files (2026-11-22): every one waiting goes, right after the newest of each kind (a page
+// works their names out from the clock, and each 15 minutes of the day is only in its own file).
 // -> { jobs, skipped: puts not sent }
 export function order(queue) {
   let last = -1;
@@ -115,7 +117,7 @@ export function order(queue) {
       else if (q.f.kind !== 'live' && newest.get(q.f.kind) === i) before.push(q); else dropped.add(q.name);
     }
   });
-  return { jobs: [...before, queue[last], ...days, ...after, ...removes.filter(q => !dropped.has(q.name))], skipped: dropped.size };
+  return { jobs: [queue[last], ...before, ...days, ...after, ...removes.filter(q => !dropped.has(q.name))], skipped: dropped.size };
 }
 
 // The fetcher's own last resort (2026-11-24, the hang review, finding 3: nothing restarted a stuck fetcher, and at
