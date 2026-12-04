@@ -183,5 +183,82 @@ const readAll = f => ({ stations: f.stations, trains: f.trains, trips: f.trips, 
   });
 }
 
+// ---------- two tabs on one storage (the review before version 1, Codex's point 18) ----------
+// Each tab saved its whole list as it had it in memory, so a star added in one tab was removed by the next save in
+// the other. Now a tab takes in what is stored before it changes anything, and hears of the other's saves.
+{
+  const two = async (text = null) => { const w = newWorld(); if (text) w.seed('favourites', text); const a = await open('favourites.js'), b = await open('favourites.js'); return { w, a, b }; };
+  const stored = w => JSON.parse(w.text('favourites'));
+  await check('a star in tab 1, then another in tab 2 before it has heard of the first: both are stored', async () => {
+    const { w, a, b } = await two();
+    w.as(a, p => p.favourites.toggle('train', '531'));
+    w.as(b, p => p.favourites.toggle('train', '2611'));
+    return same(stored(w).trains, ['531', '2611']) && same(b.page.favourites.trains, ['531', '2611']);
+  });
+  await check('and once each tab has heard of the other, both show both stars', async () => {
+    const { w, a, b } = await two();
+    w.as(a, p => p.favourites.toggle('train', '531'));
+    w.deliver();
+    if (!same(b.page.favourites.trains, ['531']) || !b.page.favourites.has('train', '531')) return false;
+    w.as(b, p => p.favourites.toggle('station', 'Cst'));
+    w.deliver();
+    return same(a.page.favourites.stations, ['Cst']) && same(a.page.favourites.trains, ['531']) && w.writes === 2;
+  });
+  await check('a trip saved in tab 1, a change pinned in tab 2, a trip edited in tab 1: all three are stored', async () => {
+    const { w, a, b } = await two();
+    w.as(a, p => p.favourites.addTrip('Lu', 'Mc'));
+    w.as(b, p => p.favourites.addChange(CHANGE));
+    w.as(a, p => p.favourites.addTrip('U', 'Mc', 'Cst'));
+    w.as(b, p => p.favourites.replaceChange(CHANGE.key, { ...CHANGE, key: 'edited' }));
+    w.as(a, p => p.favourites.replaceTrip('Lu>Mc', 'Lu', 'Hm'));
+    const s = stored(w);
+    return same(s.trips, [{ key: 'Lu>Hm', from: 'Lu', to: 'Hm', via: null }, TRIP_VIA]) && same(s.changes, [{ ...CHANGE, key: 'edited' }]);
+  });
+  await check('a star taken away in tab 1 is not put back by a save in tab 2; a trip and a change removed likewise', async () => {
+    const { w, a, b } = await two(JSON.stringify(GOOD));
+    w.as(a, (p) => { p.favourites.toggle('train', '531'); p.favourites.removeTrip('Lu>Mc'); p.favourites.removeChange(CHANGE.key); });
+    w.as(b, p => p.favourites.toggle('station', 'Hm'));
+    const s = stored(w);
+    return same(s.trains, []) && same(s.trips, [TRIP_VIA]) && same(s.changes, []) && same(s.stations, ['Cst', 'Lu', 'Hm']) && s.madeUp === 'kept';
+  });
+  await check('the same star tapped in both tabs before either has heard: starred, not undone by the second tap', async () => {
+    const { w, a, b } = await two();
+    const first = w.as(a, p => p.favourites.toggle('train', '531')), second = w.as(b, p => p.favourites.toggle('train', '531'));
+    return first === true && second === true && same(stored(w).trains, ['531']) && b.page.favourites.has('train', '531');
+  });
+  await check('the same star taken away in both tabs before either has heard: gone, not put back', async () => {
+    const { w, a, b } = await two(JSON.stringify(GOOD));
+    const first = w.as(a, p => p.favourites.toggle('train', '531')), second = w.as(b, p => p.favourites.toggle('train', '531'));
+    return first === false && second === false && same(stored(w).trains, []) && !b.page.favourites.has('train', '531');
+  });
+  await check('a newer version saves while this tab is open: this tab then shows none and never writes over it', async () => {
+    const { w, a, b } = await two(JSON.stringify(GOOD));
+    const text = JSON.stringify({ ...GOOD, v: 2, trains: [{ number: '531' }] });
+    w.as(b, () => w.store.setItem('favourites', text));   // (a newer page in the other tab)
+    w.as(a, p => p.favourites.toggle('train', '99'));      // (before this tab has heard)
+    if (w.text('favourites') !== text) return false;
+    w.deliver();
+    w.as(a, (p) => { p.favourites.addTrip('A', 'B'); p.favourites.removeChange(CHANGE.key); });
+    return w.text('favourites') === text && a.page.favourites.stations.length === 0 && a.page.favourites.changes('2000-01-01').length === 0;
+  });
+  await check('the stored data cleared in another tab: this tab shows none once it has heard', async () => {
+    const { w, a, b } = await two(JSON.stringify(GOOD));
+    w.as(b, () => w.store.removeItem('favourites'));
+    w.deliver();
+    return a.page.favourites.trains.length === 0 && a.page.favourites.trips.length === 0;
+  });
+  await check('a storage that takes no more: the stars are kept until the page closes, and saved once it works again', async () => {
+    const { w, a } = await two(JSON.stringify(GOOD));
+    w.full(true);
+    w.as(a, (p) => { p.favourites.toggle('train', '2611'); p.favourites.addTrip('Lu', 'Hm'); p.favourites.toggle('station', 'Hm'); });
+    const f = a.page.favourites;
+    if (!f.has('train', '2611') || !f.has('train', '531') || !f.trip('Lu>Hm') || !f.has('station', 'Hm') || w.text('favourites') !== JSON.stringify(GOOD)) return false;
+    w.full(false);
+    w.as(a, p => p.favourites.toggle('train', '99'));
+    const s = stored(w);
+    return same(s.trains, ['531', '2611', '99']) && s.trips.length === 3 && same(s.stations, ['Cst', 'Lu', 'Hm']);
+  });
+}
+
 console.log(failed ? `${failed} of ${cases} failed` : `store-check: all good (${cases} cases)`);
 process.exit(failed ? 1 : 0);
