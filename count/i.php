@@ -5,7 +5,7 @@
 // call, "<unix time> <id> <a|s>", into days/<Swedish day>.txt. No address, no cookie, no name is kept.
 // The fetcher reads the day files over SFTP and counts (fetcher/viewers.mjs); days/ can't be read from the web
 // (days/.htaccess, put there by tools/deploy.mjs). Files older than 8 days are deleted here.
-// No secret is in this file: the worst a stranger can do is add made-up visits (a day file is capped at 20 MB).
+// No secret is in this file: the worst a stranger can do is add made-up visits (a day file is capped at 2 MB, ~77,000 lines of 26 bytes: ~270 viewers with the page open all day, more in real use; 2026-12-03, was 20 MB: the fetcher reads up to 8 day files into memory, ~400 of its 600 MB already used).
 header('Access-Control-Allow-Origin: *');
 header('Cache-Control: no-store');
 header('X-Content-Type-Options: nosniff');
@@ -20,7 +20,7 @@ $day = date('Y-m-d');
 $file = "$dir/$day.txt";
 clearstatcache();
 $new = !is_file($file);
-if (!$new && filesize($file) > 20000000) { http_response_code(507); exit; }
+if (!$new && filesize($file) > 2000000) { http_response_code(507); exit; }
 file_put_contents($file, time() . " {$m[1]} {$m[2]}\n", FILE_APPEND | LOCK_EX);
 if ($new) {
   // The first call of a day: day files older than 8 days go.

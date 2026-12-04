@@ -7,8 +7,15 @@
 //   all     tiles, page
 //   mark    only makes sure the folder is claimed and data/ holds the fetcher's marker (.sparat-data); nothing else
 //   list    what is on the site
-//   remove  undo: everything in the folder, the fetcher's data/ too; the address shows one.com's placeholder again
-// --sub dev|dev-light (with page, list, remove): a test page in the site's folder dev/ (Max, 2026-11-24: the redesign at
+//   pause   take it down fast, nothing deleted (soft launch, 2026-12-03): every address answers a short "paused" page
+//           (503, paused.html); the test pages in dev/ and dev-light/ too. A page run refuses while paused.
+//   resume  undo pause: the normal rules back, the site as it was within seconds
+//   remove  undo: everything in the folder, the fetcher's data/ too; the address shows one.com's placeholder again.
+//           Stop the fetcher first (it writes into data/ on an open connection); its marker goes last, so a remove
+//           that stops halfway can be run again. Without --sub only with --yes <the site's address> (SITE_URL) typed out
+// Options: only --env, --sub, --yes (`--sub dev` or `--sub=dev`); an unknown one or one without its value stops the
+// run before anything is read or sent.
+// --sub dev|dev-light (with page, list, remove, pause, resume): a test page in the site's folder dev/ (Max, 2026-11-24: the redesign at
 //   sparat.rangner.com/dev/ "to test it away from home"): built for /dev/, it reads the site's own data/ and tiles/;
 //   page writes and deletes only inside dev/, remove deletes only dev/. The site's own page leaves dev/ alone.
 // Settings: the fetcher's (SFTP_HOST, SFTP_PORT, SFTP_USER, SFTP_PASS, SFTP_HOSTKEY) plus SITE_DIR (the address's
@@ -30,28 +37,55 @@ import { fileURLToPath } from 'node:url';
 import ssh2 from 'ssh2';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
-const arg = n => { const i = process.argv.indexOf('--' + n); return i > 0 ? process.argv[i + 1] : undefined; };
+// The options, read before anything else (2026-12-04, v1 review r7-4, Max: all ticked): until then only the exact word
+// was looked for and anything else ignored, so `--sub=dev`, `--sbu dev` or `--sub` with its value forgotten acted on
+// the whole real site, `remove` too. Now: only --env, --sub and --yes, each once and with its value (`--sub dev` and
+// `--sub=dev` both work); any other word stops the run here, before the settings are read or one.com is reached.
+const USAGE = 'node tools/deploy.mjs tiles|page|all|mark|list|pause|resume|remove --env <settings file> [--sub dev|dev-light] [--yes <the site\'s address>, for remove without --sub]';
+const stop = s => { console.log(`deploy: ${s}\n${USAGE}`); process.exit(2); };
 const what = process.argv[2];
+const opts = {};
+for (let i = 3; i < process.argv.length; i++) {
+  const a = process.argv[i], m = /^--([a-z-]+)(=(.*))?$/.exec(a);
+  if (!m) stop(`"${a}" is not an option`);
+  if (!['env', 'sub', 'yes'].includes(m[1])) stop(`unknown option --${m[1]}`);
+  if (m[1] in opts) stop(`--${m[1]} is given twice`);
+  const v = m[2] !== undefined ? m[3] : process.argv[++i];
+  if (v === undefined || v === '' || v.startsWith('-')) stop(`--${m[1]} has no value`);
+  opts[m[1]] = v;
+}
+const arg = n => opts[n];
 const SUBS = ['dev', 'dev-light'];   // test pages in a folder of the site (--sub); the site's own page never touches them
 // (dev-light: the lighter drawing tried beside /dev, Max 2026-12-01: "I don't want this to mess with the others")
 const SUB = arg('sub');
-if (SUB !== undefined && (!SUBS.includes(SUB) || !['page', 'list', 'remove'].includes(what))) {
-  console.log(`--sub takes ${SUBS.join(', ')}, with page, list or remove`); process.exit(2);
+if (!['tiles', 'page', 'all', 'mark', 'list', 'pause', 'resume', 'remove'].includes(what)) stop(`"${what ?? ''}" is not something it does`);
+if (SUB !== undefined && (!SUBS.includes(SUB) || !['page', 'list', 'remove', 'pause', 'resume'].includes(what))) {
+  stop(`--sub takes ${SUBS.join(', ')}, with page, list, remove, pause or resume`);
 }
+// --yes: only for remove without --sub (the whole real site), and there it must be typed (checked against SITE_URL below).
+if (arg('yes') !== undefined && (what !== 'remove' || SUB !== undefined)) stop('--yes goes only with remove without --sub');
 const envPath = arg('env');
-if (!['tiles', 'page', 'all', 'mark', 'list', 'remove'].includes(what) || !envPath) {
-  console.log('node tools/deploy.mjs tiles|page|all|mark|list|remove --env <settings file>'); process.exit(2);
-}
-const cfg = Object.fromEntries(readFileSync(envPath, 'utf8').split(/\r?\n/).filter(l => /^[A-Z_]+=/.test(l))
+if (!envPath) stop('--env <settings file> is missing');
+let envText;
+try { envText = readFileSync(envPath, 'utf8'); } catch (e) { console.log(`deploy: can't read the settings file ${envPath}: ${e.message}`); process.exit(2); }
+const cfg = Object.fromEntries(envText.split(/\r?\n/).filter(l => /^[A-Z_]+=/.test(l))
   .map(l => [l.slice(0, l.indexOf('=')), l.slice(l.indexOf('=') + 1).trim()]));
 for (const k of ['SFTP_HOST', 'SFTP_USER', 'SFTP_PASS', 'SFTP_HOSTKEY', 'SITE_DIR', 'SITE_URL'])
   if (!cfg[k]) { console.log(`${envPath} has no ${k}`); process.exit(2); }
 const SITE = cfg.SITE_DIR.replace(/\/$/, '');
 const URL_ = cfg.SITE_URL.replace(/\/$/, '');
 if (!/^\/webroots\/[0-9a-z]+$/.test(SITE)) { console.log(`SITE_DIR must be a one.com address folder like /webroots/4506cfb2 (got ${SITE})`); process.exit(2); }
+// remove without --sub deletes the whole site (page, data/, the map file, the count's days): only with its address typed.
+if (what === 'remove' && SUB === undefined && arg('yes')?.replace(/\/$/, '') !== URL_) {
+  console.log(`deploy: remove without --sub deletes EVERYTHING at ${URL_} (the page, data/, the map file, the count's days).`
+    + `${arg('yes') !== undefined ? ` --yes ${arg('yes')} is not that address.` : ''}\nIf that is meant, type:\n`
+    + `node tools/deploy.mjs remove --env ${envPath} --yes ${URL_}\n(only a test page: --sub dev or --sub dev-light instead)`);
+  process.exit(2);
+}
 const MARK = '.sparat-site';
 const DATA_MARK = '.sparat-data';   // the fetcher's folder marker (fetcher/upload.mjs MARK)
-const OURS = new Set(['data', 'api', 'tiles', 'count', MARK, ...SUBS]);   // never part of the page's own files
+const PAUSED_PAGE = 'paused.html';   // what every address answers while paused (pause)
+const OURS = new Set(['data', 'api', 'tiles', 'count', MARK, PAUSED_PAGE, ...SUBS]);   // never part of the page's own files
 
 // Cache rules. Root: the page itself is asked again every visit (a new version shows at once); the few named files
 // beside it are kept an hour. assets/: built names change with their content, so they are kept a year. map/, glyphs/,
@@ -68,6 +102,8 @@ RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
 Require all denied
 </Files>
 <IfModule mod_headers.c>
+# Not listed by search engines (not announced, public-plan step 9); the chats' link previews may still read the page
+Header always set X-Robots-Tag "noindex, nofollow"
 <FilesMatch "^(index\\.html)?$">
 Header set Cache-Control "no-cache"
 </FilesMatch>
@@ -99,7 +135,38 @@ Header always set Cache-Control "no-store"
 const HT_DAYS = `# Spårat's viewer count: the day files are read only by the fetcher over SFTP
 Require all denied
 `;
-const ROBOTS ='# Spårat is not announced yet (public-plan step 9): please don\'t list it.\nUser-agent: *\nDisallow: /\n';
+// Paused (pause; undo: resume). Every address answers 503 with paused.html, the folders below included (data/, tiles/
+// and count/ have no rules of their own, so these apply there; dev/ and dev-light/ have their own and get this too).
+// 503 says "for now": search engines and caches keep nothing of it.
+const HT_PAUSED = `# Spårat is PAUSED (tools/deploy.mjs pause; undo: node tools/deploy.mjs resume)
+Options -Indexes
+ErrorDocument 503 /${PAUSED_PAGE}
+RewriteEngine On
+RewriteCond %{HTTPS} !=on
+RewriteCond %{HTTP:X-Forwarded-Proto} !=https
+RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+RewriteRule ^${PAUSED_PAGE.replace('.', '\\.')}$ - [L]
+RewriteRule ^ - [R=503,L]
+<Files ".sparat-site">
+Require all denied
+</Files>
+<IfModule mod_headers.c>
+Header always set Cache-Control "no-store"
+Header always set Retry-After "3600"
+</IfModule>
+`;
+const PAUSED_HTML = `<!doctype html>
+<html lang="sv"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex"><title>Spårat</title>
+<style>html,body{height:100%;margin:0}body{display:flex;align-items:center;justify-content:center;background:#f4f5fa;
+color:#2b2f45;font:18px/1.5 system-ui,-apple-system,"Segoe UI",sans-serif;text-align:center;padding:24px;box-sizing:border-box}
+h1{font-size:28px;margin:0 0 12px}p{margin:4px 0}.en{color:#6b7090}
+@media (prefers-color-scheme:dark){body{background:#15172a;color:#e6e8f5}.en{color:#9a9fc0}}</style></head>
+<body><div><h1>Spårat</h1><p>Spårat är pausat just nu.</p><p class="en" lang="en">Spårat is paused for now.</p></div></body></html>
+`;
+// Search engines are kept off by noindex (HT_ROOT, the page's meta), not here: a chat's link preview reader that obeys
+// robots.txt must reach the page and its picture (2026-12-03). The heavy folders stay shut to every reader.
+const ROBOTS = '# Spårat is not announced yet (public-plan step 9): not listed (noindex).\nUser-agent: *\nDisallow: /data/\nDisallow: /tiles/\nDisallow: /count/\n';
 
 const sha = b => createHash('sha256').update(b).digest('hex');
 const mapFiles = () => readdirSync(join(ROOT, 'data/map')).filter(f => /^sweden-\d{4}-\d\d-\d\d\.pmtiles$/.test(f)).sort();
@@ -145,10 +212,30 @@ async function put(rel, buf) {
     await call('rename', tmp, to);
   }
 }
-async function rmTree(p) {
+// Everything under p but the names in keep (in p itself). A folder something still writes into (the fetcher's data/) is
+// emptied again, a few times, before giving up.
+async function rmTree(p, keep = []) {
   for (const e of await readdir(p)) {
     const full = `${p}/${e.filename}`;
-    if (e.longname.startsWith('d')) { await rmTree(full); await call('rmdir', inside(full)); } else await call('unlink', inside(full));
+    if (keep.includes(e.filename)) continue;
+    if (!e.longname.startsWith('d')) { try { await call('unlink', inside(full)); } catch (err) { if (err.code !== 2) throw err; } continue; }
+    for (let i = 1; ; i++) {
+      await rmTree(full);
+      try { await call('rmdir', inside(full)); break; } catch (err) {
+        if (err.code === 2) break;
+        if (i >= 5) throw new Error(`${full} keeps getting new files (the fetcher? stop it first): ${err.message}`);
+      }
+    }
+  }
+}
+// pause / resume: the rules of the site's folder (or --sub's) swapped; with no --sub the test pages' folders too.
+async function setPaused(on) {
+  if (on) await put(PAUSED_PAGE, PAUSED_HTML);   // (the error page is asked from the root, also for --sub)
+  const homes = SUB ? [HOME] : [SITE, ...SUBS.map(s => `${SITE}/${s}`)];
+  for (const h of homes) {
+    if (h !== SITE && !(await stat(h))) continue;
+    await put(posix.relative(SITE, `${h}/.htaccess`) || '.htaccess', on ? HT_PAUSED : HT_ROOT);
+    log(`${on ? 'paused' : 'resumed'}: ${URL_}${h.slice(SITE.length)}/`);
   }
 }
 async function walkRemote(p, out = []) {
@@ -199,11 +286,20 @@ async function tiles() {
   log(`tiles: ${name} uploaded in ${((Date.now() - t) / 1000).toFixed(0)} s`);
 }
 
+// Only "no such file" answers "not paused"; any other read error stops the run (2026-12-04, v1 review r7-4: it answered
+// false, and the page run then overwrote the paused rules: the site open again).
+async function paused() {
+  let b;
+  try { b = await call('readFile', inside(`${HOME}/.htaccess`)); }
+  catch (e) { if (e.code === 2) return false; throw new Error(`can't read ${HOME}/.htaccess to see whether it is paused: ${e.message}`); }
+  return b.toString().includes('Spårat is PAUSED');
+}
 async function page() {
+  if (await paused()) throw new Error(`${PAGE_URL} is paused: node tools/deploy.mjs resume${SUB ? ` --sub ${SUB}` : ''} first`);
   const name = mapFiles().at(-1);
   if (!name || (await stat(`${SITE}/tiles/${name}`))?.size !== statSync(join(ROOT, 'data/map', name)).size)
     throw new Error(`the map file ${name} is not on the site yet: run tiles first`);
-  const b = spawnSync(process.execPath, ['tools/build-public.mjs', '--data', `${URL_}/data/`, '--map', `${URL_}/tiles/${name}`,
+  const b = spawnSync(process.execPath, ['tools/build-public.mjs', '--data', `${URL_}/data/`, '--map', `${URL_}/tiles/${name}`, '--site', PAGE_URL,
     ...(SUB ? ['--base', `/${SUB}/`] : ['--count', `${URL_}/${COUNT_PHP}`])],
     { cwd: ROOT, stdio: 'inherit' });
   if (b.status !== 0) throw new Error('build:public failed (or the key search found the key): nothing uploaded');
@@ -270,14 +366,18 @@ async function list() {
 
 try {
   if (what === 'list') await list();
-  else if (what === 'remove') {
+  else if (what === 'pause' || what === 'resume') {
+    if (!(await stat(`${SITE}/${MARK}`))) throw new Error(`${SITE} has no ${MARK}: not Spårat's, refusing`);
+    await setPaused(what === 'pause');
+  } else if (what === 'remove') {
     if (!(await stat(`${SITE}/${MARK}`))) throw new Error(`${SITE} has no ${MARK}: not Spårat's, refusing`);
     if (SUB) {
       if (await stat(HOME)) { await rmTree(HOME); await call('rmdir', inside(HOME)); }
       record.files = {}; record.gone = {}; saveRecord();
       log(`removed ${HOME}; ${PAGE_URL} is gone, the site itself untouched`);
     } else {
-      await rmTree(SITE);
+      await rmTree(SITE, [MARK]);   // the marker last: a remove that stops halfway can be run again
+      await call('unlink', inside(`${SITE}/${MARK}`));
       record.files = {}; record.gone = {}; saveRecord();
       log(`removed everything in ${SITE}; ${URL_} shows one.com's placeholder again`);
     }

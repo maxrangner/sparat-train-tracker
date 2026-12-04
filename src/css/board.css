@@ -54,7 +54,7 @@
   .pick-list button:hover, .pick-list button:focus-visible { background: var(--hover); outline: none; }
   /* A computer at full: the name, the messages, the tabs, the search and the column names stay, the rows scroll in a box
      of their own (src/own-list.js, src/board.js; 2026-11-30, as the train card's stops) */
-  @media (min-width: 440px) {
+  @media (min-width: 600px) {
     .pg #board .panel-table { box-sizing: border-box; max-height: var(--list-max, none); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
   }
 }

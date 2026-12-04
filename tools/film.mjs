@@ -172,7 +172,7 @@ const SCENES = [
     act: async (p) => { if (p.__q) await fingerDrag(p, p.__q, { x: p.__q.x - 80, y: p.__q.y + 20 }); }, ms: 1600, frames: 60 },
   // (a phone's page at full: the only map is the strip at the top; one tap closes it, Max's question 2 of 2026-11-29)
   { name: 'page full map tap', setup: async (p) => { await openFromMenu(p, 'settings'); await p.evaluate(() => window.__stack.setLevel(2)); await sleep(900 * SLOW);
-    p.__q = await p.evaluate(() => { const top = document.getElementById('sheet').getBoundingClientRect().top, wide = innerWidth >= 440;
+    p.__q = await p.evaluate(() => { const top = document.getElementById('sheet').getBoundingClientRect().top, wide = innerWidth >= 600;
       for (let y = wide ? 300 : 8; y < (wide ? innerHeight - 60 : top - 6); y += 6) for (let x = wide ? 600 : 100; x < innerWidth - 80; x += 20) {
         if (document.elementFromPoint(x, y)?.tagName === 'CANVAS' && !window.__map.queryRenderedFeatures([[x - 30, Math.max(0, y - 30)], [x + 30, y + 30]]).some(f => /train|station/.test(f.layer.id) || f.layer.type === 'symbol')) return { x, y };
       }
@@ -199,6 +199,10 @@ const SCENES = [
   { name: 'filter → back', setup: async (p) => { await p.evaluate(() => document.querySelector('#line [data-ln^="filter-late"] .line-x')?.click()); await openFromMenu(p, 'filter'); await sleep(800); }, act: p => p.keyboard.press('Escape'), ms: 1300 },
   { name: 'menu → settings', setup: async (p) => { await toRest(p); await openMenu(p); }, act: p => p.click('#open-settings'), ms: 1300 },
   { name: 'settings → back', setup: async (p) => { await openFromMenu(p, 'settings'); await sleep(800); }, act: p => p.keyboard.press('Escape'), ms: 1300 },
+  // About: its top (the buttons, the bug address to copy) and its end (the privacy note; 2026-12-03)
+  { name: 'menu → about', setup: async (p) => { await toRest(p); await openMenu(p); }, act: p => p.click('#help-button'), ms: 1300 },
+  { name: 'about end', setup: async (p) => { await openFromMenu(p, 'about'); await p.evaluate(() => { const m = document.querySelector('#sheet button.panel-more'); if (m && m.offsetParent) m.click(); }); await sleep(1200 * SLOW); },
+    act: p => p.evaluate(() => document.getElementById('about-version').scrollIntoView({ block: 'end', behavior: 'smooth' })), ms: 1200 },
   // (a map tap: the page and the menu go, Home doesn't open the menu again; Max, 2026-11-28)
   { name: 'settings → map click', setup: async (p) => { await openFromMenu(p, 'settings'); await sleep(800); }, act: clickMap, ms: 1500 },
   // (a station opened from the map: on a computer it opens tall, 2026-11-28, UI review question 6)

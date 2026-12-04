@@ -41,7 +41,7 @@ function recorder() {
     let text = '';
     for (const c of el.childNodes) if (c.nodeType === 3) text += c.textContent;
     text = text.trim().replace(/\s+/g, ' ').slice(0, 40) || el.getAttribute('aria-label') || '';
-    return { pg, el: `${el.tagName.toLowerCase()}${cls ? `.${cls}` : ''}`, text, bottom: Boolean(el.closest('.sh-grab, .sh-more') || (innerWidth >= 440 && el.closest('#panel .panel-more'))), btn: Boolean(el.closest('.sh-btns, .panel-buttons')), search: Boolean(el.closest('.sh-search')),
+    return { pg, el: `${el.tagName.toLowerCase()}${cls ? `.${cls}` : ''}`, text, bottom: Boolean(el.closest('.sh-grab, .sh-more') || (innerWidth >= 600 && el.closest('#panel .panel-more'))), btn: Boolean(el.closest('.sh-btns, .panel-buttons')), search: Boolean(el.closest('.sh-search')),
       pinned: Boolean(el.closest('#panel > .panel-head, .tl-head')),
       inList: Boolean(el.closest('#panel .panel-table')),   // (a computer's full card: the stops scroll in their own box, src/own-list.js; 2026-11-30)   // (they stay at the page's top as it scrolls: src/css/train-card.css, sticky)
       roll: Boolean(el.closest('.cd-late, .roll, .st-odo')) };   // (numbers that roll on purpose, src/motion.js roll; Statistik's odometer wheels, in sight at half on its own card since 2026-11-25)
@@ -102,7 +102,7 @@ function recorder() {
     // (the sheet's top band: its top edge down past its top corners, where nothing of the menu may show; below it the box
     // covers the menu sliding behind it)
     const band = parseFloat(getComputedStyle(document.getElementById('sheet')).borderTopRightRadius) || 0;
-    return { nav, sheetBox: [sheet.left, sheet.top, sheet.right, innerWidth >= 440 ? sheet.top + band : sheet.bottom], home, t: ft ?? performance.now(), scroll: pgTop ? Math.round(pgTop.scrollTop) : null, list: (t => (t ? Math.round(t.scrollTop) : null))(document.querySelector('#panel .panel-table')), lvl: window.__stack.level, cls: document.getElementById('panel').className, sheetTop: Math.round(sheet.top * 10) / 10, sheetH: Math.round(sheet.height * 10) / 10, top: window.__stack.top(), els: out };
+    return { nav, sheetBox: [sheet.left, sheet.top, sheet.right, innerWidth >= 600 ? sheet.top + band : sheet.bottom], home, t: ft ?? performance.now(), scroll: pgTop ? Math.round(pgTop.scrollTop) : null, list: (t => (t ? Math.round(t.scrollTop) : null))(document.querySelector('#panel .panel-table')), lvl: window.__stack.level, cls: document.getElementById('panel').className, sheetTop: Math.round(sheet.top * 10) / 10, sheetH: Math.round(sheet.height * 10) / 10, top: window.__stack.top(), els: out };
   };
   // (each frame stamped with its own time, the frame's, not when its reading ended: a reading of hundreds of parts takes
   // a varying while, and two frames read 1 ms apart made a smooth ease look like a lurch; 2026-11-26)
@@ -327,7 +327,7 @@ async function placeChecks(page) {
   return page.evaluate(() => {
     const out = [];
     const sh = document.getElementById('sheet').getBoundingClientRect();
-    const wide = innerWidth >= 440;
+    const wide = innerWidth >= 600;
     if (window.__stack.level === 2 && !(window.__stack.searching && !wide)) {
       const pg = window.__stack.searching ? document.getElementById('search-results') : document.querySelector(`#sheet .pg[data-key="${CSS.escape(window.__stack.top())}"]`);
       if (pg) {
@@ -383,7 +383,7 @@ async function resetView(page) {
   await until(page, () => window.__map.queryRenderedFeatures({ layers: ['train-dots'] }).length > 3, 20000);
 }
 const loneTrain = (page, exclude) => page.evaluate((ex) => {   // (exclude: an id or a list of ids)
-  const m = window.__map, wide = innerWidth >= 440, shown = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sheet-shown')) || 120;
+  const m = window.__map, wide = innerWidth >= 600, shown = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--sheet-shown')) || 120;
   for (const f of m.queryRenderedFeatures({ layers: ['train-dots'] })) {
     if (ex.includes(f.properties.id)) continue;
     const q = m.project(f.geometry.coordinates);

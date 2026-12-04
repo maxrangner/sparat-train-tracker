@@ -145,11 +145,21 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
   }
 
   // (Settings → At most 60 frames a second: the whole page's frames, the map's too, src/frame-cap.js)
+  // A safety net (the review before version 1, 2026-12-04): one error in one frame ended the loop, every train standing
+  // still until a reload. The next frame is asked for whatever happens; the error still goes to the page's error
+  // catcher (index.html: the connection screen), the first and then one a minute or so, not 60 a second.
+  let frameErrors = 0;
   function frame(ts) {
+    try { frameWork(ts); } catch (e) {
+      if (frameErrors++ % 3600 === 0) setTimeout(() => { throw e; });
+    }
+    requestAnimationFrame(frame);
+  }
+  function frameWork(ts) {
     if (lastFrameTs !== null) { const d = ts - lastFrameTs; if (d > 3 && d < 100) framePeriod += (d - framePeriod) * 0.1; }
     lastFrameTs = ts; frameNo++;
     const view = day();
-    if (view?.past) { dayFrame(ts, view); requestAnimationFrame(frame); return; }
+    if (view?.past) { dayFrame(ts, view); return; }
     if (trailShown || headShown) { trailShown = null; headShown = false; map.setTrail(null); }   // (back to live: the Rewind train's line goes)
     if (tailsShown) { tailsShown = false; map.setTails(null); }   // (and the trails)
     const t = now() - drawDelay;
@@ -197,7 +207,6 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
     // (drawn in this frame only when the open train moved a tenth of a pixel or more)
     if (sel) map.drawIfMoved(sel);
     map.drawTrains();   // (the trains that moved, once, everything else of this frame in place)
-    requestAnimationFrame(frame);
   }
 
   if (import.meta.env.DEV) window.__drawn = () => ({ all: all.length, drawn: drawn.length });   // (tools/back-check.mjs)

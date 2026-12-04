@@ -100,6 +100,10 @@ const KEYS = {
 };
 const STORE = 'settings';
 
+// The shape's version, saved with it (since 2026-12-04, the review before version 1). None saved: 1. Each setting is
+// checked as it is read and stands alone, so a page reads any version's settings it knows; a new kind of value gets a
+// new name, not a new meaning for an old one; a page never lowers the version it found.
+const V = 1;
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem(STORE) ?? '{}') ?? {}; } catch { /* storage blocked or broken: defaults */ }
 // (the card's own switch until 2026-11-22: taken over once)
@@ -162,6 +166,7 @@ export function setSetting(key, value) {
   if (v === undefined || v === settings[key]) return false;
   settings[key] = v;
   saved[key] = v;
+  if (!(saved.v >= V)) saved.v = V;
   try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch { /* not remembered, but used now */ }
   const now = new URLSearchParams(location.hash.slice(1));   // as it is now (other settings, #replay and the like)
   if (now.has(KEYS[key].param)) {

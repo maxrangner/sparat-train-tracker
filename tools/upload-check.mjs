@@ -206,8 +206,9 @@ for (const [name, entries, dirOrRe, re] of refusals) {
   check('reconnect: looked again and refused', /has no \.sparat-data/.test(st.refused ?? '') && !s.fs.has(`${DIR}/live-8.json`), st.refused);
 }
 
-// 9. After a break the map comes back first (2026-11-18): of the files waiting, only the newest of each kind made
-// before the newest live file go, then that live file, then newer files; deletes last; older files never.
+// 9. After a break the map comes back first (2026-11-18): the newest live file first (2026-12-04, v1 review r7-3: it
+// names only files already on one.com), then of the files waiting only the newest of each kind made before it, then
+// newer files; deletes last; older files never.
 {
   const put = (name, kind) => ({ op: 'put', name, f: { kind, gz: Buffer.from(name) } });
   const q = [put('card-01-1.json', 'card-01'), put('live-1.json', 'live'), put('card-01-2.json', 'card-01'), { op: 'rm', name: 'stats-0.json' },
@@ -215,14 +216,20 @@ for (const [name, entries, dirOrRe, re] of refusals) {
     put('card-01-4.json', 'card-01')];
   const { jobs, skipped } = order(q);
   const got = jobs.map(j => `${j.op} ${j.name}`).join(', ');
-  check('order: newest of each kind, the live file, newer files, deletes', got === 'put card-01-2.json, put passings-3.json, put live-2.json, put card-01-4.json, rm stats-0.json', got);
+  check('order: the live file, newest of each kind, newer files, deletes', got === 'put live-2.json, put card-01-2.json, put passings-3.json, put card-01-4.json, rm stats-0.json', got);
   check('order: older files skipped and counted', skipped === 2, String(skipped));
-  // History files: every one waiting goes (each holds its own 15 minutes), right after the live file.
+  // History files: every one waiting goes (each holds its own 15 minutes), after the live file.
   const h = [put('history-10.json', 'history'), put('live-3.json', 'live'), put('history-11.json', 'history'), put('stats-1.json', 'stats'),
     put('stats-2.json', 'stats'), put('live-4.json', 'live'), put('history-12.json', 'history')];
   const hgot = order(h).jobs.map(j => j.name).join(', ');
-  check('order: every waiting history file goes, after the live file', hgot === 'stats-2.json, live-4.json, history-10.json, history-11.json, history-12.json', hgot);
+  check('order: every waiting history file goes, after the live file', hgot === 'live-4.json, stats-2.json, history-10.json, history-11.json, history-12.json', hgot);
   check('order: nothing to reorder without a live file', order(q.slice(0, 1)).jobs.length === 1 && order([put('a-1.json', 'a'), put('a-2.json', 'a')]).jobs.length === 2);
+  // A tap round (18:00, midnight, 03:30, a start: 96 group files and taps-add at once), then a live file: the live
+  // file goes out first, not after the whole round (it waited 20-50 s behind it before).
+  const round = [...['card', 'board', 'day'].flatMap(k => Array.from({ length: 32 }, (_, i) => put(`${k}-${String(i).padStart(2, '0')}-5.json`, `${k}-${String(i).padStart(2, '0')}`))),
+    put('taps-add-5.json', 'taps-add'), put('live-6.json', 'live')];
+  const r = order(round).jobs;
+  check('order: after a tap round the live file goes first', r[0].name === 'live-6.json' && r.length === round.length, `${r[0].name} first of ${r.length}`);
 
   // The same through the uploader: everything made during a break, then the connection back.
   const s = space(marked());
@@ -232,7 +239,7 @@ for (const [name, entries, dirOrRe, re] of refusals) {
   await wait(2500);
   const st = up.stats(); await up.close();
   const sent = s.ops.filter(o => o[0] === 'rename').map(o => o[2].slice(DIR.length + 1)).join(', ');
-  check('after a break: only what the map needs, the live file after what it names', sent === 'card-01-2.json, passings-3.json, live-2.json, card-01-4.json', sent);
+  check('after a break: only what the map needs, the live file first', sent === 'live-2.json, card-01-2.json, passings-3.json, card-01-4.json', sent);
   check('after a break: the skipped files counted', st.skipped + st.forgotten === 2 && st.waiting === 0, JSON.stringify(st));
 }
 

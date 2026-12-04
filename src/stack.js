@@ -1,6 +1,6 @@
 // The one sheet and its stack of pages (Max's pick A, "One sheet", 2026-11-22; the sketch:
 // docs/reviews/2026-11-22-ui/design/sketch/dir-a-sheet.js). One sheet never leaves the bottom of the screen (on a
-// computer, 440 px wide and up, it floats at the bottom left, 420 px wide). Everything opened is a page in it, on a
+// computer, 600 px wide and up, it floats at the bottom left, 420 px wide). Everything opened is a page in it, on a
 // stack: Home at the bottom, then a train, a station's board, a disruption, a company, Settings... Each page has a
 // key ('home', 'train:<id>', 'station:<sig>', 'dis:<id>', 'dislist', 'co:<brand>', 'kind:<k>', 'late', 'still',
 // 'pick:<ids>', 'page:settings', 'page:help', 'page:conn'). There is no back chip (Max, 2026-11-23: "Remove home
@@ -140,7 +140,7 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   // only one part is below ("Fler avgångar"), else "Mer" (Home: "There is more than störningar down there"); moreWord.
   fadeEl.innerHTML = `<button type="button" class="sh-more" tabindex="-1" aria-label="${esc(t('moreBelow'))}"><span class="sh-word"></span>${icon('chevronDown', 18)}</button>`;
   sheet.append(fadeEl);
-  // A computer (440 px wide and up): the handle's dash becomes a small arrow (Max, 2026-11-23: the dash is a phone
+  // A computer (600 px wide and up): the handle's dash becomes a small arrow (Max, 2026-11-23: the dash is a phone
   // thing): ⌃ at rest (a tap raises the sheet), ⌄ raised (a tap lowers it); src/css/sheet.css .sh-arrow. A phone keeps the dash.
   // With more below, the same word as the phone's sign beside it.
   // (the word and the arrow one pill, lit together under the mouse: Max, 2026-11-24 "v-pill background blocks 'mer'")
@@ -1193,6 +1193,14 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     onSearch(false);
   }
   input.addEventListener('focus', openSearch);
+  // The search opened on a word, without the keyboard (a shared or starred train with no run now: the search's own
+  // "No train 531 today."; the review before version 1, 2026-12-04).
+  function searchFor(q) {
+    if (srch) { input.value = q; input.dispatchEvent(new Event('input')); return; }
+    if (stack.length > 1) backTo(0, 0);
+    input.value = q;
+    openSearch();
+  }
   // (only while searching: a field left focused after the search closed took Esc and did nothing, so the first Esc over
   // a page was lost; stats-board-check, 2026-11-24)
   input.addEventListener('keydown', (e) => { if (e.key !== 'Escape') return; if (!srch) { input.blur(); return; } e.stopPropagation(); closeSearch(); setIndex(preSearch); });
@@ -1235,8 +1243,11 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   // address, also brings a popstate, and was taken for a back press that undid it; debug-check, 2026-11-24. A back keeps
   // the history's length; a new entry changes it or replaces ours.)
   let guarded = false, guardLen = 0;
+  // (an entry of ours already current: a reload, a tab brought back or duplicated: taken over, not one more pushed on top
+  // of it; back did nothing twice and then left the site, the review before version 1, 2026-12-04)
+  const adopt = () => { try { if (history.state?.sparat) { guarded = true; guardLen = history.length; } } catch { /* (a sandboxed frame) */ } return guarded; };
   function guard() {
-    if (!ready || NATIVE || guarded) return;
+    if (!ready || NATIVE || guarded || adopt()) return;
     if (stack.length > 1 || idx > 0 || srch || held()) { try { history.pushState({ sparat: 1 }, ''); guarded = true; guardLen = history.length; } catch { /* (a sandboxed frame) */ } }
   }
   addEventListener('popstate', (e) => {
@@ -1255,6 +1266,7 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   measure();
   ready = true;
   show(homePg, null, 0, { level: 0 });
+  if (!NATIVE) adopt();   // (back from it at the start: nothing to close, so it leaves at once, not after a dead press)
 
   // (what floats on the sheet's edge changed without the sheet moving: the chips hidden by ☰'s menu, a width change)
   const edgeChanged = () => render(shownTo, true);
@@ -1277,7 +1289,7 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     get target() { return { ...target }; },
     whenSettled: () => (gliding ? new Promise((r) => { waiters.push(r); }) : Promise.resolve({ ...target })),
     onSettled(fn) { settledFns.add(fn); return () => settledFns.delete(fn); },
-    openSearch, closeSearch, refreshBar: syncBar, recent: () => [...lately], remember: recent,
+    openSearch, closeSearch, searchFor, refreshBar: syncBar, recent: () => [...lately], remember: recent,
     onSearch(fn) { onSearch = fn; },
     pageEl: key => stack.find(p => p.key === key)?.el ?? null,
     pageDef: key => stack.find(p => p.key === key)?.def ?? null,

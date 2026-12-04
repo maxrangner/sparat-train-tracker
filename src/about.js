@@ -20,7 +20,7 @@ const DEBUG_KEY = 'debugShown';
 const TAPS = 7, TAP_GAP_MS = 1500, SAID_MS = 2500;   // taps in a row at most TAP_GAP_MS apart; "Debug on" shown this long
 const version = () => `${typeof __VERSION__ === 'string' ? __VERSION__ : '?'} (${typeof __BUILD__ === 'string' ? __BUILD__ : '?'})`;
 
-export function createAbout({ map, panel, trains, lateness, mode, debugAsked }) {
+export function createAbout({ map, panel, trains, lateness, mode, debugAsked, keepAsked = true }) {
   const el = document.getElementById('help');
   el.querySelector('.about-logo').innerHTML = logoSvg({ id: 'about-logo' });
   document.querySelector('#kofi-button .about-ic').innerHTML = `<img src="${kofiCup}" alt="">`;   // (the words say where it goes)
@@ -40,6 +40,7 @@ export function createAbout({ map, panel, trains, lateness, mode, debugAsked }) 
   window.__bugMail = bugMail;   // (tools: the mail a tap would open)
   document.getElementById('bug-button').onclick = () => { window.location.href = bugMail(); };
   el.querySelector('.about-soon').hidden = true;
+  document.getElementById('bug-address').textContent = bugAddress();
 
   // The version and the commit it was built from (vite.config.js): a report names its build; "dev" on the PC's page.
   const versionEl = document.getElementById('about-version');
@@ -49,12 +50,14 @@ export function createAbout({ map, panel, trains, lateness, mode, debugAsked }) 
   const settingsEl = document.getElementById('settings');
   let debugShown = import.meta.env.DEV;
   try { const v = localStorage.getItem(DEBUG_KEY); if (v !== null) debugShown = v === 'true'; } catch { /* storage blocked: the default */ }
-  function showDebug(on) {
+  function showDebug(on, keep = true) {
     debugShown = on;
-    try { localStorage.setItem(DEBUG_KEY, String(on)); } catch { /* used now, not remembered */ }
+    if (keep) try { localStorage.setItem(DEBUG_KEY, String(on)); } catch { /* used now, not remembered */ }
     settingsEl.classList.toggle('debug', on);
   }
-  if (debugAsked !== null) showDebug(debugAsked !== 'off'); else settingsEl.classList.toggle('debug', debugShown);
+  // (#debug in a link: on the public page for this visit only; it switched Debug on for good on a stranger's phone, the
+  // review before version 1, 2026-12-04. The seven taps on the version still keep it.)
+  if (debugAsked !== null) showDebug(debugAsked !== 'off', keepAsked); else settingsEl.classList.toggle('debug', debugShown);
   let taps = 0, lastTap = 0, sayTimer = null;
   versionEl.addEventListener('click', () => {
     const at = Date.now();

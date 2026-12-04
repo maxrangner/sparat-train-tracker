@@ -16,6 +16,7 @@ import { icon } from './icons.js';
 import { minutesText } from './tag.js';
 import { lateClass } from './lateness.js';
 import { stateHtml } from './state.js';
+import { nextRow } from './next-stop.js';
 
 const FEED_MS = 5000;           // a fix fed this often
 const KEEP_MS = 3 * 60 * 1000;  // fixes kept this long
@@ -99,7 +100,7 @@ export function createRide({ map, stack, line, drawDelay, frame, info, stationNa
       if (!el) return;
       const late = lateOf(id), to = route?.to ? stationName(route.to) : null;
       const stops = (route?.stops ?? []).filter(s => s.advertised);
-      const next = stops.find(s => !s.actual && !s.canceled);
+      const next = stops[nextRow(stops)];   // (the card's rule: a later stop with a time means this one is passed)
       let body;
       if (!route) body = stateHtml('loading', t('loadingRoute'));
       else if (!next) body = stateHtml('empty', t('rideArrived'));

@@ -14,10 +14,18 @@ import { summaryHtml } from './summary-mail.mjs';
 //   sizes { kind: gzip bytes }, memMB, cpuPct
 // The home internet counts as out only when both ways out fail: the monitor gets no answer at all from one.com AND the
 // running fetcher can't reach Trafikverket either (failed questions, or its streams not live: a dead stream is noticed
-// within a minute). one.com alone not answering is one.com's trouble, judged by the other rules ("uploads failing").
+// within a minute). one.com alone not answering is one.com's trouble, judged by the other rules ("the website does not
+// answer"; "uploads failing" when its SFTP side is out too).
 export function isOffline(r) {
   return r.one?.status === 'error' && r.up && (r.trvFailed > 0 || r.feeds !== 'stream/stream');
 }
+// The website not answering the monitor's read (2026-12-04, v1 review r7-1, Max: all ticked): one.com's web side
+// answered neither 200 nor 404 (500/503/403: a host fault, a suspended account, a broken .htaccess, the site paused),
+// or nothing at all ('error': a certificate expired, the name not found) while the internet works (the fetcher answers
+// and reaches Trafikverket, so not offline). Uploads go over SFTP to another machine and may still work, so no other
+// rule saw it. "Too many requests" (429) has its own rule; 'off' is no address set.
+const siteDown = x => x.one?.status === 'error' ? x.up && !isOffline(x)
+  : typeof x.one?.status === 'number' && ![200, 404, 429].includes(x.one.status);
 
 export const LIMITS = {
   quietMs: 30 * 60000,     // at most one mail per problem in this time
@@ -26,6 +34,7 @@ export const LIMITS = {
   asksPerMin: 20, asksRows: 2, // more than 20 questions a minute, 2 minutes running (normal: 2-4; a start ~10)
   uploadS: 120,            // no good upload for 2 minutes
   fileS: 60,               // the newest file on one.com older than 60 s
+  siteRows: 3,             // the website answering neither 200 nor 404, 3 minutes running
   reportS: 600, dayFrom: 6, dayTo: 23,   // no new train report for 10 minutes, 06:00-23:00
   offlineRows: 3,          // an internet loss is mailed (afterwards) from 3 minutes
   settleRows: 3,           // after an internet loss, the network rules wait 3 minutes (streams come back after ~1)
@@ -71,6 +80,11 @@ const PROBLEMS = {
     on: r => r.one.status === 429,
     off: (r, h) => h.slice(-LIMITS.clearRows).every(x => x.one.status !== 429),
     subject: 'one.com answers "too many requests"', ok: 'one.com answers normally', look: 'Viewers may be refused too. Nothing to do at home; tell Claude (it is one.com\'s limit).' },
+  'site-down': { net: true,
+    on: (r, h) => h.slice(-LIMITS.siteRows).length === LIMITS.siteRows && h.slice(-LIMITS.siteRows).every(siteDown),
+    off: r => [200, 404].includes(r.one?.status),
+    subject: 'the website does not answer', ok: 'the website answers',
+    look: 'Open the site in a browser. If you paused it (tools/deploy.mjs pause), this is expected until resume. Otherwise look at one.com\'s control panel (the account, the site, its certificate) and tell Claude.' },
   'stale-file': { net: true,
     // Two reads running found no file younger than 60 s (a 404 or an old one; a refused or failed read says nothing).
     on: (r, h) => h.slice(-2).length === 2 && h.slice(-2).every(x => x.up && x.upFor >= 180 && [200, 404].includes(x.one.status) && (x.one.age === null || x.one.age > LIMITS.fileS)),
@@ -207,6 +221,8 @@ function detail(key, r) {
     }
     case 'data-late': return `Late: ${(r.late ?? []).map(k => `${k.kind} (newest ${Math.round(k.age / 60)} min old; made every ${k.every >= 60 ? `${Math.round(k.every / 60)} min` : `${k.every} s`})`).join(', ')}. The fetcher's log says why (a question to Trafikverket failing, or the timetable not loading).`;
     case 'onecom-refused': return 'one.com refused the monitor\'s read of the newest file.';
+    case 'site-down': return `${r.one.status === 'error' ? 'The monitor\'s read of the newest file on one.com got no answer at all (status: none)'
+      : `one.com's website answered the monitor's read of the newest file with an error (status ${r.one.status})`} for ${LIMITS.siteRows} minutes running, while the home internet works. Viewers see "live data paused" or no page at all.`;
     case 'stale-file': return r.one.age === null ? 'No recent file is found on one.com.' : `The newest file on one.com is ${r.one.age} s old.`;
     case 'clock-off': return `The Linux PC's clock is ${Math.abs(r.one.clockOff)} s ${r.one.clockOff > 0 ? 'ahead of' : 'behind'} one.com's.`;
     case 'no-reports': return r.reportAge === null ? 'No position report since the fetcher started.' : `The newest position report is ${Math.round(r.reportAge / 60)} min old.`;

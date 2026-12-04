@@ -112,8 +112,11 @@ function madeDay(day) {
 }
 
 // ---------- the counter on one.com: count/i.php ----------
+// No PHP here: the counter is not checked, and the tool says so by exit 3 (2026-12-04, v1 review r9-2, Max: all ticked:
+// a plain "skip" with exit 0 was stamped as a full pass, so an i.php change went out with a green check).
 const PHP = join(ROOT, 'data/php/php.exe');
-if (!existsSync(PHP)) console.log('skip the counter (count/i.php): no portable PHP in data/php (see the top of this file)');
+const noPhp = !existsSync(PHP);
+if (noPhp) console.log('note the counter (count/i.php) not checked: no portable PHP in data/php (see the top of this file)');
 else {
   const dir = mkdtempSync(join(tmpdir(), 'count-check-'));
   mkdirSync(join(dir, 'count'));
@@ -142,8 +145,11 @@ else {
     const get = await fetch(url).then(r => r.status);
     check(`the counter: wrong lines refused (${refused.join(' ')}), a plain visit too (${get}), nothing written`,
       refused.every(s => s === 400) && get === 405 && readFileSync(join(days, `${day}.txt`), 'utf8').trim().split('\n').length === 2);
-    writeFileSync(join(days, `${day}.txt`), Buffer.alloc(20000001, 'x'));
-    check('the counter: a day file over 20 MB takes no more', (await post('abcdefghij12 s')) === 507);
+    // The cap (2,000,000 bytes since 2026-12-03, was 20 MB; the v1 review r9-2: the test still used 20 MB, so it held
+    // either cap): a file at exactly the cap takes one more line, then it is over and takes no more.
+    writeFileSync(join(days, `${day}.txt`), Buffer.alloc(2000000, 'x'));
+    const atCap = await post('abcdefghij12 s'), overCap = await post('abcdefghij12 s');
+    check(`the counter: a day file at 2 MB takes one more line (${atCap}), just over 2 MB no more (${overCap})`, atCap === 204 && overCap === 507);
   } finally {
     php.kill();
     await new Promise(r => setTimeout(r, 300));
@@ -151,5 +157,5 @@ else {
   }
 }
 
-console.log(bad ? `viewers check FAILED (${bad})` : 'viewers check ok');
-process.exit(bad ? 1 : 0);
+console.log(bad ? `viewers check FAILED (${bad})` : noPhp ? 'viewers check: the rest ok; the counter (count/i.php) not checked: no portable PHP in data/php' : 'viewers check ok');
+process.exit(bad ? 1 : noPhp ? 3 : 0);

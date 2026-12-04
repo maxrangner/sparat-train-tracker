@@ -539,7 +539,11 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
     if (!edit && !info?.route) return null;
     let el = null, at = null, deps = null, failed = false;
     // The stops still ahead where the train arrives (not its first, not cancelled).
-    const stops = () => (info.route?.stops ?? []).filter((s, i) => i > 0 && s.advertised && s.activity === 'Ankomst' && !s.canceled && !s.actual);
+    // (after the last stop with a time: one passed without a time is not ahead; the card's rule, src/next-stop.js)
+    const stops = () => {
+      const all = info.route?.stops ?? [], last = all.findLastIndex(s => s.actual);
+      return all.filter((s, i) => i > 0 && i > last && s.advertised && s.activity === 'Ankomst' && !s.canceled && !s.actual);
+    };
     const arrAt = sig => { const s = stops().find(x => x.station === sig); return s ? { ...s, number: info.number } : null; };
     function draw() {
       if (!el) return;

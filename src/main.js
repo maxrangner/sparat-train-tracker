@@ -79,7 +79,10 @@ import { reduceMotion } from './motion.js';
 // from its start); the public page reads the fetcher's files (VITE_DATA_URL; the dev page also #files=<address>, only
 // there: a link can't point the public page elsewhere); else the key (the dev page, the Android dev app). ----
 const hash = hashParams();
-const replay = hash.get('replay');
+// (the public page, the site and the public app, ignores #replay: a link opened it dead, a map with no data that asked
+// Trafikverket with no key; the review before version 1, 2026-12-04)
+const PUBLIC = Boolean(import.meta.env.VITE_DATA_URL);
+const replay = PUBLIC ? null : hash.get('replay');
 const filesBase = replay ? null : (import.meta.env.DEV && hash.get('files')) || import.meta.env.VITE_DATA_URL || null;
 const fromFiles = Boolean(filesBase);
 const live = !replay && (hasKey || fromFiles);   // live data of some kind: stations, disruptions, stats, messages
@@ -100,20 +103,31 @@ translatePage();
 // ---- The data engines ----
 // The rail network: the tracks the trains follow and the rail lines on the map; positions wait for it (failed: straight
 // lines between reports).
+// Asked until it arrives (the review before version 1, 2026-12-04: one failure left the whole visit without tracks,
+// trains gliding straight): again after 5, 15 and 30 s, then every minute. netReady (what the positions wait for)
+// settles at the first answer, or as nothing after 20 s (a slow line: the download goes on); netAny when it is in,
+// however late: the trains, the routes, the rail lines and an open card's line take it then.
 const netUrl = new URL('rail-net.json', location.href).href;
-const netReady = loadNet(netUrl).catch((e) => {
-  console.warn(`rail network: ${e.message} (run node tools/rail-net.mjs)`);
-  return null;
-});
+const NET_RETRY_MS = [5000, 15000, 30000], NET_RETRY_LAST_MS = 60000, NET_WAIT_MS = 20000;
+let gotNet;
+const netAny = new Promise((r) => { gotNet = r; });
+function tryNet(tries = 0) {
+  return loadNet(netUrl).then((n) => { gotNet(n); return n; }, (e) => {
+    console.warn(`rail network: ${e.message} (run node tools/rail-net.mjs)`);
+    setTimeout(() => tryNet(tries + 1), NET_RETRY_MS[tries] ?? NET_RETRY_LAST_MS);
+    return null;
+  });
+}
+const netReady = Promise.race([tryNet(), new Promise(r => setTimeout(() => r(null), NET_WAIT_MS))]);
 let net = null;
-netReady.then((n) => { net = n; });
+netAny.then((n) => { net = n; });
 const trains = createTrains(fromFiles ? { delayMs: FILES_DELAY_MS } : {});
 const DRAW_DELAY_MS = trains.DELAY_MS;   // how far behind real time the map is drawn
 if (import.meta.env.DEV) Object.assign(window, { __trains: trains, __now: now });   // (for tools/; not in a build)
 // Each train's planned route: at junctions a coasting train takes the way to its next stop, and waits before it.
 const routes = createRoutes();
 trains.useRoutes(routes);
-netReady.then((n) => { if (n) routes.setNet(n); });
+netAny.then((n) => { routes.setNet(n); trains.useNet(n); });
 const lateness = createLateness();
 if (import.meta.env.DEV) window.__lateness = lateness;   // (tools/ui-motion-check.mjs changes a train's minutes)
 const stats = createStats({ keep: !replay });
@@ -139,7 +153,9 @@ const map = createMap('map', {
     nav.dismiss();
     return false;
   },
-  railData: { trv: () => netReady.then((n) => { if (!n) throw new Error('no rail network'); return n.toGeoJSON(); }) },
+  railData: { trv: () => netAny.then(n => n.toGeoJSON()) },   // (late: drawn when it comes)
+  // (the map's look file not in after 8 s: the start screen says so while it is asked again; src/map.js)
+  onStyleWait() { const el = document.querySelector('#splash .splash-loading'); el.removeAttribute('data-t'); el.textContent = t('mapRetry'); },
   getTrains3d: () => frame.drawn,   // (drawn where this frame put them, the places the camera uses)
   // Each car of a model sits on the track (The day's trains are drawn straight: the live train's track is elsewhere).
   alongTrack: (id, d) => (day.past ? null : trains.along(id, d)),
@@ -206,8 +222,9 @@ const panel = createPanel(panelEl, {
     if (on) follow(id); else map.unfollow();
   },
 });
-const route = createRouteOverlay({ map, panel, trains, stations, net: () => net, netReady, netUrl,
+const route = createRouteOverlay({ map, panel, trains, stations, net: () => net, netReady: netAny, netUrl,
   placeNow: id => frame.placeNow(id), drawnAt: id => frame.byId.get(id) });
+netAny.then(() => setTimeout(() => panel.reroute()));   // (a card opened before the tracks came: its line along them)
 startChrome({ map, mapEl });
 for (const sel of ['#settings', '.help-body', '#conn-body']) addScrollbar(document.querySelector(sel));
 const frame = createFrame({ trains, lateness, map, panel, filter, settings, route, places: at => feeds.placed(at), reportOf: id => feeds.reportOf(id),
@@ -226,7 +243,7 @@ const trainPages = createTrainPages({ get stack() { return stack; }, trains, pan
 const stationPages = createStationPages({ get stack() { return stack; }, stations, map, route, favourites, holder, pickTrain: tr => trainPages.pick(tr), trains, live, settings, now });
 const picker = createPicker({ get stack() { return stack; }, holder, openTrain: id => trainPages.open(id) });
 const disPages = createDisruptionPages({ get stack() { return stack; }, disruptions, stationName: stations.name, map, now });
-const about = createAbout({ map, panel, trains, lateness, mode: modeName, debugAsked: hash.get('debug') });
+const about = createAbout({ map, panel, trains, lateness, mode: modeName, debugAsked: hash.get('debug'), keepAsked: !PUBLIC });
 
 // ---- ☰'s menu, The day, the way back ----
 const day = createDay({ map, panel, panelEl, stack: () => stack, frame, feeds: () => feeds, net: () => net, fromFiles, now, drawDelay: DRAW_DELAY_MS,

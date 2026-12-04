@@ -236,7 +236,10 @@ const viewText = map => {
 const readView = text => {
   const [zoom, lat, lon, bearing = 0, pitch = 0] = String(text ?? '').split('/').map(Number);
   if (![zoom, lat, lon, bearing, pitch].every(Number.isFinite)) return null;
-  return { zoom, center: [lon, lat], bearing, pitch };
+  // (a latitude past ±90 stopped the page before it started: "Invalid LngLat"; zoom and tilt kept to what the map
+  // takes; the review before version 1, 2026-12-04)
+  if (Math.abs(lat) > 90 || Math.abs(lon) > 360) return null;
+  return { zoom: Math.min(Math.max(zoom, 0), MAX_ZOOM), center: [lon, lat], bearing, pitch: Math.min(Math.max(pitch, 0), 70) };
 };
 // Where the map opens (Max, 2026-11-18: the view is no longer shown in the address): a link's #view=..., else all of
 // Sweden zoomed out. The last place is not remembered any more (Max, 2026-11-18: "change it back ... It should start
@@ -267,7 +270,7 @@ const OUR_LAYERS = ['sun', 'sweden-mask', 'rail-edge', 'rail-trv', 'path-edge', 
 // sunTime(): the moment the sun's line shows (src/sun.js); nightOf(lon, lat): is it night there at the moment shown
 // (the 3D trains' lit windows).
 export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onDisruptionTap, onMapTap, getTrains3d, alongTrack = null, railData = {},
-  sunTime = () => Date.now() } = {}) {
+  sunTime = () => Date.now(), onStyleWait = () => {} } = {}) {
   let dark = isDark();   // the base map now showing
   let selected = null;   // the tapped train's id
   let layer3d = null;    // the 3D trains layer now on the map (its models' outlines, for taps)
@@ -433,6 +436,22 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       if (GLYPH_RANGES.has(m[2])) return { url: new URL(`glyphs/${stack.replace(/ /g, '-')}/${m[2]}.pbf`, location.href).href };
       return { url: url.replace(m[1], encodeURIComponent(stack.endsWith('Bold') ? 'Noto Sans Bold' : 'Noto Sans Regular')) };
     },
+  });
+  // The look file failing at the start (a patchy line): the map never started, and the start screen went after 8 s on an
+  // empty map that said "live", until a reload (the review before version 1, 2026-12-04). Asked again 5 s after each
+  // failure until it is in; the start screen stays meanwhile and says so (onStyleWait; the first view: shown).
+  let styleIn = false, styleAgain = null;
+  map.once('styledata', () => { styleIn = true; });
+  map.on('error', (e) => {
+    if (styleIn || e?.sourceId || styleAgain) return;   // (a source's tile: the library asks again itself)
+    // (the failed one dropped first: with transformStyle the library waits for the old look to load before it takes a
+    // new one, for ever when it failed; MapLibre 6.16 _updateStyle)
+    styleAgain = setTimeout(() => {
+      styleAgain = null;
+      if (styleIn) return;
+      map.setStyle(null, { diff: false, transformStyle: null });
+      map.setStyle(styleUrl(dark), { diff: false });
+    }, 5000);
   });
   // Zoom buttons and a compass: tap the compass to turn north up and the view flat again; it leans with the tilt.
   map.addControl(new NavigationControl({ visualizePitch: true }), 'bottom-right');   // Max, 2026-11-15: bottom right
@@ -1979,7 +1998,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   // live mark at the top; nothing else covers the map's top since the top bar went.
   let sheetH = Math.round(size.h * 0.12);
   const TOP = 48;
-  // On a phone (under 440 px wide; src/css/sheet.css) the card is a sheet at the bottom, at most 45 % high; wider, it hangs
+  // On a phone (under 600 px wide; src/css/sheet.css) the card is a sheet at the bottom, at most 45 % high; wider, it hangs
   // at the left under the search bar (Max, 2026-11-15: "on pc it should slide or expand from the top"), as tall as it
   // needs, so the free map is to its right.
   const narrow = () => !isWide();
@@ -2241,7 +2260,12 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   // in"; the cover is its own file and came about 0.4 s after the base map). Resolves once the base map, the cover
   // outside Sweden and the names left out abroad are all on screen; after FIRST_VIEW_MAX_MS whatever there is.
   const shown = new Promise((resolve) => {
-    const giveUp = setTimeout(resolve, FIRST_VIEW_MAX_MS);
+    // (the look file not in yet: the start screen stays and says so, and the wait starts again once it is)
+    const giveUp = setTimeout(() => {
+      if (styleIn) { resolve(); return; }
+      onStyleWait();
+      map.once('styledata', () => setTimeout(resolve, FIRST_VIEW_MAX_MS));
+    }, FIRST_VIEW_MAX_MS);
     const check = () => {
       let done = false;
       try {
@@ -2865,7 +2889,14 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
       // (a base map that doesn't come (no signal as Look on Auto turns dark at sunset) left the map without trains until
       // a reload: asked again every 15 s until it comes; the code review of 2026-11-28)
       clearTimeout(swapAgain);
-      const again = () => { if (isReady) return; map.setStyle(styleUrl(dark), { diff: false }); swapAgain = setTimeout(again, 15000); };
+      // (the failed one dropped first, or the library waits for it for ever and never asks: see styleAgain above;
+      // found in the review before version 1, 2026-12-04)
+      const again = () => {
+        if (isReady) return;
+        map.setStyle(null, { diff: false, transformStyle: null });
+        map.setStyle(styleUrl(dark), { diff: false });
+        swapAgain = setTimeout(again, 15000);
+      };
       swapAgain = setTimeout(again, 15000);
     },
   };
