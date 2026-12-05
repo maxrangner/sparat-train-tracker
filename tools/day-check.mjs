@@ -319,6 +319,11 @@ try {
   expect(drawn && later && Math.hypot(later.lon - drawn.lon, later.lat - drawn.lat) > 0.002, `train ${pick.h.number} did not move with the moment`);
 
   // ---- The bubble ----
+  // (the label names the trip's ends from the stations file, which the replaying fetcher asks of Trafikverket and asks
+  // again after a minute when that fails: two runs of 2026-12-05 drew "Cst → G" while a third, the same code, had the
+  // names. Waited for here, up to the fetcher's minute and a bit; the label is what is checked, not that file's timing.)
+  const namesIn = await until(page, () => window.__stationAt?.('Cst')?.name === 'Stockholm C' && window.__stationAt?.('G')?.name === 'Göteborg C', 75000);
+  expect(namesIn, 'the station names came from the fetcher\'s stations file (Cst, G), within 75 s');
   await page.evaluate(t => window.__day.seek(t), pick.p.time);
   await page.evaluate(p => window.__map.jumpTo({ center: [p.lon, p.lat], zoom: 12 }), pick.p);
   await sleep(900);
