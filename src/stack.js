@@ -750,7 +750,11 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   sheet.addEventListener('click', (e) => {
     // (a drag's own click: the first one only)
     if (performance.now() < eatUntil) { eatUntil = 0; e.preventDefault(); e.stopPropagation(); return; }
-    if (performance.now() < eatGrabUntil && e.target.closest('.sh-grab, #sheet-grip')) { eatGrabUntil = 0; e.preventDefault(); e.stopPropagation(); return; }
+    // (the handle is also a page's head, its plain parts: a tap on a card's number at half lowered the card, then this
+    // same click, landing on the page now at low, raised it again (the "page at low" rule below): the card jumped down
+    // and back. isGrab is the handle tap's own rule, so only that click is eaten; a row's or a button's still works.
+    // Max: "Fix", 2026-12-05; found by sheet-check step 4, there since 0863b28)
+    if (performance.now() < eatGrabUntil && isGrab(e.target)) { eatGrabUntil = 0; e.preventDefault(); e.stopPropagation(); return; }
     // (Rewind's bar in a computer's sheet: its buttons work, the menu closes; its × did nothing with the menu open: Max,
     // 2026-11-28, "When rewind is activated and menu is open, the x to close rewind doesnt work")
     if (frozen && e.target.closest('#day')) { dismissFrozen?.({ now: true }); return; }
