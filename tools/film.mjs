@@ -535,6 +535,12 @@ const SCENES = [
   // computer's whole screen)
   ...[1, 10, 60, 180, 600].map((x, i) => ({ name: `rewind trails at each speed ×${x}`, files: true, spread: true, whole: true, frames: 12,
     setup: p => trailsSetup(p, i), act: trailsWatch, ms: 0 })),
+  // (the trails in a tilted view close in, over Stockholm C at ×600: many pass behind the camera and are cut there; a
+  // trail that comes back in front must be drawn from its own points, no straight line across the view; the review
+  // before version 1, r3-7)
+  { name: 'rewind trails tilted', files: true, spread: true, whole: true, frames: 12,
+    setup: async (p) => { await trailsSetup(p, 4); await p.evaluate(() => window.__map.jumpTo({ center: [18.045, 59.335], zoom: 12.5, pitch: 60, bearing: 30 })); await sleep(2500); },
+    act: async (p) => { await playClick(p); await sleep(5000); await playClick(p); }, ms: 300 },
   { name: 'rewind close', files: true, setup: async (p) => { await dayBack(p); }, act: p => fingerTap(p, '#day .day-x'), ms: 1200 },
   // (My location abroad: Helsinki, inside the map's limits, and New York, outside them: a note, "You are outside
   // Sweden.", and the map stays; in Sweden, Göteborg: the map flies there as ever; location refused, now or before
