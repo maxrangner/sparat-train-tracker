@@ -3,9 +3,16 @@
 // must open there and the address must lose #view (but keep the rest, here #nothing=1). Then moves the map, reloads
 // without a #view: the map must open at the middle of Sweden, not where it was left. A place saved by the older version
 // (localStorage "view") is forgotten. Then a fresh browser: the middle of Sweden. The bug mail must still name the view.
+// A setting too (TODO 68, 2026-12-05): opened with #theme=dark, Settings opened and Light chosen there, the address
+// loses the setting (the rest kept); the browser's back closes Settings and must not bring the setting back into the
+// address (it landed on the older history entry, which still had it, and a reload there made the page dark again);
+// a reload: light. And the browser's back after a reload (2026-12-04, the sheet's own history entry taken over, not one
+// more pushed): Settings open, reload, Settings again: the history no longer, back closes it and stays on the page;
+// the same when the setting was taken out of the address on the sheet's own entry (its mark was written over).
 // Run (with `npm run dev` going): node tools/view-check.mjs
 import puppeteer from 'puppeteer-core';
 import { BROWSER_PATH, PAGE } from './lib/browser.mjs';
+import { openFromMenu, until } from './lib/screen.mjs';
 
 const sleep = s => new Promise(r => setTimeout(r, s * 1000));
 const fails = [], notes = [];
@@ -63,8 +70,58 @@ try {
   notes.push(`a fresh browser opens at ${first}`);
   if (!near(first, '4.3/62.5/16.5')) fails.push(`a fresh browser did not open at the middle of Sweden (${first})`);
   await fresh.close();
+
+  // ---- A setting from the address, changed in Settings, and the browser's back ----
+  const look = page => page.evaluate(() => ({ theme: document.documentElement.dataset.theme, hash: location.hash, len: history.length, ours: Boolean(history.state?.sparat), top: window.__stack.top() }));
+  const goBack = async (page) => { await Promise.race([page.goBack({ waitUntil: 'domcontentloaded' }).catch(() => null), sleep(4)]); await until(page, () => window.__stack?.top() === 'home', 4000); await sleep(0.5); };
+  const again = async (page) => { await page.reload({ waitUntil: 'domcontentloaded' }); await sleep(6); };
+  const light = async (page) => { await page.click('#settings .seg[data-key="theme"] button[data-v="light"]'); await sleep(0.5); };
+  const c3 = await browser.createBrowserContext();
+  const p3 = await open(c3, '#theme=dark&nothing=1');
+  const s0 = await look(p3);
+  if (s0.theme !== 'dark') fails.push(`#theme=dark in the address: the page is ${s0.theme}`);
+  await openFromMenu(p3, 'settings');
+  await light(p3);
+  const s1 = await look(p3);
+  notes.push(`opened #theme=dark&nothing=1, Settings, Light: the page is ${s1.theme}, the address ends "${s1.hash}"`);
+  if (s1.theme !== 'light' || s1.hash !== '#nothing=1') fails.push(`Light chosen in Settings: the page is ${s1.theme}, the address "${s1.hash}" (light, "#nothing=1" wanted)`);
+  if (s1.len !== s0.len + 1 || !s1.ours) fails.push(`with Settings open the history has ${s1.len} entries (${s0.len} + 1 wanted) and the entry is ${s1.ours ? 'the sheet\'s' : 'not marked as the sheet\'s after the setting left its address'}`);
+  await goBack(p3);
+  const s2 = await look(p3);
+  notes.push(`the browser's back: ${s2.top}, the address ends "${s2.hash}"`);
+  if (s2.top !== 'home') fails.push(`the browser's back did not close Settings (${s2.top})`);
+  if (s2.hash !== '#nothing=1') fails.push(`the browser's back brought the setting back into the address: "${s2.hash}" ("#nothing=1" wanted)`);
+  await again(p3);
+  const s3 = await look(p3);
+  notes.push(`loaded again there: the page is ${s3.theme}, the address ends "${s3.hash}"`);
+  if (s3.theme !== 'light') fails.push(`loaded again after the back: the page is ${s3.theme} (light wanted, as chosen)`);
+  // the browser's back after a reload with a page open
+  await openFromMenu(p3, 'settings');
+  const s4 = await look(p3);
+  await again(p3);
+  await openFromMenu(p3, 'settings');
+  const s5 = await look(p3);
+  await goBack(p3);
+  const s6 = await look(p3);
+  notes.push(`Settings open, loaded again, Settings again: the history ${s4.len} then ${s5.len} entries; back: ${s6.top}, still on the page: ${s6.hash === s5.hash && s6.len === s5.len}`);
+  if (s5.len !== s4.len || s6.top !== 'home' || s6.len !== s5.len) fails.push(`back after a reload: the history ${s4.len} entries before, ${s5.len} with Settings open again (the same wanted), back gave ${s6.top} (home wanted)`);
+  await c3.close();
+  // the setting taken out of the address while the sheet's own entry is the current one, then a reload
+  const c4 = await browser.createBrowserContext();
+  const p4 = await open(c4, '#theme=dark');
+  await openFromMenu(p4, 'settings');
+  await light(p4);
+  const t1 = await look(p4);
+  await again(p4);
+  await openFromMenu(p4, 'settings');
+  const t2 = await look(p4);
+  await goBack(p4);
+  const t3 = await look(p4);
+  notes.push(`#theme=dark, Settings, Light, loaded again, Settings again: the history ${t1.len} then ${t2.len} entries, the page ${t2.theme}; back: ${t3.top}`);
+  if (t2.len !== t1.len || t2.theme !== 'light' || t3.top !== 'home') fails.push(`a setting taken out of the address on the sheet's entry, then a reload: the history ${t1.len} then ${t2.len} entries (the same wanted), the page ${t2.theme} (light), back gave ${t3.top} (home)`);
+  await c4.close();
 } finally { await browser.close(); }
 
 for (const n of notes) console.log(`  ${n}`);
-console.log(fails.length ? `FAIL\n  ${fails.join('\n  ')}` : 'OK: the view stays out of the address; the map always starts at the middle of Sweden (or a link\'s #view)');
+console.log(fails.length ? `FAIL\n  ${fails.join('\n  ')}` : 'OK: the view stays out of the address; the map always starts at the middle of Sweden (or a link\'s #view); a setting changed in Settings stays out of the address after back; back works after a reload');
 process.exit(fails.length ? 1 : 0);

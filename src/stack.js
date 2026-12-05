@@ -90,6 +90,7 @@ import { isWide, onWideChange, isNative, sheetGeometry } from './layout.js';
 import { icon } from './icons.js';
 import { esc } from './html.js';
 import { t } from './i18n.js';
+import { cleanAddress } from './settings.js';
 
 const MAX_PAGES = 12;          // pages over Home at most (the oldest go)
 // The sheet's sizes are src/css/tokens.css's (:root --grab-h, --head-h ...), read in measure() into geo (src/layout.js
@@ -1271,6 +1272,10 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     if (stack.length > 1 || idx > 0 || srch || held()) { try { history.pushState({ sparat: 1 }, ''); guarded = true; guardLen = history.length; } catch { /* (a sandboxed frame) */ } }
   }
   addEventListener('popstate', (e) => {
+    // (the entry landed on may still have a setting in its address that the menu has changed since: taken out, so a
+    // reload does not bring the old value back; TODO 68, src/settings.js cleanAddress. It keeps the entry's state and
+    // the history's length, which the lines below read.)
+    cleanAddress();
     if (NATIVE || !guarded) return;
     guarded = false;
     if (e.state?.sparat || history.length !== guardLen) return;   // (not a step back off our entry)

@@ -164,6 +164,22 @@ const showTheme = () => {
 showTheme();
 phoneDark?.addEventListener('change', () => { if (settings.theme === 'auto') { showTheme(); changed('theme'); } });
 
+// The settings changed from the menu in this visit (their names in the address), and the address without them, the
+// rest kept (#replay and the like). Also called when the browser steps to another entry of its history (src/stack.js,
+// popstate): the sheet's back guard pushes entries with the address as it is then, so back could land on an older one
+// that still had the setting, and a reload there used it over what was chosen since (TODO 68; the code review of
+// 2026-11-24). The entry's own state is kept: on the sheet's entry it is the guard's mark ({ sparat: 1 }, src/stack.js
+// adopt); it was written over with null, so after a reload the sheet did not know its entry and pushed one more, and
+// back then did nothing once before it left (found 2026-12-05).
+const dropped = new Set();
+export function cleanAddress() {
+  if (!dropped.size) return;
+  const now = new URLSearchParams(location.hash.slice(1));   // as it is now (other settings, #replay and the like)
+  let had = false;
+  for (const param of dropped) if (now.has(param)) { now.delete(param); had = true; }
+  if (had) try { history.replaceState(history.state, '', `#${now.toString().replace(/%2F/g, '/')}`); } catch { /* (a sandboxed frame) */ }
+}
+
 // Change a setting from the menu: remembered, taken out of the address (which would otherwise win next time), and
 // announced. Returns true when it changed.
 export function setSetting(key, value) {
@@ -173,11 +189,8 @@ export function setSetting(key, value) {
   saved[key] = v;
   if (!(saved.v >= V)) saved.v = V;
   try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch { /* not remembered, but used now */ }
-  const now = new URLSearchParams(location.hash.slice(1));   // as it is now (other settings, #replay and the like)
-  if (now.has(KEYS[key].param)) {
-    now.delete(KEYS[key].param);
-    history.replaceState(null, '', `#${now.toString().replace(/%2F/g, '/')}`);
-  }
+  dropped.add(KEYS[key].param);
+  cleanAddress();
   if (key === 'theme' || key === 'accent' || key === 'routeNames' || key === 'colourBlind') showTheme();
   changed(key);
   return true;
