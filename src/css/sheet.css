@@ -128,6 +128,10 @@
   .pg { position: absolute; inset: 0; overflow: hidden; overflow-anchor: none; padding: 4px 16px calc(12px + env(safe-area-inset-bottom, 0px)); display: flex; flex-direction: column; gap: 12px;
     overscroll-behavior: contain; scrollbar-width: thin; box-sizing: border-box; }
   #sheet[data-h="2"] .pg { overflow-y: auto; touch-action: pan-y; }
+  /* (a train card on its way down from full keeps its full look until the glide ends, src/pages/train.js level; its page
+     scrolls back to its top meanwhile and must stay scrollable for it: overflow hidden cut the smooth scroll short and the
+     rest came in one frame, a 327 px jump; the merge check, 2026-12-05) */
+  .pg:has(> #panel.full) { overflow-y: auto; }
   #sheet[data-search] .pg:not(.res) { display: none; }
   .pg > * { flex: none; }
   /* What the pages hold: no own scrolling, no own height limits (the sheet has them). */

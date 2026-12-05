@@ -160,7 +160,8 @@ function analyse(rec, kind, { glide = false, scrollWithGlide = false } = {}) {
   }
   // the series of each element seen in the end
   const series = new Map();
-  frames.forEach((f, i) => { for (const e of f.els) { if (still(i) && meta[e[0]].pinned) continue; let s = series.get(e[0]); if (!s) series.set(e[0], s = []); s.push({ i, t: f.t, x: e[1], y: e[2], w: e[3], h: e[4], rel: e[2] - f.sheetTop + (meta[e[0]].pg === after.top ? scrolled(i) + (meta[e[0]].inList ? listScrolled(i) : 0) : 0), o: e[5] }); } });
+  // (scrollWithGlide: the pinned head rides the sheet's top while the page scrolls under it: not followed then either)
+  frames.forEach((f, i) => { for (const e of f.els) { if ((still(i) || scrollWithGlide) && meta[e[0]].pinned) continue; let s = series.get(e[0]); if (!s) series.set(e[0], s = []); s.push({ i, t: f.t, x: e[1], y: e[2], w: e[3], h: e[4], rel: e[2] - f.sheetTop + (meta[e[0]].pg === after.top ? scrolled(i) + (meta[e[0]].inList ? listScrolled(i) : 0) : 0), o: e[5] }); } });
   for (const [id, s] of series) {
     if (!a.has(id) || s.length < 4) continue;
     if (meta[id].pg === 'screen' && !/status|map-btn|sh-/.test(meta[id].el)) continue;
