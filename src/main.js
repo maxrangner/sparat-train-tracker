@@ -71,7 +71,7 @@ import { createMyTrains } from './my-trains.js';
 import { createRide } from './ride.js';
 import { createPeek } from './peek.js';
 import { createShopWindow } from './shop-window.js';
-import { sharedNumber, dropShared } from './share.js';
+import { sharedNumber, keepShared, dropShared } from './share.js';
 import { startCount } from './count.js';
 
 // ---- Where the data comes from: #replay=<name> plays a recording (data/positions-<name>.jsonl; the page's clock runs
@@ -86,9 +86,10 @@ const filesBase = replay ? null : (import.meta.env.DEV && hash.get('files')) || 
 const fromFiles = Boolean(filesBase);
 const live = !replay && (hasKey || fromFiles);   // live data of some kind: stations, disruptions, stats, messages
 const modeName = () => (replay ? `replay ${replay}` : fromFiles ? 'files' : 'live');
-// A shared train (#train=531, src/share.js): opened once the trains are in (below); out of the address at once.
+// A shared train (?train=531, older #train=531, src/share.js): opened once the trains are in (below); in the address as
+// ?train= while its card is open, out once it is closed (the watch below).
 const sharedAt = sharedNumber();
-if (sharedAt) dropShared();
+if (sharedAt) keepShared(sharedAt);
 // The files come every 5 s, a few seconds after the reports: drawn 30 s behind instead of 25, the movement as good
 // (tools/motion-check.mjs --files).
 const FILES_DELAY_MS = 30 * 1000;
@@ -438,9 +439,15 @@ async function openShared(number, settle) {
   if (!trains.count) settle = true;
   while (!trains.count && Date.now() - t0 < 15000) await new Promise(r => setTimeout(r, 300));
   if (settle) await new Promise(r => setTimeout(r, 1200));
-  trainPages.pickFavourite(number);
+  await trainPages.pickFavourite(number);
 }
-if (sharedAt) openShared(sharedAt, true);
+// The start's link stays in the address while a card of that number is in the sheet (another page on top of it too),
+// and leaves it once none is: closed, or no run today (the search opened instead). Checked each second, also after
+// the browser's back or Forward lands on an entry that still has it (the sheet's back guard copies the address).
+let sharedPending = Boolean(sharedAt);
+const cardOf = n => stack.keys().some(k => k.startsWith('train:') && trainPages.trainInfo(k.slice(6))?.number === n);
+setInterval(() => { const n = !sharedPending && sharedNumber(location.hash, location.search); if (n && !cardOf(n)) dropShared(); }, 1000);
+if (sharedAt) openShared(sharedAt, true).finally(() => { sharedPending = false; });
 // A train link opened in a tab where the page is already open (pasted into the address, or followed there): only the
 // address changed and nothing happened, the link was read once at the start (v1 review r5-6 B, 2026-12-05). The same
 // as at the start: out of the address, the train opened (no run today: the search on its number). Only #train=<number>:
@@ -452,7 +459,7 @@ if (sharedAt) openShared(sharedAt, true);
 // the link the address is without #train= again. Should that step not come (nothing to step back to), as before: the
 // link out of the address, the train opened where it is.
 addEventListener('hashchange', () => {
-  const number = sharedNumber();
+  const number = sharedNumber(location.hash, '');   // (the #train= just pasted, not a ?train= kept from the start)
   if (!number) return;
   let done = false;
   const go = () => {

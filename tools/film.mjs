@@ -461,6 +461,18 @@ const SCENES = [
   { name: 'statistik → sparade', setup: async (p) => { await openChip(p, 'stats'); await sleep(800); }, act: p => p.click('#sheet .sh-chips [data-chip="saved"]') },
   { name: 'train status open', setup: p => trainWithStatus(p, false), act: p => p.evaluate(() => document.querySelector('#panel .tv-toggle')?.click()) },
   { name: 'train status shut', setup: p => trainWithStatus(p, true), act: p => p.evaluate(() => document.querySelector('#panel .tv-toggle')?.click()) },
+  // (a train not on the map, from the search: the card opens with its "Not on the map yet · leaves …" line over the
+  // tiles; src/panel.js offMap, 2026-12-05. Live: the night train 94 leaves Stockholm C in the evening.)
+  { name: 'train not on map open', live: true, setup: async (p) => { await toRest(p); await openSearch(p); await typeSearch(p, '94');
+    await until(p, () => Boolean(document.querySelector('#search-results [data-go^="train:"]')) && !document.querySelector('#search-results .state.loading'), 10000); },
+  act: p => p.evaluate(() => { const rows = [...document.querySelectorAll('#search-results [data-go^="train:"]')]; (rows.find(b => /^94\b/.test(b.innerText.trim())) ?? rows[0])?.click(); }), ms: 2500 },
+  // (the line glides open and shut over the tiles of an open card: a train leaving the map, its trip over (seen live
+  // with 940 at Uppsala C, the tiles a row down in one frame before the box), or coming onto it; put on by hand here,
+  // the same box and glide)
+  { name: 'train off-map line opens', frames: 110, setup: async (p) => { await trainMidTrip(p); await sleep(1200 * SLOW); },
+    act: p => p.evaluate(() => { window.__offMap = 'Not on the map · its trip is over'; }), ms: 2200 },
+  { name: 'train off-map line shuts', frames: 110, setup: async (p) => { await trainMidTrip(p); await p.evaluate(() => { window.__offMap = 'Not on the map · its trip is over'; }); await sleep(2500 * SLOW); },
+    act: p => p.evaluate(() => { window.__offMap = ''; }), ms: 2200 },
   { name: 'train i on', setup: p => trainWithStatus(p, false), act: p => p.evaluate(() => document.querySelector('#panel .panel-info')?.click()) },
   // (full to compact by "Mindre ⌃"; Max, 2026-11-26: "after the contration the small card jumps a few pixels up and down")
   { name: 'train less', setup: p => trainWithStatus(p, false), act: p => p.evaluate(() => document.querySelector('#panel .panel-more')?.click()), ms: 1600 },

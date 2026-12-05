@@ -74,7 +74,9 @@ const head = [
   '<link rel="apple-touch-icon" href="apple-touch-icon.png">',
   ...(site ? ['<meta property="og:type" content="website">', '<meta property="og:site_name" content="Spårat">',
     '<meta property="og:title" content="Spårat">', `<meta property="og:description" content="${esc(DESCRIPTION)}">`,
-    `<meta property="og:url" content="${site}">`, `<meta property="og:image" content="${site}og.jpg">`,
+    // (no og:url: a chat's card opens that address, not the link that was shared, so a train link's card opened the
+    // plain map; Max's iPhone, 2026-12-05. Without it the card opens the shared link itself.)
+    `<meta property="og:image" content="${site}og.jpg">`,
     '<meta property="og:image:width" content="1200">', '<meta property="og:image:height" content="630">',
     '<meta property="og:locale" content="sv_SE">', '<meta name="twitter:card" content="summary_large_image">'] : []),
 ];
