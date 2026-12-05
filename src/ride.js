@@ -106,11 +106,15 @@ export function createRide({ map, stack, line, drawDelay, frame, info, stationNa
     // GPS_KEEP_MS after the last tap, an offer's line or the ride page: the watch off (the map keeps its blue dot)
     if (held()) keepUntil = Date.now() + GPS_KEEP_MS;
     else if (Date.now() >= keepUntil && (watch !== null || fixes.length)) { stop(); return; }
-    if (!fixes.length) return;
+    // An offer ends LINE_KEEP_MS after the last fix that matched, also when no fix comes any more (a tunnel, indoors;
+    // the code review of 2026-12-05): it was ended only further down, where a fix had been fed, so with the fixes gone
+    // its line stayed, held() stayed true and the watch above never stopped: the battery case GPS_KEEP_MS is for.
     const T = now() - drawDelay;
+    const endOffer = () => { if (offer && T - offerSeen > LINE_KEEP_MS) { offer = null; showOffer(); } };
+    if (!fixes.length) { endOffer(); return; }
     if (T - lastFed < FEED_MS - 50) return;
     const p = placeAt(T);
-    if (!p) return;
+    if (!p) { endOffer(); return; }
     lastFed = T;
     const k = Math.cos(p.lat * Math.PI / 180);
     const near = frame().filter(x => !x.stale && Math.abs(x.lat - p.lat) < 0.03 && Math.abs(x.lon - p.lon) * k < 0.03)
@@ -119,7 +123,7 @@ export function createRide({ map, stack, line, drawDelay, frame, info, stationNa
     if (got && !dismissed.has(got.id)) {
       offerSeen = T;
       if (offer?.id !== got.id) { offer = got; showOffer(); routeOf(got.id).then(() => { if (offer?.id === got.id) showOffer(); }); }
-    } else if (offer && T - offerSeen > LINE_KEEP_MS) { offer = null; showOffer(); }
+    } else endOffer();
   }
   setInterval(() => { if (!document.hidden) tick(); }, 1000);   // (hidden: nothing; Max, 2026-12-02)
 
@@ -159,5 +163,8 @@ export function createRide({ map, stack, line, drawDelay, frame, info, stationNa
     };
   }
   return { define: key => (key.startsWith('ride:') ? ridePage(key.slice(5)) : undefined), get offer() { return offer; }, get watching() { return watch !== null; },
-    pretendLastTap(agoMs) { keepUntil = Date.now() - agoMs + GPS_KEEP_MS; } };   // (tools: no 5-minute wait)
+    pretendLastTap(agoMs) { keepUntil = Date.now() - agoMs + GPS_KEEP_MS; },   // (tools: no 5-minute wait)
+    // (tools: an offer up without a ride; and its last matching fix that long ago, no 2-minute wait)
+    pretendOffer(id, number) { offer = { id, number }; offerSeen = now() - drawDelay; showOffer(); },
+    pretendOfferSeen(agoMs) { offerSeen -= agoMs; } };
 }

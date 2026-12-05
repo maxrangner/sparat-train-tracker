@@ -6,7 +6,7 @@
 // (Växelfel), Share (the copied-link way: the browser's share sheet taken away), "Add my change" pinned, Peek (a held
 // station, then a plain tap still opens its board), "You seem to be on" (a fake location riding a recorded train:
 // offered, the ride page; its next stop by the card's rules, on made-up stops and for a train standing at a station; the
-// GPS watch off 5 minutes after the last tap on My location, held on by the offer and the ride page), a #train=531 link (opens it, leaves the address;
+// GPS watch off 5 minutes after the last tap on My location, held on by the offer and the ride page; an offer ended, and the watch then off, also when no fix comes any more), a #train=531 link (opens it, leaves the address;
 // the address changed to a #train= link with the page already open: that train opens too), the shop window in landscape (starts when
 // idle, a touch ends it, off in Settings).
 // Not checkable here: a real phone's GPS, its share sheet, a charger, the Wake Lock, a real finger's hold.
@@ -512,6 +512,27 @@ try {
       const offAgain = await until(page, () => !window.__ideas.ride.watching, 4000);
       ok(afterClose && offAgain, `the ride page closed: still watching (${afterClose}), and off once 5 minutes have passed (${offAgain})`);
     }
+    // The fixes stop while an offer shows (a tunnel, indoors; the code review of 2026-12-05, after 9f9b678): the offer
+    // still ends after its keep time (2 minutes without a matching fix), and the GPS watch goes off 5 minutes after
+    // that. Before, an offer was ended only where a fix had been fed, so with no fixes its line stayed, and with it the
+    // watch, for the whole visit. Here: one tap on My location at a place of its own (Lund C), no fix after it (this
+    // browser's watch tells only of a changed place); an offer put up by the tools' hook (pretendOffer: the recorded
+    // train's good minutes are over by now). The one fix still places the phone for the trains' drawing delay (25 s)
+    // and 15 s more: waited out, 47 s (with a fix still fed, the page ended an offer before this change too). Then,
+    // with no 2-minute wait: the last match moved 3 minutes back (pretendOfferSeen), and after it the tap 6 minutes back.
+    await toRest(page);
+    await page.setGeolocation({ latitude: 55.7068, longitude: 13.187, accuracy: 20 });
+    await page.click('.maplibregl-ctrl-geolocate');
+    const onAgain = await until(page, () => Boolean(window.__ideas.ride.watching), 5000);
+    await page.evaluate(id => window.__ideas.ride.pretendOffer?.(id, id.split('/')[0]), rider.id);
+    await sleep(47000);
+    const stillUp = await page.evaluate(() => window.__line.shown === 'seemon') && await watching();
+    await page.evaluate(() => window.__ideas.ride.pretendOfferSeen?.(3 * 60000));
+    const lineGone = await until(page, () => window.__line.shown !== 'seemon' && !window.__ideas.ride.offer, 8000);
+    const onAfter = await watching();
+    await sixMinutesOn();
+    const offAfter = await until(page, () => !window.__ideas.ride.watching, 4000);
+    ok(onAgain && stillUp && lineGone && onAfter && offAfter, `no more fixes while an offer shows: watching after the tap (${onAgain}); 47 s on its line ${stillUp ? 'there, still watching' : 'gone or not watching'}; ${lineGone ? 'gone' : 'still there'} once its 2 minutes are out (want there, then gone); the GPS watch ${onAfter ? 'on' : 'off'} then, ${offAfter ? 'off' : 'still on'} 5 minutes later (want on, then off)`);
   }
   // ---- 6b. The ride page's next stop, by the card's rules (v1 review r5-7, 2026-12-05) ----
   // On made-up rows, the page's own rule (src/ride.js rideNext; train A → B → C, left A 12 min late): on the way to B
