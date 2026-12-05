@@ -14,7 +14,7 @@
 // Not checkable here: a real phone's GPS, its share sheet, a charger, the Wake Lock, a real finger's hold.
 // Run: PAGE=http://localhost:5181/ node tools/ideas-check.mjs [--shots <folder>] [--theme light|dark]
 import { mkdirSync, existsSync, readFileSync } from 'node:fs';
-import { launch, CARD_HOUR, sleep, PAGE, PHONE } from './lib/browser.mjs';
+import { launch, CARD_HOUR, sleep, PAGE, PHONE, openMap, address } from './lib/browser.mjs';
 import { waitForMap, until, openTrainByNumber, openStationByName, toRest, setLevel, openChip, openFromMenu } from './lib/screen.mjs';
 import { readPositions } from './lib/records.mjs';
 
@@ -334,7 +334,9 @@ try {
   await until(page, () => Boolean(document.querySelector('.tr-extras .share-note')), 3000);
   const shared = await page.evaluate(() => ({ ...window.__lastShare, note: document.querySelector('.tr-extras .share-note')?.innerText.replace(/\n/g, ' ') ?? '',
     onMap: Boolean(document.querySelector('#map .map-note:not([hidden])')) }));
-  ok(shared.url === 'https://sparat.rangner.com/#train=531' && ['copied', 'shown'].includes(shared.how) && shared.note.includes(shared.url), `Share without a share sheet: ${shared.how}, "${shared.note}"`);
+  // (the page's own address and ?train= since 2026-12-05, src/share.js: /dev/ shares /dev/ links)
+  const wantLink = `${new URL('./', PAGE).href}?train=531`;
+  ok(shared.url === wantLink && ['copied', 'shown'].includes(shared.how) && shared.note.includes(shared.url), `Share without a share sheet: ${shared.how}, ${shared.url} (want ${wantLink}), "${shared.note}"`);
   // (Max's phone, 2026-11-23: the note over the map was hard to see beside the slider: now under Share, in the card)
   ok(!shared.onMap, 'the note is in the card, not over the map');
   await shot(page, '07-share');
@@ -688,6 +690,23 @@ try {
     }
     if (p.errors.length) ok(false, `page errors: ${p.errors.join(' | ')}`);
     await p.close();
+
+    // A ?train= link (the kind Share makes since 2026-12-05, src/share.js; Max's iPhone: a #train= link opened a second
+    // time in the messenger's own browser showed the plain map, and a chat's card dropped the # part): it opens 531 and
+    // leaves the address; the same link opened again in that tab, the card closed, loads the page anew and opens 531
+    // again. (The card's own address, og:url, is not in the built page: tools/build-public.mjs; seen on /dev's page.)
+    const q = await openMap(browser, { ...hash });
+    const link = address({ ...hash }).replace('#', '?train=531#');
+    for (const time of ['first', 'second']) {
+      if (time === 'second') { await toRest(q); await sleep(600); }
+      await q.evaluate(() => { window.__loadedAt = performance.timeOrigin; }).catch(() => {});
+      await q.goto(link, { waitUntil: 'domcontentloaded' });
+      const opened = await until(q, () => String(window.__stack?.top()).startsWith('train:531/'), 30000);
+      const at = await q.evaluate(() => ({ search: location.search, hash: location.hash, fresh: window.__loadedAt === undefined }));
+      ok(opened && at.fresh && !/train=531/.test(at.search + at.hash), `a ?train=531 link, opened the ${time} time in the tab: 531 opens (${opened}), the page loaded anew (${at.fresh}), the link leaves the address (now "${at.search}${at.hash}")`);
+    }
+    if (q.errors.length) ok(false, `page errors: ${q.errors.join(' | ')}`);
+    await q.close();
   }
 
   // ---- 8. The shop window: PAUSED since 2026-11-30 (Max: "Pause and remove from settings the 'skyltfönster läge'"; TODO
