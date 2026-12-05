@@ -73,7 +73,6 @@ import { createPeek } from './peek.js';
 import { createShopWindow } from './shop-window.js';
 import { sharedNumber, dropShared } from './share.js';
 import { startCount } from './count.js';
-import { reduceMotion } from './motion.js';
 
 // ---- Where the data comes from: #replay=<name> plays a recording (data/positions-<name>.jsonl; the page's clock runs
 // from its start); the public page reads the fetcher's files (VITE_DATA_URL; the dev page also #files=<address>, only
@@ -190,20 +189,11 @@ const stations = createStationList({ routes, map });
 const follow = id => map.follow(() => frame.placeNow(id), () => panel.setFollowing(false));   // (gone or dragged off: following stops)
 const panel = createPanel(panelEl, {
   stationName: stations.name,
-  onMore: full => {   // ("All stops" raises the sheet)
-    // "Fewer" with the card scrolled down (its glide to the train's place, src/panel.js toNext): the page glides back
-    // to its top first, then the sheet goes down. The compact look came at once and the scrolled list was gone in one
-    // frame (the round's check, 2026-11-28). Only this button: in the sheet itself the wait broke a finger's pull down.
-    const pg = full || reduceMotion() ? null : panelEl.closest('.pg'), key = stack.top();
-    if (!pg || pg.scrollTop <= 1) return stack.setLevel(full ? 2 : 1);
-    pg.scrollTo({ top: 0, behavior: 'smooth' });
-    const t0 = performance.now();
-    const wait = () => {
-      if (stack.top() !== key || stack.level !== 2) return;   // (the page went or the sheet moved meanwhile)
-      if (pg.scrollTop <= 1 || performance.now() - t0 > 900) stack.setLevel(1); else requestAnimationFrame(wait);
-    };
-    requestAnimationFrame(wait);
-  },
+  // ("All stops" raises the sheet; "Fewer" lowers it in one glide: the page scrolls back to its top while the sheet goes
+  // down (src/stack.js setIndex), the stops staying until the sheet's edge has covered them (src/pages/train.js level).
+  // Until 2026-12-05 the page first scrolled to its top, then the list went in one frame, then the sheet slid: Max's
+  // phone, "first closing the stops list, then sliding down the card. Should be one smooth motion".)
+  onMore: full => stack.setLevel(full ? 2 : 1),
   settled: () => stack?.whenSettled() ?? Promise.resolve(),   // (the sheet has stopped gliding)
   onFold: (open, box) => (open ? stack.reveal(box) : stack.unreveal()),   // (its messages shown at once)
   onStop: sig => stationPages.open(sig),

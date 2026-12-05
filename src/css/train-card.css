@@ -6,7 +6,9 @@
   /* The top line: the number, its company and where it goes, ‹, "i", Share, ☆ and Follow, all one height (40 px). At
      full it stays at the top while the stops scroll under it; its band below is a shadow, not padding (padding moved
      the card 6 px down at full). */
-  #sheet[data-h="2"] .pg #panel > .panel-head { position: sticky; top: 0; z-index: 3; background: var(--bg);
+  /* (also while the card keeps its full look on the way down from full: "Fewer" scrolls the page back to its top as the
+     sheet glides down, src/pages/train.js level, and the line stays at the top the whole way; 2026-12-05) */
+  :is(#sheet[data-h="2"] .pg #panel, .pg #panel.full) > .panel-head { position: sticky; top: 0; z-index: 3; background: var(--bg);
     box-shadow: 0 -12px 0 var(--bg), 0 6px 0 var(--bg); }
   #panel .panel-head { position: relative; }
   #panel .panel-head > .sh-up { width: 40px; height: 40px; }
@@ -44,6 +46,11 @@
      and "More" at full strength meanwhile (same weight, later), a .2 s fade on the phone's collapse. */
   #panel > .busy:not(.cd), #panel > .cd.busy > * { opacity: .45; transition: opacity .15s; }
   #panel:not(.full) :is(.cd-trip, .panel-more) { opacity: 1; transition: opacity .2s; }
+  /* Down from full, at the end of the sheet's glide (src/pages/train.js level, 2026-12-05): the full look's own parts fade
+     out, then the compact look's fade in, so the swap under the sheet's edge is no jump. */
+  #panel.leaving-full :is(.tv-box, .panel-table, .panel-info, .panel-more) { opacity: 0; transition: opacity .12s; }
+  #panel.unfull :is(.cd-trip, .panel-more) { animation: cd-in .2s ease-out; }
+  @keyframes cd-in { from { opacity: 0; } }
 
   /* Under the tiles: why it stands, Share, Add my change ("Add a change" only on the full card). */
   .tr-extras { display: grid; gap: 8px; margin: 4px 0 2px; }
