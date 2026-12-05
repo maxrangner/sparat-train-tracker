@@ -403,9 +403,12 @@
     #sheet[data-page="train"][data-h="0"]:not(.dragging) :is(#panel > :not(.panel-head):not(.cd), #panel .cd > *) { opacity: 0; pointer-events: none; }
   }
 
-  /* A computer: "More ⌄" and "Fewer ⌃" (the card grows down); a phone: both ⌄ (Max's iPhone, 2026-12-03: "Should point down on phones until at the very end"; it was ⌃, the card growing up) */
+  /* "More ⌄" and "Fewer ⌃" on every size (Max's iPhone, 2026-12-03: "Should point down on phones until at the very end":
+     down while there is more, up once at the end; 2026-12-03 to 05 a phone's "Fewer" pointed down too, his phone,
+     2026-12-05: "The 'More v' and 'less ^' arrows are still bugged") */
+  .panel-more .less svg { transform: rotate(180deg); }
   @media (min-width: 600px) {
-    :is(.panel-more .less, .panel-more .more-sign) svg { transform: rotate(180deg); }
+    .panel-more .more-sign svg { transform: rotate(180deg); }
     /* At full the stops (or "i"'s numbers) scroll in a box of their own, filling the rest of the card: what is above them
        stays, "Fewer" under them always in sight (src/panel.js fitList; Max's PC, 2026-11-30). Its scrollbar in the page's
        side room. */

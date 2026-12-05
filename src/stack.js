@@ -340,7 +340,9 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
         else if (idx === 1) { H[1] = heightsOf(pg)[1]; if (!keepsLow(pg)) H[0] = H[1]; }
         return;
       case 'content': {
-        if (idx !== 2 || drag) return;
+        if (drag) return;
+        // (below full the page's content changing can bring "more below" or take it away: the arrow follows, 2026-12-05)
+        if (idx !== 2) { syncNext(); return; }
         const f = fullOf(pg, H[1]);
         if (f > H[2] + 2) { H[2] = f; place(H[2]); pad(); }
         return;
@@ -429,6 +431,9 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     waiters = [];
     w.forEach(fn => fn(target));
     if (was) for (const fn of settledFns) fn(target);
+    // (the handle's arrow for the height reached: until 2026-12-05 it was worked out only as a glide began, on a scroll
+    // and on the tick, so after a glide it could point the old way for up to a second, longer while busy)
+    if (was && !drag) syncNext();
   }
   sheet.addEventListener('transitionend', (e) => { if (e.target === sheet && (e.propertyName === 'transform' || e.propertyName === 'height') && !drag) settled(); });
   // The fade at the bottom edge: the page has more below what is shown (not at low: the head and a line).
