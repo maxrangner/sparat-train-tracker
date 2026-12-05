@@ -39,7 +39,7 @@
      over them) */
   html.nav-held #line { opacity: 0; visibility: hidden; transition: opacity .18s, visibility 0s .18s; }
   html.nav-closing #line { transition: opacity .18s var(--ez-back), visibility 0s; }
-  @media (max-width: 599px) {
+  @media (max-width: 599.98px) {
     html.nav-held :is(.maplibregl-ctrl-bottom-right, .scale) { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity .18s, visibility 0s .18s; }
     html.nav-closing :is(.maplibregl-ctrl-bottom-right, .scale) { transition: opacity .18s var(--ez-back), visibility 0s; }
   }
@@ -202,7 +202,7 @@
 
   /* A phone: what covers the map goes when the sheet is high (on a wider screen the sheet floats at the left); the credit
      above the sheet's grab strip (#sheet-grip, 24 px over its top: under it its links took no tap). */
-  @media (max-width: 599px) {
+  @media (max-width: 599.98px) {
     .sheet-high #status { opacity: 0; pointer-events: none; }
     .sheet-high .maplibregl-ctrl-bottom-right, .sheet-high .map-note { opacity: 0; pointer-events: none; }
     #credit { bottom: calc(var(--sheet-h, 0px) + 30px + env(safe-area-inset-bottom, 0px)); }

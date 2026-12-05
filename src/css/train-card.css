@@ -388,7 +388,7 @@
   /* A phone, collapsed (h 0): only the number, its company and where it goes, and Follow as its arrow (share, ☆ and ‹
      come back raised; a long company name gives way before the destination); the rest fades back in as soon as it is
      pulled up (.cd is display: contents: its own parts fade). */
-  @media (max-width: 599px) {
+  @media (max-width: 599.98px) {
     #sheet[data-page="train"][data-h="0"]:not(.dragging) .ph-to { display: inline-flex; }
     /* (the number and the destination on one line, centred on each other; the company under them, where it was) */
     #sheet[data-page="train"][data-h="0"]:not(.dragging) #panel .panel-title { flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: 12px; row-gap: 3px; }

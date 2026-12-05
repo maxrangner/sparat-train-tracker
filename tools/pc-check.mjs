@@ -8,7 +8,7 @@
 // its own page (Statistik, Sparade, Filter), opened as a person does (a chip, ☰).
 // Not checkable here: the browser's own drag-and-drop of a selection (this test browser makes none), a real mouse.
 // Run: PAGE=http://localhost:5181/ node tools/pc-check.mjs
-import { launch, CARD_HOUR, sleep } from './lib/browser.mjs';
+import { launch, CARD_HOUR, sleep, address } from './lib/browser.mjs';
 import { waitForMap, setLevel, openChip, openMenu, toRest, openFromMenu } from './lib/screen.mjs';
 
 let failed = 0;
@@ -471,6 +471,27 @@ try {
   const free = await pitch();
   ok(free === 30, `the focus on nothing, arrow up: the map's tilt ${free}° (want 30°: the arrows still tilt)`);
   await page.evaluate(() => window.__map.jumpTo({ pitch: 0 }));
+  // 24. A width between 599 and 600 px (a browser's page zoom gives such widths; the code review of 2026-11-28): the
+  //     phone's look, by the stylesheet and by the program alike. The stylesheet's phone rules said max-width: 599px
+  //     beside the computer's min-width: 600px, so at 599.5 px neither held. The page in a frame 599.5 px wide, the
+  //     frame zoomed to twice the size (1199 of the screen's pixels: the half px is real; a frame at plain size is
+  //     snapped to 600). Asked there: is the width between 599.4 and 599.6;
+  //     does a phone-only rule hold (src/css/map.css: .sheet-high #status goes, opacity 0); what the program asks
+  //     (src/layout.js WIDE, min-width: 600px).
+  const frac = await browser.newPage();
+  await frac.setViewport({ width: 1400, height: 1000, deviceScaleFactor: 1 });
+  await frac.setContent(`<body style="margin:0"><iframe src="${address({ replay: CARD_HOUR, lang: 'en' })}" style="zoom:2;width:599.5px;height:480px;border:0"></iframe>`);
+  const inner = frac.frames().find(f => f !== frac.mainFrame());
+  for (let t0 = Date.now(); Date.now() - t0 < 30000 && !(await inner.evaluate(() => Boolean(window.__stack?.top())).catch(() => false));) await sleep(200);
+  await sleep(1500);
+  const before = await inner.evaluate(() => getComputedStyle(document.getElementById('status')).opacity);
+  await inner.evaluate(() => document.documentElement.classList.add('sheet-high'));
+  await sleep(700);
+  const half = await inner.evaluate(() => ({ between: matchMedia('(min-width: 599.4px) and (max-width: 599.6px)').matches, width: document.documentElement.getBoundingClientRect().width,
+    status: getComputedStyle(document.getElementById('status')).opacity, wide: matchMedia('(min-width: 600px)').matches, old: matchMedia('(max-width: 599px)').matches }));
+  await frac.close();
+  if (!half.between) console.log(`note a width between 599 and 600 px: this browser gave ${half.width} px, not 599.5; not checked`);
+  else ok(before === '1' && half.status === '0' && !half.wide, `at ${half.width} px wide: the stylesheet's phone rule ${half.status === '0' ? 'holds' : 'does not hold'} (the live mark's opacity ${before} -> ${half.status} with the sheet high, want 1 -> 0), the program says ${half.wide ? 'a computer' : 'a phone'} (want a phone); the old rule (max-width: 599px) ${half.old ? 'holds' : 'does not hold'} there`);
 } finally {
   await browser.close();
 }
