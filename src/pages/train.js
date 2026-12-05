@@ -137,7 +137,28 @@ export function createTrainPages(ctx) {
       beforeLevel() { headWas = panel.openId === id ? headPlaces(panelEl) : null; },
       level(i) {
         if (panel.openId !== id) return;
-        panelEl.classList.toggle('full', i === 2);
+        // Down from full: the full look (the stops) stays until the sheet's glide has ended, its edge covering them as it
+        // goes, then the compact look under the edge and the half measured again from it (a card changed while at full:
+        // a few px). Until 2026-12-05 the stops went in one frame and then the sheet slid (Max's phone: "Should be one
+        // smooth motion"). (After a microtask: the glide is set going by setIndex after this; whenSettled at once now
+        // would answer before it began.)
+        if (i < 2 && panelEl.classList.contains('full') && !reduceMotion()) {
+          // (the swap a short cross-fade: the full look's own parts out in .12 s, the compact look's in, css .leaving-full,
+          // .unfull; at once it was the stops' rows turning into the trip line in one frame)
+          const still = () => panel.openId === id && ctx.stack.level < 2 && panelEl.classList.contains('full');
+          Promise.resolve().then(() => ctx.stack.whenSettled()).then(() => {
+            if (!still()) return;
+            panelEl.classList.add('leaving-full');
+            setTimeout(() => {
+              panelEl.classList.remove('leaving-full');
+              if (!still()) return;
+              panelEl.classList.remove('full');
+              panelEl.classList.add('unfull');
+              ctx.stack.headChanged();
+              setTimeout(() => panelEl.classList.remove('unfull'), 260);
+            }, 120);
+          });
+        } else panelEl.classList.toggle('full', i === 2);
         if (headWas) { glideHead(panelEl, headWas); headWas = null; }
       },
       // (its content at full measured with its full look on for that moment: src/stack.js fullOf)

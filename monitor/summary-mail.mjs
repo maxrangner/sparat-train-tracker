@@ -104,7 +104,7 @@ function weekTable(list) {
   const short = day => new Date(`${day}T12:00:00Z`).toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', timeZone: 'UTC' });
   const body = list.map(d => `<tr>
 <td style="font:13px ${FONT};color:${C.ink};padding:5px 3px;border-bottom:1px solid ${C.line};white-space:nowrap">${esc(short(d.day))}${d.partial ? ` <span style="color:${C.muted}">${Math.round((d.minutes ?? 0) / 60)}h</span>` : ''}</td>
-${td(`${n0(d.viewers?.people)}${bar(d.viewers?.people, vMax, C.bar)}`)}
+${td(`${n0(d.viewers?.people)}${d.viewers?.atLeast ? '+' : ''}${bar(d.viewers?.people, vMax, C.bar)}`)}
 ${td(`${n0(d.trainsMax)}${bar(d.trainsMax, tMax, C.barLight)}`)}
 ${td(mb(d.bytesIn))}${td(mb(d.bytesOut))}${td(d.memMax ? `${d.memMax}` : '–')}
 ${td(d.problems === undefined ? '–' : d.problems ? `<b style="color:${C.bad}">${d.problems}</b>` : '0')}</tr>`).join('');
@@ -129,12 +129,15 @@ export function summaryHtml({ rows, mails, openKeys, ctx = {}, d, day, fine, pro
   const upMin = rows.filter(r => r.up).length;
   const cpuAvg = rows.length ? Math.round(10 * sum(rows.map(r => r.cpuPct)) / rows.filter(r => r.cpuPct !== null && r.cpuPct !== undefined).length) / 10 : null;
   const tiles = [
-    tile(`People ${vDay ? dayName(vDay.day) : 'yesterday'}`, viewersOn ? n0(vDay?.people ?? 0) : '–',
-      viewersOn ? `app ${n0(vDay?.app ?? 0)} · site ${n0(vDay?.site ?? 0)}${vToday ? ` · today so far ${n0(vToday.people)}` : ''}` : 'counted from the next release'),
+    // (a plus: at least that many, the day was not counted to its end: fetcher/viewers.mjs atLeast, 2026-12-05)
+    tile(`People ${vDay ? dayName(vDay.day) : 'yesterday'}`, viewersOn ? `${n0(vDay?.people ?? 0)}${vDay?.atLeast ? '+' : ''}` : '–',
+      viewersOn ? `app ${n0(vDay?.app ?? 0)} · site ${n0(vDay?.site ?? 0)}${vToday ? ` · today so far ${n0(vToday.people)}${vToday.atLeast ? '+' : ''}` : ''}` : 'counted from the next release'),
     tile('Most at once', viewersOn ? n0(vDay?.peak ?? 0) : '–', viewersOn && vDay?.peakAt ? `at ${hm(vDay.peakAt)}` : 'people in the same 5 minutes'),
     tile('Trains at once', n0(d.trainsMax), `most in the 24 hours`),
-    tile('Data freshness', d.fileAgeMed === null ? '–' : `${d.fileAgeMed} s`, `the file viewers read, middle; worst ${secs(d.fileAgeMax)}${d.fileMissingMin ? `; none recent ${d.fileMissingMin} min` : ''}`, d.fileAgeMax > 60 ? 'warn' : null),
-    tile('Fetcher running', d.upPct === null ? '–' : `${d.upPct} %`, `${d.restarts} restart(s)${d.offlineMin ? ` · internet out ${d.offlineMin} min` : ''}`, d.upPct !== null && d.upPct < 99 ? 'bad' : null),
+    tile('Data freshness', d.fileAgeMed === null ? '–' : `${d.fileAgeMed} s`, `the file viewers read, middle; worst ${secs(d.fileAgeMax)}${d.fileMissingMin ? `; none recent ${d.fileMissingMin} min` : ''}${d.siteDownMin ? `; website down ${d.siteDownMin} min` : ''}${d.siteUnreadableMin ? `; data unreadable ${d.siteUnreadableMin} min` : ''}`, d.fileAgeMax > 60 || d.siteDownMin || d.siteUnreadableMin ? 'warn' : null),
+    // (Rewind's holes: the quarters with no history file, monitor/rules.mjs dayNumbers historyMissing; 2026-12-05)
+    tile('Fetcher running', d.upPct === null ? '–' : `${d.upPct} %`, `${d.restarts} restart(s)${d.offlineMin ? ` · internet out ${d.offlineMin} min` : ''}${d.historyMissing ? ` · Rewind: no history for ${d.historyMissing} quarter(s) of an hour` : ''}`,
+      d.upPct !== null && d.upPct < 99 ? 'bad' : d.historyMissing ? 'warn' : null),
     tile('Uploads to one.com', n0(d.upOk), `${d.upFailed} failed · ${d.reconnects} reconnects · ${MB(d.bytesOut)}${d.oneRefused ? ` · "too many requests" ${d.oneRefused}` : ''}`, d.upFailed ? 'warn' : null),
     tile('Trafikverket', `${(d.asks / Math.max(1, d.minutes)).toFixed(1)} /min`, `${n0(d.asks)} questions, most ${d.asksMax ?? '–'} in a minute · ${d.refused} refused · ${d.trvFailed} failed · ${d.streamsOpened} stream(s) opened · ${MB(d.bytesIn)}`, d.refused ? 'warn' : null),
     tile('Fetcher memory', d.memMax === null ? '–' : `${d.memMax} MB`, `most · CPU ${cpuAvg ?? '–'} % average, ${max(rows.map(r => r.cpuPct)) ?? '–'} % most`, d.memMax > 500 ? 'warn' : null),

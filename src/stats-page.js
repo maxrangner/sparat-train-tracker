@@ -19,6 +19,7 @@ const GAUGE_MAX = 250;              // km/h at the speedometer's end (the fastes
 import { esc } from './html.js';
 import { roll, reduceMotion as reduce } from './motion.js';
 import { hhmm } from './clock.js';
+import { hourRange } from './day-ticks.js';
 import { titleIcon, titleAttrs } from './icons.js';
 const num = (n, digits = 0) => Number(n).toLocaleString(lang() === 'sv' ? 'sv-SE' : 'en-GB', { maximumFractionDigits: digits, minimumFractionDigits: digits });
 const pct = (n, all) => (all ? Math.round(100 * n / all) : 0);
@@ -266,6 +267,8 @@ export function createStatsPage(root, { openTrain, openStation, describe, filter
     };
     return el;
   }
+  // The largest round number (1, 2, 2.5 or 5 times a power of ten) at or under n: the graph's side key
+  const niceAtMost = n => { const p = 10 ** Math.floor(Math.log10(n)); return [5, 2.5, 2, 1].map(k => k * p).find(v => v <= n && Number.isInteger(v)) ?? p; };
   // Today's graph: one stacked bar per hour (on time, +3-5, +6 or more, from the bottom), height the hour's arrivals; a
   // tap on an hour shows its numbers, a second tap the day's again. Drawn anew only when the day's numbers change.
   function dayGraph(box, s) {
@@ -280,12 +283,22 @@ export function createStatsPage(root, { openTrain, openStation, describe, filter
     // An hour's name by the clock (the bars count hours since midnight: on the 23- and 25-hour days they differ;
     // until 2026-11-22 a 03:30 arrival on 29 Mar stood under "02-03", TODO 62).
     const hh = hr => (day.midnight ? hhmm(day.midnight + hr * 3600000).slice(0, 2) : String(hr).padStart(2, '0'));
-    const hhEnd = hr => (hh(hr + 1) === '00' ? '24' : hh(hr + 1));
+    // An hour's span on the chip (src/day-ticks.js hourRange: on the 25-hour day the first 02 hour said "02–02"; now
+    // "02A–02B", then "02B–03"; the review before version 1, Codex's point 20).
+    const span = hr => (day.midnight ? hourRange(day.midnight + hr * 3600000) : `${hh(hr)}–${hh(hr + 1)}`);
     const key = `${builtLang}|${hours.map(c => c.join(',')).join(';')}`;
     if (box._key !== key) {
       box._key = key;
       const W = 10, BAR = 7, H = 50, TOP = 2, tot = hours.map(c => c[0] + c[1] + c[2]), most = Math.max(1, ...tot);
-      let svg = `<line x1="0" x2="${slots * W}" y1="${TOP + H + 0.5}" y2="${TOP + H + 0.5}"/>`;
+      // The count up the side (Max's phone, 2026-12-05: "needs a key for the other axle. Keep it slim, but in line with rest
+      // of UI"): a round number at or under the busiest hour and its half, each with a faint line across, in the hours'
+      // own small grey text; KEY units on the left for them.
+      const top = niceAtMost(most), keyY = v => TOP + H - v / most * H;
+      // (its room: as wide as its longest number, 8-unit digits about 4.8 wide, and 4 to spare: "1,000" was cut at 16)
+      const KEY = Math.ceil(Math.max(...[top, top / 2].map(v => num(v).length)) * 4.8) + 4;
+      let svg = [top, top / 2].filter(v => v >= 1 && Number.isInteger(v)).map(v => `<line class="st-grid" x1="${KEY}" x2="${KEY + slots * W}" y1="${keyY(v).toFixed(2)}" y2="${keyY(v).toFixed(2)}"/>` +
+        `<text class="st-axis" x="${KEY - 3}" y="${(keyY(v) + 2.8).toFixed(2)}" text-anchor="end">${num(v)}</text>`).join('');
+      svg += `<g transform="translate(${KEY} 0)"><line x1="0" x2="${slots * W}" y1="${TOP + H + 0.5}" y2="${TOP + H + 0.5}"/>`;
       hours.forEach((c, hr) => {
         let y = TOP + H, bars = '';
         [0, 1, 2].forEach((g) => {
@@ -296,8 +309,8 @@ export function createStatsPage(root, { openTrain, openStation, describe, filter
         });
         svg += `<g data-h="${hr}"${hr === hourOn ? ' class="st-on"' : ''}><rect class="st-hit" x="${hr * W}" y="0" width="${W}" height="${TOP + H + 13}"/>${bars}</g>`;
       });
-      svg += [0, 6, 12, 18, slots - 1].map(hr => `<text x="${hr * W + 5}" y="${TOP + H + 11}" text-anchor="middle">${hh(hr)}</text>`).join('');
-      box.innerHTML = `<svg class="st-day${hourOn !== null && hourOn < hours.length ? ' st-sel' : ''}" viewBox="0 0 ${slots * W} ${TOP + H + 13}" role="img" aria-label="${esc(t('stToday'))}">${svg}</svg><div class="st-hour"></div>`;
+      svg += [0, 6, 12, 18, slots - 1].map(hr => `<text x="${hr * W + 5}" y="${TOP + H + 11}" text-anchor="middle">${hh(hr)}</text>`).join('') + '</g>';
+      box.innerHTML = `<svg class="st-day${hourOn !== null && hourOn < hours.length ? ' st-sel' : ''}" viewBox="0 0 ${KEY + slots * W} ${TOP + H + 13}" role="img" aria-label="${esc(t('stToday'))}">${svg}</svg><div class="st-hour"></div>`;
       box._html = null;
       $(box, 'svg').addEventListener('click', (e) => {
         const g = e.target.closest?.('g[data-h]');
@@ -312,7 +325,7 @@ export function createStatsPage(root, { openTrain, openStation, describe, filter
     const chip = $(box, '.st-hour');
     if (hourOn !== null && hourOn < hours.length) {
       const c = hours[hourOn], n = tot[hourOn];
-      put(chip, `<b>${hh(hourOn)}–${hhEnd(hourOn)}</b><span>${t('stArrivalsN', num(n))}</span>` +
+      put(chip, `<b>${span(hourOn)}</b><span>${t('stArrivalsN', num(n))}</span>` +
         `<span class="tag ontime">${pct(c[0], n)} %</span><span class="tag some">${pct(c[1], n)} %</span><span class="tag late">${pct(c[2], n)} %</span>`);
     } else {
       const all = tot.reduce((a, b) => a + b, 0), ok2 = hours.reduce((a, c) => a + c[0], 0), ok5 = hours.reduce((a, c) => a + c[0] + c[1], 0);

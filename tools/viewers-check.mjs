@@ -2,7 +2,8 @@
 // the counter on one.com (count/i.php, on a portable PHP in data/php when it is there) and the fetcher's counting
 // (fetcher/viewers.mjs). No internet. Run: node tools/viewers-check.mjs
 import { startCount, EVERY_MS } from '../src/count.js';
-import { createViewers, addLines, dayCounts } from '../fetcher/viewers.mjs';
+import * as viewersCode from '../fetcher/viewers.mjs';
+const { createViewers, addLines, dayCounts, IDS_MAX = 0 } = viewersCode;
 import { spawn } from 'node:child_process';
 import { existsSync, mkdtempSync, mkdirSync, copyFileSync, readFileSync, writeFileSync, readdirSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -110,6 +111,35 @@ function madeDay(day) {
   await x.round();
   check('the fetcher: one.com not reachable: an error in the status, no crash', x.status().error === 'not connected to one.com' && x.status().days.length === 0);
 }
+{
+  // A flood of made-up ids (2026-12-05, v1 review r7-6): a day file filled to its 2 MB with 77,000 different ids. The
+  // day keeps IDS_MAX of them and no more (every id was kept, in a map and three sets: ~12 MB a day file, 8 files);
+  // the count then says "at least". An id already known is still counted after that.
+  const d = { day: '2026-11-23', offset: 0, rest: '', ids: new Map(), hours: new Map(), slots: new Map() };
+  const t0 = at('2026-11-23T00:30'), id = i => i.toString(36).padStart(12, '0');
+  let s = '';
+  for (let i = 0; i < 77000; i++) s += line(t0 + i * 1000, id(i), 's');
+  addLines(d, s);
+  addLines(d, line(at('2026-11-23T23:00'), id(5), 'a') + line(at('2026-11-23T23:00'), 'zzzzzzzzzzzz', 'a'));
+  const c = dayCounts(d);
+  let kept = d.ids.size;
+  for (const set of d.slots.values()) kept += set.size;
+  for (const h of d.hours.values()) { kept += h.ids.size; for (const set of h.slots.values()) kept += set.size; }
+  check(`the fetcher: 77,000 made-up ids in a day: ${c.people} kept (IDS_MAX ${IDS_MAX}), the count says "at least", a known id still counted (app ${c.app})`,
+    IDS_MAX > 0 && IDS_MAX < 77000 && c.people === IDS_MAX && c.atLeast === true && c.app === 1 && kept <= 4 * IDS_MAX + 4, `${JSON.stringify(c)}, ${kept} entries kept`);
+  const n = { day: '2026-11-23', offset: 0, rest: '', ids: new Map(), hours: new Map(), slots: new Map() };
+  addLines(n, madeDay('2026-11-23'));
+  check('the fetcher: a day under the limit: no "at least" (the status as it was)', !('atLeast' in dayCounts(n)), JSON.stringify(dayCounts(n)));
+  // A day file that reached count/i.php's 2 MB takes no more lines: later visits are lost, so that day is "at least" too.
+  let full = '';
+  for (let i = 0; i < 76925; i++) full += line(t0 + i * 1000, id(i % 300), 's');
+  const files = { '2026-11-23.txt': full, '2026-11-22.txt': madeDay('2026-11-22') };
+  const v = createViewers({ read: (name, from) => Promise.resolve(Buffer.from(files[name] ?? '').subarray(from).toString('utf8')), list: () => Promise.resolve(Object.keys(files)), now: () => at('2026-11-23T23:30') });
+  await v.round();
+  const days = v.status().days;
+  check(`the fetcher: a day file full at 2 MB (${full.length} bytes): that day "at least", the day before not`,
+    days.find(x => x.day === '2026-11-23')?.people === 300 && days.find(x => x.day === '2026-11-23').atLeast === true && !('atLeast' in days.find(x => x.day === '2026-11-22')), JSON.stringify(days));
+}
 
 // ---------- the counter on one.com: count/i.php ----------
 // No PHP here: the counter is not checked, and the tool says so by exit 3 (2026-12-04, v1 review r9-2, Max: all ticked:
@@ -150,6 +180,15 @@ else {
     writeFileSync(join(days, `${day}.txt`), Buffer.alloc(2000000, 'x'));
     const atCap = await post('abcdefghij12 s'), overCap = await post('abcdefghij12 s');
     check(`the counter: a day file at 2 MB takes one more line (${atCap}), just over 2 MB no more (${overCap})`, atCap === 204 && overCap === 507);
+    // A write that fails must not answer 204 (2026-12-05, v1 review codex 19: the result was ignored). Here the day
+    // file's name is taken by a folder, so nothing can be written.
+    rmSync(join(days, `${day}.txt`));
+    mkdirSync(join(days, `${day}.txt`));
+    const failedWrite = await post('abcdefghij12 s');
+    check(`the counter: a line that can't be written answers 500 (${failedWrite}), not 204`, failedWrite === 500);
+    rmSync(join(days, `${day}.txt`), { recursive: true });
+    const after = await post('abcdefghij12 s');
+    check(`the counter: writing works again: 204 (${after}), the line is there`, after === 204 && /^\d{10} abcdefghij12 s\n$/.test(readFileSync(join(days, `${day}.txt`), 'utf8')));
   } finally {
     php.kill();
     await new Promise(r => setTimeout(r, 300));

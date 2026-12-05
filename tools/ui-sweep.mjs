@@ -113,7 +113,7 @@ function recorder() {
 // ---- reading a recording ----
 const els = f => new Map(f.els.map(e => [e[0], e]));
 // The recording's finds: before = the frame before the act, after = the frame once all has settled.
-function analyse(rec, kind, { glide = false } = {}) {
+function analyse(rec, kind, { glide = false, scrollWithGlide = false } = {}) {
   const { frames, meta, before, after } = rec;
   // (the card's pinned heads, sticky, don't scroll with the page: for them only the grow is looked at)
   // glide: once the sheet stands, the page may scroll on purpose (the train card's glide to the train's place after
@@ -129,11 +129,25 @@ function analyse(rec, kind, { glide = false } = {}) {
   if (glide) for (let k = 1; k < frames.length; k++) if (Math.abs(frames[k].sheetTop - frames[k - 1].sheetTop) >= 0.5 || Math.abs(frames[k].sheetH - frames[k - 1].sheetH) >= 0.5) { moveAt = k - 1; break; }
   const off = (i, ref) => (frames[i].scroll != null && frames[ref]?.scroll != null ? frames[i].scroll - frames[ref].scroll : 0);
   const still = i => glide && (i > standAt || i < moveAt);
-  const scrolled = i => (!glide ? 0 : i > standAt ? off(i, standAt) : i < moveAt ? off(i, moveAt) : 0);
+  // scrollWithGlide: the page scrolls on purpose while the sheet glides too ('train less': back to its top as the sheet
+  // goes down, one motion; Max's phone, 2026-12-05, src/stack.js setIndex): taken out during the grow as well
+  // (with one reference, the glide's start, throughout: the stand's own reference added the whole scroll back in one
+  // frame, a 327 px 'jump' that the page did not make; the merge's check, 2026-12-05)
+  const scrolled = i => (!glide ? 0 : scrollWithGlide ? (i < moveAt ? off(i, moveAt) : off(i, moveAt)) : i > standAt ? off(i, standAt) : i < moveAt ? off(i, moveAt) : 0);
   // (and the stops' own box's scroll, for its rows: the same glide on a computer since 2026-11-30)
   const offL = (i, ref) => (frames[i].list != null && frames[ref]?.list != null ? frames[i].list - frames[ref].list : 0);
-  const listScrolled = i => (!glide ? 0 : i > standAt ? offL(i, standAt) : i < moveAt ? offL(i, moveAt) : 0);
+  const listScrolled = i => (!glide ? 0 : scrollWithGlide ? offL(i, moveAt) : i > standAt ? offL(i, standAt) : i < moveAt ? offL(i, moveAt) : 0);
   const b = els(before), a = els(after), finds = [];
+  // (scrollWithGlide: the page's scroll is taken out of every place above, so it is judged on its own: it glides, never
+  // more than 80 px between two frames; a cut-short smooth scroll ended in one 327 px step, 2026-12-05)
+  if (scrollWithGlide) {
+    // (a jump: one step over 80 px and over 2.5 times the larger of the steps beside it; a long smooth scroll's fastest
+    // frames are as big as their neighbours: 116 px mid-glide on a scroll of a long card)
+    const st = []; for (let i = 1; i < frames.length; i++) st.push(frames[i].scroll != null && frames[i - 1].scroll != null ? Math.abs(frames[i].scroll - frames[i - 1].scroll) : 0);
+    let worst = 0, at = -1;
+    st.forEach((d, k) => { const near = Math.max(st[k - 1] ?? 0, st[k + 1] ?? 0); if (d > 80 && d > 2.5 * near && d > worst) { worst = d; at = k + 1; } });
+    if (at >= 0) finds.push({ kind: 'jump', id: -1, what: 'the page scroll', info: `moved ${Math.round(worst)} px in one frame (frame ${at} of ${frames.length}; its neighbours ${Math.round(st[at - 2] ?? 0)} and ${Math.round(st[at] ?? 0)} px)` });
+  }
   const say = id => `${meta[id].pg} ${meta[id].el}${meta[id].text ? ` "${meta[id].text}"` : ''}`;
   // stray
   // (a leaving page's still copy, src/stack.js ghostOf: its part counts as seen when the same part, look and words, of
@@ -158,7 +172,8 @@ function analyse(rec, kind, { glide = false } = {}) {
   }
   // the series of each element seen in the end
   const series = new Map();
-  frames.forEach((f, i) => { for (const e of f.els) { if (still(i) && meta[e[0]].pinned) continue; let s = series.get(e[0]); if (!s) series.set(e[0], s = []); s.push({ i, t: f.t, x: e[1], y: e[2], w: e[3], h: e[4], rel: e[2] - f.sheetTop + (meta[e[0]].pg === after.top ? scrolled(i) + (meta[e[0]].inList ? listScrolled(i) : 0) : 0), o: e[5] }); } });
+  // (scrollWithGlide: the pinned head rides the sheet's top while the page scrolls under it: not followed then either)
+  frames.forEach((f, i) => { for (const e of f.els) { if ((still(i) || scrollWithGlide) && meta[e[0]].pinned) continue; let s = series.get(e[0]); if (!s) series.set(e[0], s = []); s.push({ i, t: f.t, x: e[1], y: e[2], w: e[3], h: e[4], rel: e[2] - f.sheetTop + (meta[e[0]].pg === after.top ? scrolled(i) + (meta[e[0]].inList ? listScrolled(i) : 0) : 0), o: e[5] }); } });
   for (const [id, s] of series) {
     if (!a.has(id) || s.length < 4) continue;
     if (meta[id].pg === 'screen' && !/status|map-btn|sh-/.test(meta[id].el)) continue;
@@ -459,7 +474,7 @@ const T = [
   // (waits up to 8 s for a train alone in the free part of the screen: on a phone there was sometimes none at once)
   { name: 'train from nothing', setup: async (p) => { await toRest(p); await resetView(p); for (let k = 0; k < 8 && !(p.__lone = await loneTrain(p)); k++) await sleep(1000); }, act: async (p) => { if (!p.__lone) return false; await p.mouse.click(p.__lone.x, p.__lone.y); } },
   { name: 'train more', kind: 'grow', glide: true, setup: async (p) => { p.__t = await openTrainFromMap(p); await toCompact(p); }, act: p => click(p, moreBtn) },
-  { name: 'train less', kind: 'grow', glide: true, setup: async (p) => { p.__t = await openTrainFromMap(p); await toFull(p); }, act: p => click(p, moreBtn) },
+  { name: 'train less', kind: 'grow', glide: true, scrollWithGlide: true, setup: async (p) => { p.__t = await openTrainFromMap(p); await toFull(p); }, act: p => click(p, moreBtn) },
   { name: 'train notes fold', data: true, kind: 'reveal', setup: async (p) => { p.__t = await openTrainFromMap(p); await toFull(p); }, act: p => click(p, '#panel .board-msgs-toggle') },
   { name: 'train → train', data: true, setup: async (p) => { p.__t = await openTrainFromMap(p); p.__lone = p.__t && await loneTrain(p, p.__t.id); }, act: async (p) => { if (!p.__lone) return false; await p.mouse.click(p.__lone.x, p.__lone.y); } },
   { name: 'train → station', setup: async (p) => { p.__t = await openTrainFromMap(p); await toFull(p); }, act: p => p.evaluate(() => { const r = [...document.querySelectorAll('#panel .tl-row[data-sig]')].find(e => e.offsetHeight); r?.click(); return Boolean(r); }) },

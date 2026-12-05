@@ -10,12 +10,20 @@
 //   - a station board cuts after dropping trains that are gone (point 2);
 //   - the text protector (src/html.js, point 1);
 //   - a tap right after its file failed asks again at once (the code review of 2026-11-21, finding 6).
+// The review before version 1 (2026-12-03, Codex's points 12 and 13): a train reported gone with the time of its last
+// position is passed on (once); a passing whose planned time was corrected replaces the first one on an open page.
+// Codex's point 3 (2026-12-05): a board's and a card's time is when the timetable was last known good (the tap files'
+// asOf), with the reader alone and with the fetcher's own timetable and tap files against a pretend Trafikverket.
 // Run: node tools/files-check.mjs     exit code 0: all hold; 1: one failed
 import { startFilesSource, filesTapAsker } from '../src/files-source.js';
 import { setTapAsker, fetchBoard, fetchStationDay } from '../src/trafikverket.js';
 import { esc } from '../src/html.js';
 import { FORMAT, LIVE_MS, HISTORY_MS } from '../src/live-file.js';
 import { encodeRows, groupOf } from '../src/tap-files.js';
+import { swedishDay } from '../src/clock.js';
+import { createTimetable } from '../fetcher/timetable.mjs';
+import { createTapRound } from '../fetcher/tap-round.mjs';
+import { createShelf } from '../fetcher/files.mjs';
 
 const wait = ms => new Promise(r => setTimeout(r, ms));
 // A case on a pretend clock (2026-11-21; it took 50 s of real waiting): Date.now and setTimeout, the only clock the
@@ -52,7 +60,8 @@ const ok = (good, what) => { console.log(`${good ? 'ok  ' : 'FAIL'} ${what}`); i
 // ahead: the site's clock minus this "phone's" (30000: the phone is 30 s slow).
 // other(name) -> the file's contents, null for 404, or 'stall' for an answer that never comes (until aborted).
 // keep: live files stay (a stopped fetcher deletes nothing); files: an object, or made -> the names that file gives.
-function site({ liveOk = () => true, other = () => null, v = FORMAT, lastRecordAt = null, ahead = 0, files = {}, keep = false } = {}) {
+// fill: made -> { trains, passings } (the live file's rows, src/live-file.js), for the cases that need some.
+function site({ liveOk = () => true, other = () => null, v = FORMAT, lastRecordAt = null, ahead = 0, files = {}, keep = false, fill = () => ({}) } = {}) {
   const asked = [];
   globalThis.fetch = (url, opts = {}) => {
     const name = String(url).split('/').pop();
@@ -66,7 +75,7 @@ function site({ liveOk = () => true, other = () => null, v = FORMAT, lastRecordA
       const now = Date.now() + ahead;
       if (!liveOk(made) || made + 600 > now || (!keep && now - made > 60000)) return answer(null);
       return answer({ v, t: made, kind: 'live', trains: [], passings: [], files: { stations: 'stations-1.json', planned: 'planned-1.json', ...(typeof files === 'function' ? files(made) : files) },
-        feeds: { positions: 'stream', passings: 'stream', lastRecordAt: lastRecordAt ?? made - 1000 } });
+        feeds: { positions: 'stream', passings: 'stream', lastRecordAt: lastRecordAt ?? made - 1000 }, ...fill(made) });
     }
     const val = other(name);
     if (val === 'stall') return new Promise((_, rej) => opts.signal?.addEventListener('abort', () => rej(new Error('aborted'))));
@@ -261,6 +270,29 @@ for (const [ahead, what] of [[0, 'right'], [-10000, '10 s fast'], [30000, '30 s 
   const old = await fetchStationDay('Mc', 'Avgang', now);
   ok(old.partial && old.length > 0, `no day file (an older server): the board file's trains, marked partial (${old.length})`);
 }
+// 7b. over midnight (v1 review r5-3, on the public page): My trains asks a station's day with the next day's first
+// hours (fetchStationDay's over). The day file holds only the day's rows; the station's board file holds its next
+// trains whatever their day. At 23:10: the 23:41 from Lund arrives in Malmö 00:19, and a 00:05 leaves Malmö. Asked
+// with over, both are in the answer (from the board file); asked without (the board's search), the day only, as before.
+{
+  const now = Date.parse('2026-11-18T22:10:00Z'), iso = ms => new Date(ms).toISOString();   // 23:10 Swedish time
+  const row = (num, act, planned, extra = {}) => ({ OperationalTrainNumber: num, AdvertisedTrainIdent: num, ScheduledDepartureDateTime: '2026-11-18T00:00:00.000+01:00',
+    LocationSignature: 'Mc', ActivityType: act, Advertised: true, Canceled: false, Deleted: false, AdvertisedTimeAtLocation: iso(planned), ...extra });
+  const h = 3600000, m = 60000;
+  const today = [row('1001', 'Ankomst', now - 2 * h, { TimeAtLocation: iso(now - 2 * h) }), row('1011', 'Ankomst', now + 20 * m),
+    row('2001', 'Avgang', now - 2 * h, { TimeAtLocation: iso(now - 2 * h) }), row('2011', 'Avgang', now + 30 * m)];
+  const night = [row('1023', 'Ankomst', now + 69 * m), row('2005', 'Avgang', now + 55 * m, { ScheduledDepartureDateTime: '2026-11-19T00:00:00.000+01:00' }),
+    row('2099', 'Avgang', now + 6 * h, { ScheduledDepartureDateTime: '2026-11-19T00:00:00.000+01:00' })];   // (05:10: past the first hours)
+  const g = groupOf('Mc');
+  const files = { [`day-${g}`]: encodeRows(today, { v: 1, t: now - 5 * m, kind: `day-${g}` }),
+    [`board-${g}`]: encodeRows([...today.filter(a => !a.TimeAtLocation), ...night], { v: 1, t: now - 3 * m, kind: `board-${g}` }) };
+  setTapAsker(filesTapAsker(async kind => files[kind] ?? null, () => now));
+  const nums = async (act, opts) => (await fetchStationDay('Mc', act, now, opts)).map(r => r.number).join(' ');
+  const arrOver = await nums('Ankomst', { over: true }), depOver = await nums('Avgang', { over: true });
+  ok(arrOver === '1001 1011 1023' && depOver === '2001 2011 2005', `23:10, a station's day with the night after: the 00:19 arrival and the 00:05 departure are there (arrivals ${arrOver}; departures ${depOver})`);
+  const arrDay = await nums('Ankomst'), depDay = await nums('Avgang');
+  ok(arrDay === '1001 1011' && depDay === '2001 2011', `... and asked without the night (a board's search): the day only (arrivals ${arrDay}; departures ${depDay})`);
+}
 // 9. a tap right after its file failed (the code review of 2026-11-21, finding 6): asked again at once, not after the
 // background files' wait (30 s, doubling up to 5 minutes).
 {
@@ -282,6 +314,163 @@ for (const [ahead, what] of [[0, 'right'], [-10000, '10 s fast'], [30000, '30 s 
     stop();
   });
   ok(got !== null && boardAsks === 5, `a tap right after failures asks again at once and gets the file (${boardAsks} asks, ${got ? 'got it' : 'nothing'})`);
+}
+// 10. a train reported gone with the very time of its last position (Codex's point 12 before version 1: the fetcher
+// takes it, fetcher/state.mjs addRecords, and lists the train as gone for two minutes; the page dropped every row not
+// newer than the last, so an open page kept the train until its own timeout). Passed on, and only once.
+{
+  const got = [];
+  await fast(async (sleep) => {
+    const T = Date.now() - 4000, goneFrom = Date.now() + 12000;
+    site({ fill: made => ({ trains: [['501/2026-12-04', '501', 18.05, 59.33, 0, 90, made - T, made >= goneFrom ? 1 : 0]] }) });
+    const stop = startFilesSource('http://site/', handlers({ onRecords: recs => got.push(...recs.map(r => (r.gone ? 'gone' : 'there'))) }));
+    await sleep(45000);
+    stop();
+  });
+  ok(got.join() === 'there,gone', `a train reported gone with the time of its last position is passed on, once (${got.join() || 'nothing'})`);
+}
+// 11. a passing whose planned time was corrected (Codex's point 13): passed 10:06, planned 10:00 then 10:05, so 6
+// minutes late becomes 1. The fetcher keeps one row per train, station and activity, the newest; the page keyed it
+// with its time and kept the first, so an open page said 6 while one opened later said 1. Both say 1 now; a row that
+// comes again unchanged is not passed on again; and an older file read after a newer one (the passings file of the
+// last 90 minutes, read after the first live file) does not bring the old row back.
+{
+  const open = [], later = [], older = [];
+  await fast(async (sleep) => {
+    const at = Date.now() - 60000, fixedFrom = Date.now() + 12000;
+    const row = m => ['77/2026-12-04', m, 'Cst', at, null, 'Avgang'];
+    site({ fill: made => ({ passings: [row(made >= fixedFrom ? 1 : 6)] }) });
+    const a = startFilesSource('http://site/', handlers({ onPassings: l => open.push(...l.map(p => p.minutes)) }));
+    await sleep(30000);
+    const b = startFilesSource('http://site/', handlers({ onPassings: l => later.push(...l.map(p => p.minutes)) }));
+    await sleep(15000);
+    a(); b();
+    // (the live file has the corrected row; the passings file it names was made a minute before, with the first one)
+    site({ fill: () => ({ passings: [row(1)] }), files: { passings: 'passings-1.json' },
+      other: n => (n === 'passings-1.json' ? { v: FORMAT, t: Date.now() - 60000, kind: 'passings', passings: [row(6)] } : null) });
+    const c = startFilesSource('http://site/', handlers({ onPassings: l => older.push(...l.map(p => p.minutes)) }));
+    await sleep(15000);
+    c();
+  });
+  ok(open.join() === '6,1' && later.join() === '1', `a passing whose planned time was corrected replaces the first on an open page (the open page: ${open.join(' then ') || 'nothing'}; one opened later: ${later.join(' then ') || 'nothing'})`);
+  ok(older.join() === '1', `an older passings file read after a newer live file does not bring the old row back (${older.join(' then ') || 'nothing'})`);
+}
+// 12. a long visit (the review before version 1, r1's point 3): every file the page read stayed in its memory until
+// 400 newer ones had pushed it out, the planned routes among them (a new whole file every 10 minutes, megabytes each,
+// and one of additions every minute). Six hours on the pretend clock, the names changing as the fetcher's do, a train's
+// card asked every 5 minutes: the page keeps a handful of files, every planned file is still read (once), and the
+// card answers every time.
+{
+  let most = 0, planned = 0, cards = 0, taps = 0, names = [];
+  await fast(async (sleep) => {
+    const card = `card-${groupOf('501')}`, MIN = 60000;
+    const asked = site({
+      files: made => ({ planned: `planned-${Math.floor(made / (10 * MIN))}.json`, 'planned-add': `planned-add-${Math.floor(made / MIN)}.json`,
+        'taps-add': `taps-add-${Math.floor(made / 30000)}.json`, [card]: `${card}-${Math.floor(made / (16 * MIN))}.json` }),
+      other: n => (n.startsWith('planned') ? { v: FORMAT, t: Date.now(), rows: [['501/2026-12-04', 'Cst', 'D', Date.now()]], brands: {} }
+        : n.startsWith('stations') ? { stations: [] }
+        : n.startsWith('taps-add') ? { v: 1, t: Date.now(), kind: 'taps-add', b: 0, d: [], r: [] }
+        : n.startsWith(card) ? encodeRows([{ OperationalTrainNumber: '501', AdvertisedTrainIdent: '501', ScheduledDepartureDateTime: '2026-12-04T00:00:00.000+01:00',
+          LocationSignature: 'Cst', ActivityType: 'Avgang', Advertised: true, AdvertisedTimeAtLocation: new Date(Date.now()).toISOString() }], { v: 1, t: Date.now(), kind: card })
+        : null) });
+    const stop = startFilesSource('http://site/', handlers({ onPlanned: () => planned++ }));
+    const tap = filesTapAsker(kind => stop.latestNow(kind), () => Date.now());
+    for (let i = 0; i < 6 * 12; i++) {
+      await sleep(5 * MIN);
+      taps++;
+      const a = await tap('route', { by: 'number', value: '501', date: '2026-12-04' }).catch(() => null);
+      if (a?.TrainAnnouncement.length === 1) cards++;
+      most = Math.max(most, stop.sizes().cache);
+    }
+    stop();
+    names = asked.map(a => a.name).filter(n => n.startsWith('planned'));
+  });
+  const distinct = new Set(names).size;
+  ok(most <= 8, `six hours open: at most ${most} files kept at a time (want at most 8; before the fix 400, the planned routes' among them)`);
+  ok(distinct >= 6 * 60 && names.length === distinct && planned === distinct, `... every planned file still read, once (${distinct} names, ${names.length} requests, ${planned} taken in)`);
+  ok(cards === taps, `... and the train's card answers every time (${cards} of ${taps})`);
+}
+// 7d. a board's and a card's time when the timetable is stuck (2026-12-05, v1 review, Codex's point 3). The fetcher's
+// timetable has its own stream of changes from Trafikverket; stuck while positions still came, the tap files went on
+// being made with fresh times and the page gave the newest file's time as the answer's (asOf), so a board said its
+// times were current. Now the tap files carry asOf (when the timetable was last known good) and the page gives that.
+// First the reader alone, on files written by hand: with the field older than the file's time, and without the field.
+{
+  const now = Date.parse('2026-12-05T10:00:00Z'), M = 60000, day = '2026-12-05', g = groupOf('Cst'), c = groupOf('501');
+  const rows = [{ OperationalTrainNumber: '501', AdvertisedTrainIdent: '501', ScheduledDepartureDateTime: `${day}T00:00:00.000+01:00`, LocationSignature: 'Cst',
+    ActivityType: 'Avgang', Advertised: true, Canceled: false, Deleted: false, AdvertisedTimeAtLocation: new Date(now + 20 * M).toISOString() }];
+  const group = (t, asOf) => ({ [`board-${g}`]: encodeRows(rows, { v: 1, t, kind: `board-${g}`, ...asOf }), [`day-${g}`]: encodeRows(rows, { v: 1, t, kind: `day-${g}`, ...asOf }),
+    [`card-${c}`]: encodeRows(rows, { v: 1, t, kind: `card-${c}`, ...asOf }) });
+  const add = (t, asOf) => ({ 'taps-add': { v: 1, t, kind: 'taps-add', since: t - 16 * M, b: 0, d: [], r: [], ...asOf } });
+  // -> the answer's time for a board, a station's day and a train's card
+  const times = async (files) => {
+    const tap = filesTapAsker(async kind => files[kind] ?? null, () => now);
+    setTapAsker(tap);
+    const board = await fetchBoard('Cst', 'Avgang', now, 4), dayRows = await fetchStationDay('Cst', 'Avgang', now);
+    const card = await tap('route', { by: 'number', value: '501', date: day });
+    return board.length === 1 && dayRows.length === 1 && card.TrainAnnouncement.length === 1 ? [board.asOf, dayRows.asOf, card.asOf] : [];
+  };
+  const same = (list, t) => list.length === 3 && list.every(x => x === t);
+  const stuckAt = now - 25 * M;
+  const stuck = await times({ ...group(now - 3 * M, { asOf: stuckAt }), ...add(now - 20000, { asOf: stuckAt }) });
+  ok(same(stuck, stuckAt), `the timetable stuck for 25 minutes, the files made 20 s ago: a board, a station's day and a card give the time it was last good, not the file's (${stuck.map(x => Math.round((now - x) / 1000)).join(' / ')} s ago)`);
+  const older = await times({ ...group(now - 3 * M), ...add(now - 20000) });
+  ok(same(older, now - 20000), `files without the field (an older fetcher): the newest file's own time, as before (${older.map(x => Math.round((now - x) / 1000)).join(' / ')} s ago)`);
+  const well = await times({ ...group(now - 3 * M, { asOf: now - 3 * M }), ...add(now - 20000, { asOf: now - 20000 }) });
+  ok(same(well, now - 20000), `the timetable up to date (the field is the file's time): as before (${well.map(x => Math.round((now - x) / 1000)).join(' / ')} s ago)`);
+  const noAdd = await times(group(now - 3 * M, { asOf: stuckAt })), noAddOld = await times(group(now - 3 * M));
+  ok(same(noAdd, stuckAt) && same(noAddOld, now - 3 * M), `no changes file: the group file's field, and without it the group file's time (${noAdd.map(x => Math.round((now - x) / 60000)).join(' / ')} and ${noAddOld.map(x => Math.round((now - x) / 60000)).join(' / ')} min ago)`);
+  const odd = await times({ ...group(now - 3 * M), ...add(now - 20000, { asOf: now + 5 * M }) });
+  ok(same(odd, now - 20000), 'a field later than the file\'s own time is not believed: the file\'s time');
+  const msg = at => filesTapAsker(async kind => (kind === 'messages' ? { v: 1, kind: 'messages', t: now - 30000, at, messages: [['Cst', 'Hissen är avstängd', null, null, 'Normal']] } : null), () => now)('messages', { sig: 'Cst' });
+  const m1 = await msg(now - 40 * M), m2 = await msg(null);
+  ok(m1.asOf === now - 40 * M && m1.TrainStationMessage.length === 1 && m2.asOf === now - 30000, `station messages: the time Trafikverket last answered them (40 min ago), not the file's; never answered: the file's time`);
+}
+// ... and with the fetcher's own timetable (fetcher/timetable.mjs), tap files (fetcher/tap-round.mjs) and shelf, against
+// a pretend Trafikverket on the pretend clock: the days load, the changes are answered (asked every 10 s: the pretend
+// answers give no stream address), then the changes get no answer for 12 minutes while the tap files go on being made.
+{
+  const realFetch = globalThis.fetch;
+  const res = {};
+  let changesOk = true, tt = null;
+  await fast(async (sleep) => {
+    const M = 60000, day = swedishDay(Date.now());
+    const row = { OperationalTrainNumber: '501', AdvertisedTrainIdent: '501', ScheduledDepartureDateTime: `${day}T00:00:00.000+01:00`, LocationSignature: 'Cst', ActivityType: 'Avgang',
+      Advertised: true, AdvertisedTimeAtLocation: new Date(Date.now() + 40 * M).toISOString(), ModifiedTime: new Date(Date.now() - M).toISOString() };
+    globalThis.fetch = async (url, opts = {}) => {
+      const body = String(opts.body ?? '');
+      if (body.includes('changeid=') && !changesOk) throw new Error('pretend: no answer to the changes');
+      // (a day's load gets the one train; the changes, the messages and the deleted stops nothing)
+      return { ok: true, status: 200, headers: { get: () => null },
+        json: async () => ({ RESPONSE: { RESULT: [{ TrainAnnouncement: body.includes('name="ScheduledDepartureDateTime"') ? [row] : [], INFO: { LASTCHANGEID: '7' } }] } }) };
+    };
+    try {
+      tt = createTimetable({ log: () => {} });
+      const shelf = createShelf(), round = createTapRound({ timetable: tt, shelf, breather: async () => {} });
+      const fileOf = kind => { const n = shelf.names()[kind]; return n ? JSON.parse(shelf.get(n).json) : null; };
+      setTapAsker(filesTapAsker(async kind => fileOf(kind), () => Date.now()));
+      await sleep(2 * M);                       // the days loaded (a question a second), the changes answered
+      await round.tick();
+      const t1 = Date.now(), b1 = await fetchBoard('Cst', 'Avgang', t1, 4);
+      res.fresh = tt.ready() && b1.length === 1 && b1.asOf === t1 && fileOf('taps-add')?.asOf === t1 && tt.stats().goodAgo <= 15;
+      res.every = shelf.all().length > 90 && shelf.all().every(([, f]) => { const j = JSON.parse(f.json); return j.asOf === j.t; });
+      changesOk = false;                        // Trafikverket's changes stop answering; everything else goes on
+      const from = Date.now();
+      await sleep(12 * M);
+      await round.tick();
+      const t2 = Date.now(), b2 = await fetchBoard('Cst', 'Avgang', t2, 4), a2 = fileOf('taps-add');
+      res.stuck = b2.length === 1 && a2.t === t2 && b2.asOf <= from && b2.asOf > from - 15000 && fileOf(`board-${groupOf('Cst')}`).t <= t2;
+      res.ago = Math.round((t2 - b2.asOf) / 1000); res.goodAgo = tt.stats().goodAgo;
+      changesOk = true;                         // answered again (the next try at most a minute later)
+      await sleep(90000);
+      await round.tick();
+      const t3 = Date.now(), b3 = await fetchBoard('Cst', 'Avgang', t3, 4);
+      res.back = b3.length === 1 && b3.asOf === t3 && tt.stats().goodAgo <= 60;
+    } finally { tt?.stop(); globalThis.fetch = realFetch; }
+  });
+  ok(res.fresh && res.every, `the fetcher's tap files while Trafikverket answers: every file's asOf is its own time, the board's time is now (${res.fresh}, ${res.every})`);
+  ok(res.stuck && res.goodAgo >= 715 && res.goodAgo <= 740, `Trafikverket's timetable changes unanswered for 12 minutes, the tap files still made: the board says as of ${res.ago} s ago, the fetcher's status ${res.goodAgo} s`);
+  ok(res.back, 'the changes answered again: the board\'s time is now again');
 }
 // 8. the text protector.
 ok(esc(`<b>"Sto'ck" & co</b>`) === '&lt;b&gt;&quot;Sto&#39;ck&quot; &amp; co&lt;/b&gt;', 'station names and ids are shown as typed (& < > " \')');

@@ -78,12 +78,11 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
       byId = new Map(all.map(x => [x.id, x]));
     }
     const moved = T !== dayDrawn, followed = moved && view.picked && map.following;
-    // (paused, trails drawing back: as often as when it moves, so they draw back smoothly; src/day-view.js tailMs)
     const every = Math.max(1, Math.round(DAY_MOVED_MS / framePeriod));
     // (paused, close in, the camera moving: in every frame too, so a pan shows the models at once; only those near the view
     // are worked out since 2026-12-02, src/day-trains.js farOff; the review of 2026-12-02)
     const panClose = !moved && map.moving && map.modelsShown;
-    if (moved || view.tailsFading || panClose ? followed || panClose || frameNo - drawnFrame >= every : ts - lastDraw >= Math.max(DAY_STILL_MS, map.trainsEvery())) {
+    if (moved || panClose ? followed || panClose || frameNo - drawnFrame >= every : ts - lastDraw >= Math.max(DAY_STILL_MS, map.trainsEvery())) {
       lastDraw = ts; drawnFrame = frameNo;
       dayDrawn = T;
       const near = map.nearView(), sun = settings.dayNight ? sunFor(T) : null, features = [];
@@ -109,7 +108,8 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
         for (const x of drawn) {
           if (x.id === view.picked || !near(x.lon, x.lat)) continue;
           const line = view.tailOf(x.id, L, thinDeg);
-          if (line) tails.push({ type: 'Feature', properties: { late: lateClass(x.late) }, geometry: { type: 'LineString', coordinates: line } });
+          // (each place its own lateness, as the train was there: src/day-trains.js tailOf lates; 'late' the train's now)
+          if (line) tails.push({ type: 'Feature', properties: { late: lateClass(x.late), lates: line.lates?.map(lateClass) }, geometry: { type: 'LineString', coordinates: line } });
         }
         map.setTails({ type: 'FeatureCollection', features: tails });
         tailsShown = true;

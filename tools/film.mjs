@@ -34,6 +34,17 @@ const emptyMap = p => p.evaluate(() => {
   }
   return null;
 });
+// A drop that belongs to an "N trains" label, on the map's free part: its screen point and the group's size, or null
+// (the page's own labels further out, .past-label.group: the drop nearest the label's top, within 30 px)
+const groupDrop = p => p.evaluate(() => {
+  const map = window.__map, drops = window.__dots.features().map(f => map.project(f.geometry.coordinates));
+  for (const el of document.querySelectorAll('.past-label.group')) {
+    const r = el.getBoundingClientRect(), top = { x: (r.left + r.right) / 2, y: r.top };
+    const q = drops.map(d => ({ d, far: Math.hypot(d.x - top.x, d.y - top.y) })).filter(o => o.far < 30).sort((a, b) => a.far - b.far)[0]?.d;
+    if (q && q.y > 120 && q.y < innerHeight - 200 && q.x > 30 && q.x < innerWidth - 60 && document.elementFromPoint(q.x, q.y)?.tagName === 'CANVAS') return { x: q.x, y: q.y, n: el.textContent.trim() };
+  }
+  return null;
+});
 // 2021 searched, its row there to tap (the way not known's scenes: the opening alone is filmed)
 const searched2021 = async (p) => {
   await toRest(p); await openSearch(p); await typeSearch(p, '2021');
@@ -115,6 +126,118 @@ const lateFilter = async (p) => {
   await dayShut(p); await openFromMenu(p, 'filter'); await sleep(800);
   await p.evaluate(() => document.querySelector('#sheet .lg-p.t-late, #sheet .lg-p.t-some')?.click()); await sleep(600); await toRest(p);
 };
+// Rewind's trails at each speed (Max, 2026-12-04: "They should all look like the trails at 600, independant of rewind
+// speed"). setup: Rewind paused at a busy moment (the latest 17:00, Swedish time, at least two hours before the live
+// end: the same moment for every speed and for a before and an after made the same night), Mälardalen far enough out
+// to hold a 40-minute trail, the trails on, the speed set. act: play, 6 s watched; what it says: the trails then, how
+// long (their middle one's and the longest's length along the line), and the page's own frames in those 6 s.
+const trailsSetup = async (p, speed) => {
+  await dayOpen(p);
+  await p.evaluate(() => {
+    const v = window.__day, s = v.state(), clock = t => new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Stockholm', hour: '2-digit', minute: '2-digit' }).format(t);
+    if (s.rate) v.play();   // (the speed before it still playing: paused)
+    v.expand();
+    let at = Math.floor((s.edge - 2 * 3600000) / 900000) * 900000;
+    while (at > s.start + 3600000 && clock(at) !== '17:00') at -= 900000;
+    v.seek(at > s.start + 3600000 ? at : s.edge - 2 * 3600000);
+    window.__map.jumpTo({ center: [17.7, 59.4], zoom: 8, pitch: 0, bearing: 0 });
+  });
+  await until(p, () => !window.__day.state().waiting, 15000);
+  if (await p.evaluate(() => document.querySelector('#day .day-trails').getAttribute('aria-pressed') !== 'true')) await fingerTap(p, '#day .day-trails');
+  await speedTo(p, speed);
+  await sleep(2500);
+};
+const trailsWatch = async (p) => {
+  await playClick(p);
+  p.__said = await p.evaluate(() => new Promise((done) => {
+    const ts = [], t0 = performance.now();
+    const km = (line) => { let m = 0; for (let i = 1; i < line.length; i++) m += Math.hypot((line[i][0] - line[i - 1][0]) * Math.cos(line[i][1] * Math.PI / 180), line[i][1] - line[i - 1][1]) * 111.195; return m; };
+    const frame = (t) => {
+      ts.push(t);
+      if (t - t0 < 6000) { requestAnimationFrame(frame); return; }
+      const gaps = ts.slice(1).map((x, i) => x - ts[i]).sort((a, b) => a - b);
+      const lens = (window.__map.getSource('day-tails')?.serialize().data.features ?? []).map(f => km(f.geometry.coordinates)).sort((a, b) => a - b);
+      // (trails of more than one colour: each place in the lateness the train had there, 2026-12-05)
+      const many = (window.__map.getSource('day-tails')?.serialize().data.features ?? []).filter(f => new Set(f.properties.lates ?? []).size > 1).length;
+      done(`after 6 s: ${lens.length} trails (${many} of more than one colour) of ${(window.__day.tailMs() / 60000).toFixed(1)} min, the middle one ${(lens[lens.length >> 1] ?? 0).toFixed(1)} km, the longest ${(lens.at(-1) ?? 0).toFixed(1)} km; ` +
+        `the page drew ${gaps.length} frames (${(gaps.length / 6).toFixed(0)} a second), the middle one ${(gaps[gaps.length >> 1] ?? 0).toFixed(0)} ms, one in ten over ${(gaps[Math.floor(gaps.length * 0.9)] ?? 0).toFixed(0)} ms`);
+    };
+    requestAnimationFrame(frame);
+  }));
+};
+// Rewind's trails when play stops (the scene "rewind pause with trails"; since 2026-12-05 they stay as they are, Max: "a
+// pause should do just that - pause"; until then they drew back into their trains in 4 s). act: the pause tapped, then 5 s
+// watched from the page's first frame that is paused; what it says: the trails at the pause, their length in all every
+// half second after, when none was left, and, of the page's own frames until then, in how many the length in all grew
+// or stood still, and the largest drop between two of them. The length is in km along the line: a trail's end passing
+// a stop its train stood at shortens nothing for a while, so one trail may stand still; all of them at once may not.
+const drawBackWatch = async (p) => {
+  await p.evaluate(() => {
+    window.__drawBack = new Promise((done) => {
+      const km = (line) => { let m = 0; for (let i = 1; i < line.length; i++) m += Math.hypot((line[i][0] - line[i - 1][0]) * Math.cos(line[i][1] * Math.PI / 180), line[i][1] - line[i - 1][1]) * 111.195; return m; };
+      const rows = [];
+      let t0 = null;
+      const frame = (t) => {
+        if (t0 === null && !window.__day.state().rate) t0 = t;
+        if (t0 !== null) {
+          const lens = (window.__map.getSource('day-tails')?.serialize().data.features ?? []).map(f => km(f.geometry.coordinates));
+          rows.push({ t: t - t0, n: lens.length, sum: lens.reduce((a, b) => a + b, 0), top: Math.max(0, ...lens) });
+        }
+        if (t0 === null || t - t0 < 5000) { requestAnimationFrame(frame); return; }
+        const gone = rows.find(r => r.sum < 0.001)?.t ?? null, live = rows.filter(r => gone === null || r.t <= gone);
+        let grew = 0, still = 0, stillMs = 0, run = 0, drop = 0, dropAt = 0;
+        for (let i = 1; i < live.length; i++) {
+          const d = live[i].sum - live[i - 1].sum, ms = live[i].t - live[i - 1].t;
+          if (d > 0.001) grew++;
+          if (Math.abs(d) <= 0.001) { still++; run += ms; stillMs = Math.max(stillMs, run); } else run = 0;
+          if (-d > drop) { drop = -d; dropAt = live[i].t; }
+        }
+        const at = s => rows.find(r => r.t >= s * 1000) ?? rows.at(-1), first = rows[0];
+        done(`at the pause: ${first.n} trails, ${first.sum.toFixed(0)} km in all, the longest ${first.top.toFixed(1)} km; every half second after, km in all (trails): ` +
+          `${Array.from({ length: 10 }, (_, i) => { const r = at((i + 1) / 2); return `${((i + 1) / 2).toFixed(1)} s ${r.sum.toFixed(0)} (${r.n})`; }).join(', ')}; ` +
+          `${gone === null ? 'trails still there after 5 s' : `none left from ${(gone / 1000).toFixed(2)} s`}; of the page's ${live.length} frames until then the length in all grew in ${grew} and stood still in ${still} ` +
+          `(the longest standstill ${stillMs.toFixed(0)} ms); the largest drop between two frames ${drop.toFixed(1)} km (${(100 * drop / (first.sum || 1)).toFixed(1)} % of the start, at ${(dropAt / 1000).toFixed(2)} s)`);
+      };
+      requestAnimationFrame(frame);
+    });
+  });
+  await playClick(p);
+  p.__said = await p.evaluate(() => window.__drawBack);
+};
+
+// My location for someone abroad, or with location refused (the review before version 1, r3-3; Max, 2026-12-05): the
+// browser's place faked (puppeteer's setGeolocation, the permission through the browser's context as
+// tools/ideas-check.mjs does). setup: the page loaded again for every part, the map over Stockholm; act: a tap on the
+// button, 3 s watched; what it says: the note's words, how far the map's middle moved, the button.
+//   where [lon, lat]: the browser allows and gives that place;
+//   'refused': the page loaded while the browser allowed, then it refuses (the answer a "no" to its question gives);
+//   'refused before': the browser refused before the page was loaded (a "no" given long ago: the button is off from
+//   the start, and a tap on it must still say why).
+// Loaded again each time: the control decides as the page loads whether its button works; and once the page watches
+// the place (src/ride.js, from the first fix on) the test browser answers the button's own question only when its
+// faked place changes, then with "not available" first (found 2026-12-05: New York's tap got no answer at all).
+const locationSetup = async (p, where) => {
+  await toRest(p);
+  const place = Array.isArray(where);
+  await p.browserContext().overridePermissions(new URL(p.url()).origin, where === 'refused before' ? [] : ['geolocation']);
+  if (place) await p.setGeolocation({ latitude: where[1], longitude: where[0], accuracy: 20 });
+  await p.reload({ waitUntil: 'domcontentloaded' });
+  await until(p, () => Boolean(window.__stack?.top()) && (window.__trains?.count ?? 0) > 0 && Boolean(document.querySelector('.maplibregl-ctrl-geolocate')), 30000);
+  await sleep(3000);
+  if (where === 'refused') await p.browserContext().overridePermissions(new URL(p.url()).origin, []);
+  await p.evaluate(() => window.__map.jumpTo({ center: [18.06, 59.33], zoom: 13, pitch: 0, bearing: 0 }));
+  await sleep(1200);
+};
+const locationTap = async (p) => {
+  const from = await p.evaluate(() => { const c = window.__map.getCenter(); return { lon: c.lng, lat: c.lat, zoom: window.__map.getZoom() }; });
+  await fingerTap(p, '.maplibregl-ctrl-geolocate');
+  await sleep(3000);
+  p.__said = await p.evaluate((from) => {
+    const m = window.__map, c = m.getCenter(), n = document.querySelector('#map .map-note'), b = document.querySelector('.maplibregl-ctrl-geolocate');
+    const km = Math.hypot((c.lng - from.lon) * Math.cos(from.lat * Math.PI / 180), c.lat - from.lat) * 111.195;
+    return `after 3 s: ${!n || n.hidden ? 'no note' : `the note "${n.textContent}"`}; the map's middle ${km < 0.001 ? 'has not moved' : `moved ${km.toFixed(1)} km`}, zoom ${from.zoom.toFixed(1)} then ${m.getZoom().toFixed(1)}; the button ${b.disabled ? 'switched off' : 'on'}`;
+  }, from);
+};
 
 // The open train's trip goes on under its next internal number (VR 2021 at Nässjö, 23001 -> 23002, 2026-11-28): the card
 // follows it and its line stays (src/route-overlay.js handover). setup: the card open, the new number's first report in
@@ -128,8 +251,58 @@ const handoverSetup = async (p) => {
 };
 const handoverAct = p => until(p, k => window.__stack.top() !== k, 4000, p.__from);
 
+// ---- The ride page, and loads that fail (2026-12-05; the review before version 1, r5-7 and r5-8) ----
+// The page loaded again, in Swedish (the texts' first language). A reload also brings back the replay's saved answers,
+// which some of these scenes take away: those stay last in SCENES.
+const inSwedish = async (p) => {
+  await p.evaluate(() => { const h = new URLSearchParams(location.hash.slice(1)); h.set('lang', 'sv'); history.replaceState(null, '', `#${h.toString().replace(/%2F/g, '/')}`); });
+  await p.reload({ waitUntil: 'domcontentloaded' });
+  await until(p, () => Boolean(window.__stack?.top()) && (window.__trains?.count ?? 0) > 0, 30000);
+  await sleep(3000);
+};
+// A look chosen with Settings' own button (it waits in the page while Settings is shut), and stored by the page itself
+const lookChosen = async (p, look) => {
+  await p.evaluate(v => document.querySelector(`#settings .seg[data-key="theme"] [data-v="${v}"]`).click(), look);
+  if (!(await p.evaluate(v => JSON.parse(localStorage.getItem('settings') ?? '{}')?.theme === v, look))) throw new Error(`the look ${look} was not stored (Settings' button did not take the click)`);
+};
+// About open at full (its More tapped where there is one), and its last line glided into view
+const aboutOpen = async (p) => { await openFromMenu(p, 'about'); await p.evaluate(() => { const m = document.querySelector('#sheet button.panel-more'); if (m && m.offsetParent) m.click(); }); await sleep(1200 * SLOW); };
+const aboutEnd = p => p.evaluate(() => document.getElementById('about-version').scrollIntoView({ block: 'end', behavior: 'smooth' }));
+// The page's own copy of src/trafikverket.js as window.__tv (the dev server stamps a file edited since it started,
+// "?t=…": a plain import would be a second copy, and the page's saved answers untouched)
+const ownTimetable = p => p.evaluate(async () => {
+  window.__tv = await import(performance.getEntriesByType('resource').map(e => e.name).findLast(u => new URL(u).pathname.endsWith('/src/trafikverket.js')) ?? '/src/trafikverket.js');
+});
+const publicTrains = p => p.evaluate(() => window.__trains.reports().filter(r => /^\d+$/.test(String(r.number))).map(r => r.id).slice(0, 12));
+// A train whose ride page counts down with "≈" (late, no expected time: the card's guess), else the first one
+const guessedTrain = async (p) => {
+  const ids = await publicTrains(p);
+  for (const id of ids) {
+    await p.evaluate(id => window.__stack.open(`ride:${id}`), id);
+    await until(p, () => Boolean(document.querySelector('.ride-next, .ride .state:not(.loading)')), 5000);
+    const guess = await p.evaluate(() => document.querySelector('.ride-min')?.textContent.includes('≈') ?? false);
+    await toRest(p);
+    if (guess) return id;
+  }
+  return ids[0];
+};
+// A trip made up for a train on the map, every stop cancelled (Malmö C → Lund C → Hässleholm C): its id
+const cancelledTrip = p => p.evaluate(() => {
+  const r = window.__trains.reports().find(x => /^\d+$/.test(String(x.number)));
+  const row = (sig, act, min) => ({ ActivityType: act, Advertised: true, AdvertisedTimeAtLocation: new Date(window.__now() + min * 60000).toISOString(), AdvertisedTrainIdent: String(r.number),
+    Canceled: true, Deleted: false, LocationSignature: sig, OperationalTrainNumber: r.operational, ScheduledDepartureDateTime: `${r.date}T00:00:00.000+01:00`, FromLocation: [{ LocationName: 'M' }], ToLocation: [{ LocationName: 'Hm' }] });
+  window.__tv.useSavedRoutes(async () => ({ TrainAnnouncement: [row('M', 'Avgang', 5), row('Lu', 'Ankomst', 17), row('Lu', 'Avgang', 19), row('Hm', 'Ankomst', 45)] }));
+  return r.id;
+});
+// The page's saved routes (useSavedRoutes) or boards (useSavedBoards) fail as a cut connection does (a TypeError,
+// "Failed to fetch") or as a server's bad answer ("card-17.json: 503")
+const failing = (p, what, cut) => p.evaluate((what, cut) => window.__tv[what](async () => { throw cut ? new TypeError('Failed to fetch') : new Error('card-17.json: 503'); }), what, cut);
+const openKey = (p, key) => p.evaluate(key => window.__stack.open(key, { fromMap: true }), key);
+
 // name, setup (to the moment before), act (the move filmed), ms (how long after it), live (only with --live), files
-// (only with --files), handover (only on the number change's replay), frames (most kept, 40 if not given)
+// (only with --files), handover (only on the number change's replay), frames (most kept, 40 if not given), spread (a
+// long move: that many frames evenly from all that were painted, each with its time after the move's start, not the
+// first ones numbered), whole (a computer's whole screen in each frame, not the sheet's corner), tall (a computer's frames: the sheet's side of the screen at full height, not only its top corner), touch (a phone's only). An act may leave a line in page.__said: written under the scene's name and beside its file.
 const SCENES = [
   { name: 'train number change', only: '-handover', frames: 150, setup: handoverSetup, act: handoverAct, ms: 2500 },
   // (the way ahead not known, TODO 77: VR 2021 at 09:17 with Skövde taken out; the line dashed straight to Alingsås, the
@@ -152,6 +325,34 @@ const SCENES = [
   // (at its opening height too: closed in that one tap, never down to compact first; Max, 2026-11-29)
   { name: 'train half map tap', setup: async (p) => { await trainMidTrip(p); await sleep(1200 * SLOW); p.__q = await emptyMap(p); },
     act: async (p) => { if (p.__q) { if (p.viewport()?.hasTouch) await p.touchscreen.tap(p.__q.x, p.__q.y); else await p.mouse.click(p.__q.x, p.__q.y); } }, ms: 1600, frames: 60 },
+  // (the card down to its smallest and up again, five times, by a tap on its number: the trip line (the progress bar)
+  // must come back whole each time; Max's phone, 2026-12-05: "can be stuck in a dimmed mode when minimizing fully and
+  // expanding again. Sometimes it pops back to fill color, but sometimes stuck dimmed". What it says: the line's
+  // opacity 1.5 s after each rise, and any of its animations left paused)
+  { name: 'train lowest → half, the trip line', setup: async (p) => { await trainMidTrip(p); await sleep(1200 * SLOW); },
+    act: async (p) => {
+      const seen = [];
+      for (let i = 0; i < 5; i++) {
+        await p.evaluate(() => window.__stack.setLevel(0));
+        await sleep(900);
+        const q = await p.evaluate(() => { const r = document.querySelector('#panel .panel-title strong')?.getBoundingClientRect(); return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; });
+        if (!q) break;
+        if (p.viewport()?.hasTouch) await p.touchscreen.tap(q.x, q.y); else await p.mouse.click(q.x, q.y);
+        await sleep(1500);
+        seen.push(await p.evaluate(() => {
+          const el = document.querySelector('#panel .cd-trip');
+          if (!el) return 'no line';
+          const paused = el.getAnimations().filter(a => a.playState !== 'running' && a.playState !== 'finished').map(a => a.playState);
+          return `level ${window.__stack.level}, opacity ${Number(getComputedStyle(el).opacity).toFixed(2)}${paused.length ? `, ${paused.join('/')} animation(s)` : ''}`;
+        }));
+      }
+      p.__said = `after each rise: ${seen.join('; ')}`;
+    }, ms: 600, frames: 20 },
+  // (a tap on the card's number at half: the card goes down to its smallest and stays there; until 2026-12-05 the tap's
+  // own click raised it again, a jump down and back up: sheet-check step 4; Max: "Fix")
+  { name: 'train half number tap', setup: async (p) => { await trainMidTrip(p); await sleep(1200 * SLOW);
+      p.__q = await p.evaluate(() => { const r = document.querySelector('#panel .panel-title strong')?.getBoundingClientRect(); return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; }); },
+    act: async (p) => { if (p.__q) { if (p.viewport()?.hasTouch) await p.touchscreen.tap(p.__q.x, p.__q.y); else await p.mouse.click(p.__q.x, p.__q.y); } }, ms: 1600, frames: 60 },
   // (a finger moving the map: a phone's train card goes to its smallest, a computer's stays; Max's phone, 2026-11-29)
   { name: 'train half map drag', setup: async (p) => { await trainMidTrip(p); await sleep(1200 * SLOW); p.__q = await emptyMap(p); },
     act: async (p) => { if (p.__q) await fingerDrag(p, p.__q, { x: p.__q.x - 80, y: p.__q.y + 40 }); }, ms: 1600, frames: 60 },
@@ -166,6 +367,37 @@ const SCENES = [
       for (let i = 1; i <= 12; i++) { await t('touchMove', [[q.x - 20 - 2 * i + 3 * i, q.y + i, 1], [q.x + 20 + 2 * i + 3 * i, q.y + i, 2]]); await sleep(30); }
       await t('touchEnd', []);
     }, ms: 1800, frames: 70 },
+  // (a pinch whose last finger lifts from the card, the part of the card under that finger drawn again meanwhile (a
+  // card's tiles are, as their minutes change; here that part is swapped for its copy): the finger's end went to the
+  // part that had left the page and never reached the document, the sheet went on holding "a pinch", and the next tap
+  // on the map did nothing; the review before version 1, r4-6. Then, 0.6 s after the fingers, a tap on the map: the
+  // card closes, as in 'train half map tap' and 'train compact map tap'; and a second tap. A phone's only)
+  { name: 'train half map pinch, then a map tap', setup: async (p) => { await trainMidTrip(p); await sleep(1200 * SLOW); p.__q = await emptyMap(p); },
+    act: async (p) => {
+      if (!p.__q) return;
+      const cdp = await p.createCDPSession(), q = p.__q, t = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y, id]) => ({ x, y, id })) });
+      // (the second finger's place, and the part of the card it will touch: the one that is swapped)
+      const c = await p.evaluate(() => { const r = document.querySelector('#panel .cd-late, #panel .cd-tiles > *').getBoundingClientRect(), at = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        window.__touched = document.elementFromPoint(at.x, at.y); return at; });
+      await t('touchStart', [[q.x, q.y, 1]]);
+      await t('touchStart', [[q.x, q.y, 1], [c.x, c.y, 2]]);
+      for (let i = 1; i <= 8; i++) { await t('touchMove', [[q.x - 3 * i, q.y - 2 * i, 1], [c.x, c.y, 2]]); await sleep(30); }
+      const swapped = await p.evaluate(() => { const el = window.__touched; if (!el?.closest('#panel')) return null; el.replaceWith(el.cloneNode(true)); return `${el.tagName.toLowerCase()}${el.className ? `.${el.className}` : ''}`; });
+      // (the map's finger lifts first: a move that no longer names it; an end names no fingers and lifts all that are left)
+      await t('touchMove', [[c.x, c.y, 2]]);
+      await sleep(60);
+      await t('touchEnd', []);                 // (then the card's)
+      await sleep(600);
+      const now = () => p.evaluate(() => `${window.__stack.top()} at height ${window.__stack.level}`);
+      const mid = await now();
+      await p.touchscreen.tap(q.x, q.y);
+      await sleep(1200);
+      const one = await now();
+      // (a second tap, said too: with the fault the first did nothing and the one after it closed the card)
+      await p.touchscreen.tap(q.x, q.y);
+      await sleep(1200);
+      p.__said = `the part of the card under the second finger swapped: ${swapped ?? 'none found'}; 0.6 s after the fingers lifted: ${mid}; after a tap on the map: ${one}; after a second tap: ${await now()}`;
+    }, ms: 0, spread: true, frames: 18, touch: true },
   { name: 'train full map drag', setup: async (p) => { await trainMidTrip(p); await p.evaluate(() => window.__stack.setLevel(2)); await sleep(1200 * SLOW);
     // (a phone at full: only the strip of map at the top is left, above the sheet's grip)
     p.__q = (await emptyMap(p)) ?? await p.evaluate(() => ({ x: innerWidth / 2 + 60, y: Math.max(8, (document.getElementById('sheet').getBoundingClientRect().top - 24) / 2) })); },
@@ -203,6 +435,9 @@ const SCENES = [
   { name: 'menu → about', setup: async (p) => { await toRest(p); await openMenu(p); }, act: p => p.click('#help-button'), ms: 1300 },
   { name: 'about end', setup: async (p) => { await openFromMenu(p, 'about'); await p.evaluate(() => { const m = document.querySelector('#sheet button.panel-more'); if (m && m.offsetParent) m.click(); }); await sleep(1200 * SLOW); },
     act: p => p.evaluate(() => document.getElementById('about-version').scrollIntoView({ block: 'end', behavior: 'smooth' })), ms: 1200 },
+  // (a computer's card is taller than the corner the frames above show: its end, the credits' last line with the link
+  // to the licence texts, on the sheet's side of the screen at full height; tall, 2026-12-05)
+  { name: 'about end whole card', wide: true, tall: true, spread: true, frames: 12, setup: aboutOpen, act: aboutEnd, ms: 1200 },
   // (a map tap: the page and the menu go, Home doesn't open the menu again; Max, 2026-11-28)
   { name: 'settings → map click', setup: async (p) => { await openFromMenu(p, 'settings'); await sleep(800); }, act: clickMap, ms: 1500 },
   // (a station opened from the map: on a computer it opens tall, 2026-11-28, UI review question 6)
@@ -258,6 +493,16 @@ const SCENES = [
   // under its drop and none blinks)
   { name: 'labels live pan', setup: async (p) => { await p.evaluate(() => window.__map.jumpTo({ center: [17.95, 59.37], zoom: 9.5, pitch: 0, bearing: 0 })); await sleep(3000); p.__q = await emptyMap(p); },
     act: async (p) => { if (p.__q) await fingerDrag(p, p.__q, { x: p.__q.x - 80, y: p.__q.y + 60 }); }, ms: 1600, frames: 60 },
+  // (a finger's tap on a drop that belongs to an "N trains" label: the group's list opens and no mouse's hover label
+  // is left under the finger (the review before version 1, r3-4: a tap makes the browser send a pretend mouse move).
+  // What it says: the hover label 1.2 s after the tap)
+  { name: 'group drop tap', touch: true, setup: async (p) => { await toRest(p); await p.evaluate(() => window.__map.jumpTo({ center: [18.06, 59.33], zoom: 9.5, pitch: 0, bearing: 0 })); await sleep(3000); p.__q = await groupDrop(p); },
+    act: async (p) => {
+      if (!p.__q) { p.__said = 'no drop of a group in view: nothing tapped'; return; }
+      await p.touchscreen.tap(p.__q.x, p.__q.y);
+      await sleep(1200);
+      p.__said = `tapped a drop under the label "${p.__q.n}" at ${Math.round(p.__q.x)}, ${Math.round(p.__q.y)}; 1.2 s later the page: ${await p.evaluate(() => window.__stack.top())}; the hover label: ${await p.evaluate(() => { const el = document.querySelector('.near-label.hover'); return el?.isConnected ? `"${el.textContent}" (left on the map)` : 'none'; })}`;
+    }, ms: 300, frames: 60 },
   // (live, tilted and turning: the drops lying flat on the map, turned with it, the nearer ones larger)
   { name: 'drops live tilted turn', setup: async (p) => { await p.evaluate(() => window.__map.jumpTo({ center: [17.95, 59.37], zoom: 10, pitch: 55, bearing: 20 })); await sleep(2500); },
     act: p => p.evaluate(() => window.__map.easeTo({ bearing: 60, duration: 1200 })), ms: 1500, frames: 60 },
@@ -354,12 +599,65 @@ const SCENES = [
     p.__groups = pair;
     if (pair) { await p.mouse.click(pair[0].x, pair[0].y); await sleep(800); } },
     act: async (p) => { if (p.__groups) await p.mouse.click(p.__groups[1].x, p.__groups[1].y); }, ms: 1000 },
-  // (trails on, playing, then paused: they draw back into their trains in 4 s; Max, 2026-11-29: "Rewind trails should fade
-  // with time. Now they seem to stay when stopped")
+  // (trails on, playing, then paused: they stay as they are; Max, 2026-12-05: "a pause should do just that - pause";
+  // 2026-11-29 to 12-05 they drew back into their trains in 4 s)
   { name: 'rewind trails pause', files: true, setup: async (p) => { await dayBack(p); await p.evaluate(() => { window.__map.jumpTo({ zoom: 10 }); }); await speedTo(p, 3);
     if (await p.evaluate(() => document.querySelector('#day .day-trails').getAttribute('aria-pressed') !== 'true')) await fingerTap(p, '#day .day-trails');
     await playClick(p); await sleep(2500); }, act: p => playClick(p), ms: 4800, frames: 60 },
+  // (the trails at each of the five speeds, 6 s of play from the same moment: the same length and fade at every speed,
+  // grown in the first 4 s; Max, 2026-12-04. spread: 12 frames evenly over the 6 s, each with its time; whole: a
+  // computer's whole screen)
+  ...[1, 10, 60, 180, 600].map((x, i) => ({ name: `rewind trails at each speed ×${x}`, files: true, spread: true, whole: true, frames: 12,
+    setup: p => trailsSetup(p, i), act: trailsWatch, ms: 0 })),
+  // (the trails in a tilted view close in, over Stockholm C at ×600: many pass behind the camera and are cut there; a
+  // trail that comes back in front must be drawn from its own points, no straight line across the view; the review
+  // before version 1, r3-7)
+  { name: 'rewind trails tilted', files: true, spread: true, whole: true, frames: 12,
+    setup: async (p) => { await trailsSetup(p, 4); await p.evaluate(() => window.__map.jumpTo({ center: [18.045, 59.335], zoom: 12.5, pitch: 60, bearing: 30 })); await sleep(2500); },
+    act: async (p) => { await playClick(p); await sleep(5000); await playClick(p); }, ms: 300 },
+  // (the trails drawing back, whole: the same moment and view as "rewind trails at each speed", 6 s of play at ×60,
+  // then the pause and the 5 s after it: the trails shorten from the first frame and are gone at about 4 s, none
+  // standing still or jumping. "rewind pause" has the trails off, and "rewind trails pause" shows its first 60 frames
+  // only. spread: 30 frames evenly over the 5 s, each with its time)
+  { name: 'rewind pause with trails', files: true, spread: true, whole: true, frames: 30,
+    setup: async (p) => { await trailsSetup(p, 2); await playClick(p); await sleep(6000); }, act: drawBackWatch, ms: 0 },
   { name: 'rewind close', files: true, setup: async (p) => { await dayBack(p); }, act: p => fingerTap(p, '#day .day-x'), ms: 1200 },
+  // (My location abroad: Helsinki, inside the map's limits, and New York, outside them: a note, "You are outside
+  // Sweden.", and the map stays; in Sweden, Göteborg: the map flies there as ever; location refused, now or before
+  // the page opened: a note that says so. Each part loads the page again: locationSetup)
+  ...[['Helsinki', [24.94, 60.17]], ['New York', [-74.0, 40.71]], ['in Sweden', [11.97, 57.71]], ['refused', 'refused'], ['refused before', 'refused before']].map(([word, where]) => (
+    { name: `my location abroad ${word}`, spread: true, whole: true, frames: 12, setup: p => locationSetup(p, where), act: locationTap, ms: 0 })),
+  // ---- last, in Swedish (inSwedish loads the page again): the ride page, then the scenes that take the page's saved
+  // answers away, so nothing may come after them. ----
+  // (the ride page: the next stop, its minutes by the card's rule, "≈" for a late train with no expected time)
+  // (About's end in Swedish: the credits are written out once per language in index.html)
+  { name: 'about end in Swedish', tall: true, spread: true, frames: 12, setup: async (p) => { await inSwedish(p); await aboutOpen(p); }, act: aboutEnd, ms: 1200 },
+  { name: 'ride page', setup: async (p) => { await inSwedish(p); p.__id = await guessedTrain(p); }, act: p => p.evaluate(id => window.__stack.open(`ride:${id}`), p.__id), ms: 1800 },
+  // (a trip with every stop cancelled: "Inställt", never "Framme")
+  { name: 'ride page cancelled trip', setup: async (p) => { await inSwedish(p); await ownTimetable(p); p.__id = await cancelledTrip(p); }, act: p => p.evaluate(id => window.__stack.open(`ride:${id}`), p.__id), ms: 1800 },
+  // (before the program runs; the review before version 1, r6-7. Without JavaScript: the start screen says so in both
+  // languages, no "Loading…" for ever. Then the page opened anew on a dark phone (the films' browser says dark): every
+  // painted frame from the reload on, no light frame before the dark start screen. The second one's setup switches
+  // JavaScript on again: it stays right after the first)
+  { name: 'cold start without JavaScript', whole: true, spread: true, frames: 6, setup: async () => {},
+    act: async (p) => { await p.setJavaScriptEnabled(false); await p.reload({ waitUntil: 'domcontentloaded' }); }, ms: 1800 },
+  { name: 'cold start dark', whole: true, frames: 24,
+    setup: async (p) => { await p.setJavaScriptEnabled(true); await p.reload({ waitUntil: 'domcontentloaded' }); await until(p, () => Boolean(window.__stack?.top()), 30000); await sleep(2500); },
+    act: p => p.reload({ waitUntil: 'domcontentloaded' }), ms: 2500 },
+  // (Light chosen in Settings on a dark phone, the page opened anew: light from the first painted frame, no dark start
+  // screen until the program comes (index.html's first script reads the stored look as src/settings.js does; the rest
+  // of r6-7). setup: Light chosen with Settings' own button, so what is stored is the page's own; after: Auto again,
+  // for the scenes that follow and the next size. What it says: what was stored, and that the browser says dark)
+  { name: 'cold start light on a dark phone', whole: true, frames: 24,
+    setup: async (p) => { await p.setJavaScriptEnabled(true); await lookChosen(p, 'light'); await p.reload({ waitUntil: 'domcontentloaded' }); await until(p, () => Boolean(window.__stack?.top()), 30000); await sleep(2500); },
+    act: async (p) => { await p.reload({ waitUntil: 'domcontentloaded' });
+      p.__said = await p.evaluate(() => `stored: ${localStorage.getItem('settings')}; the browser says ${matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'}`); },
+    ms: 2500, after: async (p) => { await until(p, () => Boolean(window.__stack?.top()), 30000); await lookChosen(p, 'auto'); } },
+  // (a card or a board that can't be loaded: one plain sentence in the page's language, no computer text after it;
+  // Max, 2026-12-05. The connection cut; a server's bad answer; a station's board)
+  { name: 'train card load fails', setup: async (p) => { await inSwedish(p); await ownTimetable(p); await failing(p, 'useSavedRoutes', true); p.__id = (await publicTrains(p))[0]; }, act: p => openKey(p, `train:${p.__id}`), ms: 1800 },
+  { name: 'train card load fails other', setup: async (p) => { await inSwedish(p); await ownTimetable(p); await failing(p, 'useSavedRoutes', false); p.__id = (await publicTrains(p))[0]; }, act: p => openKey(p, `train:${p.__id}`), ms: 1800 },
+  { name: 'station board load fails', setup: async (p) => { await inSwedish(p); await ownTimetable(p); await failing(p, 'useSavedBoards', true); }, act: station, ms: 1800 },
 ];
 
 const browser = await launch();
@@ -382,8 +680,10 @@ try {
       if (sc.live && !args.includes('--live') && !FILES) continue;   // (Störningar: only with today's trains)
       if (sc.files && !FILES) continue;   // (Rewind: only with the fetcher's files)
       if (sc.wide && size !== 'pc') continue;   // (a computer's only)
+      if (sc.touch && size !== 'phone') continue;   // (a phone's only: fingers)
       if ((sc.only ?? null) !== FIXTURE) continue;   // (a fixture's scenes: only on it, and only they there)
       await sc.setup(page);
+      page.__said = null;
       await sleep(400);
       const frames = [];
       const on = async (f) => { frames.push({ t: f.metadata.timestamp, data: f.data }); await cdp.send('Page.screencastFrameAck', { sessionId: f.sessionId }).catch(() => {}); };
@@ -395,25 +695,30 @@ try {
       await sleep((sc.ms ?? 900) * SLOW);
       await cdp.send('Page.stopScreencast');
       cdp.off('Page.screencastFrame', on);
+      if (sc.after) await sc.after(page);   // (what the scene changed for good, put back: a stored setting)
       const shown = frames.filter(f => f.t >= t0 - 0.03);
       // (the frames up to the last one that differs, at most 40: the rest is the same still picture)
       let last = shown.length - 1;
       while (last > 0 && shown[last].data === shown[last - 1].data) last--;
-      const keep = shown.slice(0, Math.min(last + 2, sc.frames ?? 40));
+      const most = sc.frames ?? 40;
+      const keep = sc.spread && shown.length > most ? Array.from({ length: most }, (_, i) => shown[Math.round(i * (shown.length - 1) / (most - 1))]) : shown.slice(0, Math.min(last + 2, most));
+      const said = page.__said ? String(page.__said).replace(/[<&]/g, '') : '';
       const part = size === 'phone' && PART ? PART : null;
-      const cols = size === 'pc' ? 4 : part ? 3 : 6, cw = size === 'pc' ? 460 : part ? 520 : 260, full = Math.round(cw * view.height / view.width);
-      const ch = size === 'pc' ? 300 : part ? Math.round(full * (part[1] - part[0])) : full, lift = part ? Math.round(full * part[0]) : 0;
+      const whole = size === 'pc' && sc.whole;   // (a computer's whole screen, three a row: a scene of the map, not of the sheet's corner)
+      const cols = whole ? 3 : size === 'pc' ? 4 : part ? 3 : 6, cw = whole ? 620 : size === 'pc' ? 460 : part ? 520 : 260, full = Math.round(cw * view.height / view.width);
+      const ch = whole ? full : size === 'pc' ? (sc.tall ? Math.round(920 * view.height / view.width) : 300) : part ? Math.round(full * (part[1] - part[0])) : full, lift = part ? Math.round(full * part[0]) : 0;
       const html = `<body style="margin:0;padding:10px;background:#fff;font:600 15px 'Segoe UI',sans-serif;width:${cols * (cw + 6)}px">
         <div style="font:800 26px 'Segoe UI',sans-serif;margin-bottom:6px">${size === 'pc' ? 'Computer' : 'Phone'}: ${sc.name}</div>
-        <div style="color:#57606a;margin-bottom:8px">every painted frame, numbered (about 16 ms apart when the PC keeps up); ${args.includes('--live') ? 'live' : FILES ? "the fetcher's files" : REPLAY ? `replay ${REPLAY}` : 'replay 17 Nov 15:00'}${size === 'pc' ? '; the sheet\'s corner of the screen' : ''}</div>
-        <div style="display:grid;grid-template-columns:repeat(${cols},${cw}px);gap:6px">${keep.map((f, i) => `<div><div>${i + 1}</div><div style="width:${cw}px;height:${ch}px;overflow:hidden;border:2px solid #1b1f24;border-radius:4px"><img style="display:block;width:${size === 'pc' ? 920 : cw}px;margin-top:-${lift}px" src="data:image/jpeg;base64,${f.data}"></div></div>`).join('')}</div></body>`;
+        ${said ? `<div style="margin-bottom:6px">${said}</div>` : ''}
+        <div style="color:#57606a;margin-bottom:8px">${sc.spread ? `${keep.length} of the ${shown.length} painted frames, evenly spread, each with its time after the move's start` : 'every painted frame, numbered (about 16 ms apart when the PC keeps up)'}; ${args.includes('--live') ? 'live' : FILES ? "the fetcher's files" : REPLAY ? `replay ${REPLAY}` : 'replay 17 Nov 15:00'}${size === 'pc' && !whole ? (sc.tall ? '; the sheet\'s side of the screen' : '; the sheet\'s corner of the screen') : ''}</div>
+        <div style="display:grid;grid-template-columns:repeat(${cols},${cw}px);gap:6px">${keep.map((f, i) => `<div><div>${sc.spread ? `${Math.max(0, f.t - t0).toFixed(1)} s` : i + 1}</div><div style="width:${cw}px;height:${ch}px;overflow:hidden;border:2px solid #1b1f24;border-radius:4px"><img style="display:block;width:${size === 'pc' && !whole ? 920 : cw}px;margin-top:-${lift}px" src="data:image/jpeg;base64,${f.data}"></div></div>`).join('')}</div></body>`;
       const sheet = await browser.newPage();
       await sheet.setViewport({ width: cols * (cw + 6) + 20, height: 400 });
       await sheet.setContent(html);
       const file = `${OUT}/${size}${SLOW > 1 ? ` slow${SLOW}` : ''}${part ? ` part ${part.join('-')}` : ''} ${sc.name.replace(/[^\p{L}\p{N} →-]/gu, '')}.png`;
       await sheet.screenshot({ path: file, fullPage: true });
       await sheet.close();
-      made.push(`${file} (${keep.length} frames)`);
+      made.push(`${file} (${keep.length} frames)${said ? `: ${said}` : ''}`);
     }
     await page.close();
   }

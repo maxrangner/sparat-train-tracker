@@ -13,7 +13,8 @@
 set -uo pipefail
 
 ROOT="${SPARAT_ROOT:-}"
-OPT="$ROOT/opt/sparat" NEW="$ROOT/opt/sparat-new" OLD="$ROOT/opt/sparat-old"
+OPT="$ROOT/opt/sparat" NEW="$ROOT/opt/sparat-new" OLD="$ROOT/opt/sparat-old" SWAP="$ROOT/opt/sparat.swap"
+# (every rm -rf and mv below names its folder as "${NAME:?}": with an empty name the script stops instead of running)
 UNITS="$ROOT/etc/systemd/system" BIN="$ROOT/usr/local/bin"
 SYSTEMCTL="${SPARAT_SYSTEMCTL:-systemctl}" JOURNALCTL="${SPARAT_JOURNALCTL:-journalctl}"
 SERVICES=(sparat-fetcher sparat-monitor)
@@ -83,18 +84,64 @@ status() {
   return 0
 }
 
+# The swap of /opt/sparat and /opt/sparat-old goes in three moves: the running one aside (to /opt/sparat.swap), the
+# other one in, the one set aside to /opt/sparat-old. Cut between them (2026-12-05, v1 review r7-13) /opt/sparat was
+# missing, and the next `sparat update` began by deleting /opt/sparat.swap, the only copy of the version that ran.
+
+# A swap of this run cut half-way, undone: the version that ran back in /opt/sparat, the other back in /opt/sparat-old.
+undo_swap() {
+  [ -d "$SWAP" ] || return 0
+  if [ -d "$OPT" ] && [ ! -d "$OLD" ]; then mv "${OPT:?}" "${OLD:?}"; fi
+  if [ ! -d "$OPT" ]; then mv "${SWAP:?}" "${OPT:?}"; fi
+  return 0
+}
+
+# What an earlier run left in /opt/sparat.swap when nothing could tidy up after it (the power, kill -9), before this
+# run touches any folder: /opt/sparat missing: it is the version that ran, put back. /opt/sparat-old missing: the swap
+# had its new version in place already (it may be running), so it is kept as the previous one. Both there: a leftover.
+mend() {
+  [ -e "$SWAP" ] || return 0
+  if [ ! -d "$OPT" ]; then mv "${SWAP:?}" "${OPT:?}" && say "an earlier run was cut off mid-swap: the version it had set aside is back in $OPT"
+  elif [ ! -d "$OLD" ]; then mv "${SWAP:?}" "${OLD:?}" && say "an earlier run was cut off mid-swap: the version it had set aside is kept in $OLD"
+  else rm -rf "${SWAP:?}"; fi
+  [ ! -e "$SWAP" ] || fail "can't clear $SWAP (left by an earlier run): nothing changed, look at $OPT, $OLD, $SWAP"
+}
+
+# The script ending, for whatever reason, while it has the services stopped (Ctrl-C, the terminal or the SSH line
+# closed, an error mid-way; 2026-12-05, v1 review r7-13: nothing started them again, systemd does not start what was
+# stopped by hand, and the monitor that would have mailed was stopped too): the folders put back as they were if the
+# swap was half done, the service files of the version now in /opt/sparat handed over, and both services started.
+STOPPED=0
+recover() {
+  [ "$STOPPED" = 1 ] || return 0
+  STOPPED=0
+  trap '' INT TERM HUP PIPE   # (not cut off a second time while putting things back)
+  undo_swap
+  units
+  "$SYSTEMCTL" daemon-reload   # (also when units found nothing to do: it may have been cut before its own reload)
+  "$SYSTEMCTL" start "${SERVICES[@]}"
+  echo "sparat: cut off while the services were stopped: both are started again, with the version now in $OPT (sparat status shows which). Run the command again when you like." >&2
+}
+trap recover EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
 # Swap /opt/sparat and /opt/sparat-old (services stopped), hand over the service files, start, check.
 swap_and_start() {
+  mend
+  STOPPED=1
   "$SYSTEMCTL" stop "${SERVICES[@]}"
-  rm -rf "$OPT.swap"
-  if ! { mv "$OPT" "$OPT.swap" && mv "$OLD" "$OPT" && mv "$OPT.swap" "$OLD"; }; then
+  if ! { mv "${OPT:?}" "${SWAP:?}" && mv "${OLD:?}" "${OPT:?}" && mv "${SWAP:?}" "${OLD:?}"; }; then
     # (stopped halfway: the running version put back where it was and started, not nothing running)
-    [ -d "$OPT" ] || mv "$OPT.swap" "$OPT"
+    undo_swap
     "$SYSTEMCTL" start "${SERVICES[@]}"
-    fail "could not swap the folders (look at $OPT, $OLD, $OPT.swap)"
+    STOPPED=0
+    fail "could not swap the folders (look at $OPT, $OLD, $SWAP)"
   fi
   units
   "$SYSTEMCTL" start "${SERVICES[@]}"
+  STOPPED=0
 }
 
 case "${1:-}" in
@@ -107,12 +154,13 @@ case "${1:-}" in
       [ "$want" = "$got" ] || fail "the package's fingerprint is wrong (a broken copy?): nothing changed"
       say "package fingerprint ok"
     else say "no $pkg.sha256 beside it: fingerprint not checked"; fi
-    rm -rf "$NEW" && mkdir -p "$NEW" || fail "can't make $NEW"
-    tar -xzf "$pkg" -C "$NEW" --strip-components=1 --no-same-owner || { rm -rf "$NEW"; fail "unpacking failed: nothing changed"; }
-    if ! v="$(verify "$NEW")"; then echo "$v"; rm -rf "$NEW"; fail "the new version isn't whole: nothing changed"; fi
+    rm -rf "${NEW:?}" && mkdir -p "$NEW" || fail "can't make $NEW"
+    tar -xzf "$pkg" -C "$NEW" --strip-components=1 --no-same-owner || { rm -rf "${NEW:?}"; fail "unpacking failed: nothing changed"; }
+    if ! v="$(verify "$NEW")"; then echo "$v"; rm -rf "${NEW:?}"; fail "the new version isn't whole: nothing changed"; fi
     say "new version: $v"
+    mend   # (before /opt/sparat-old is replaced: what an earlier run left mid-swap may be the only copy of a version)
     # The new one becomes /opt/sparat-old for a moment, then swaps in: one swap routine for update and back.
-    rm -rf "$OLD" && mv "$NEW" "$OLD" || fail "can't move the new version into place: nothing changed"
+    rm -rf "${OLD:?}" && mv "${NEW:?}" "${OLD:?}" || fail "can't move the new version into place: nothing changed"
     swap_and_start
     r0="$(restarts)"
     sleep "${SPARAT_SETTLE:-30}"
@@ -128,6 +176,7 @@ case "${1:-}" in
     ;;
   back)
     need_root back
+    mend
     [ -d "$OLD" ] || fail "no previous version kept ($OLD)"
     swap_and_start
     sleep "${SPARAT_SETTLE:-5}"

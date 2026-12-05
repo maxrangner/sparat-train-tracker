@@ -51,9 +51,6 @@
   .about-btn.kofi { background: #72a4f2; color: #16263d; }
   .about-btn.kofi img { height: 20px; width: auto; display: block; }
   .about-soon { margin: 6px 0 0; text-align: center; font-size: 12.5px; color: var(--muted); }
-  /* the bug address to copy (a whole tap selects it all) */
-  .about-mail { margin: 8px 0 0; text-align: center; font-size: 12.5px; color: var(--muted); }
-  .about-mail-addr { color: var(--ink); font-weight: 600; user-select: all; -webkit-user-select: all; overflow-wrap: anywhere; }
   /* (12 px above the credits, the page's gap between cards) */
   .about-credits { list-style: none; margin: 12px 0 0; padding: 4px 12px; border-radius: 16px; background: var(--hover); }
   .about-credits li { display: grid; gap: 1px; padding: 9px 0; border-bottom: 1px solid var(--line); }

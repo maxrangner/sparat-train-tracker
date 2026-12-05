@@ -10,8 +10,11 @@
 //   - 00:01: a train of the new day is found by its number, has its card, and is in its station's whole day;
 //   - 00:30: the trains still running from the day before have every stop;
 //   - every day's whole-day file at 23:30 has all the day's trains at its stations.
+//   - Rewind's ribbon and the day graph's hour names at the clock changes (the review before version 1, Codex's point
+//     20): "Yesterday" starts at yesterday's midnight, the autumn's two 02 hours are 02A and 02B.
 // Run twice: in Swedish time and with the computer in UTC (the Linux PC's zone is not known); the second by itself.
 // About a minute, offline. Run: node tools/dates-check.mjs     exit code 0: all hold.
+//   --labels: only the ribbon's and the day graph's words (a second; in this computer's zone only).
 import { readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -38,6 +41,36 @@ const NIGHTS = [
 const { swedishParts, midnightOf, addDays, swedishDay } = await import('../src/clock.js');
 // A Swedish wall time 'YYYY-MM-DDTHH:MM' as a moment (the first, in October's repeated hour).
 const at = wall => [2, 1].map(h => Date.parse(`${wall}:00+0${h}:00`)).find(t => { const p = swedishParts(t); return `${p.day}T${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}` === wall; });
+
+// Rewind's ribbon and the day graph's words at the clock changes (the review before version 1, Codex's point 20).
+{
+  const { ticksFor, hourName, hourRange } = await import('../src/day-ticks.js');
+  const words = { yesterday: 'Yesterday', today: 'Today', now: 'now' }, W = 960;   // (a computer's ribbon: 40 px an hour)
+  const yesterdayAt = wall => { const t1 = at(wall); return ticksFor(t1 - 24 * HOUR, t1, W, words).ticks.find(k => k.kind === 'yesterday')?.x ?? null; };
+  // Monday 30 Mar 00:30, after the 23-hour Sunday: 24 hours back is Saturday 23:30. "Yesterday" (Sunday) starts at
+  // Sunday's midnight, half an hour in (20 px), not at the ribbon's left end, which is Saturday.
+  const spring = yesterdayAt('2026-03-30T00:30'), plain = yesterdayAt('2026-11-19T00:30'), autumn = yesterdayAt('2026-10-26T00:30');
+  ok(spring !== null && Math.abs(spring - W / 48) < 0.01, `the ribbon at 00:30 after the 23-hour day: "Yesterday" starts at Sunday's midnight (${spring === null ? 'no word' : `${spring.toFixed(1)} px, want ${(W / 48).toFixed(1)}`})`);
+  ok(plain === 0 && autumn === 0, `the ribbon at 00:30 on an ordinary night and after the 25-hour day: "Yesterday" at its start (${plain}, ${autumn} px)`);
+  // 25 Oct at noon: the two 02 hours on the ribbon are told apart.
+  const noon = at('2026-10-25T12:00'), hours = ticksFor(noon - 24 * HOUR, noon, W, words).ticks.filter(k => k.kind === 'hour').map(k => k.text);
+  const twos = hours.filter(x => x.startsWith('02')).join(' ');
+  // (a narrower ribbon, 25 px an hour, a label every 2 hours: the two would touch, so the first alone)
+  const narrow = ticksFor(noon - 24 * HOUR, noon, 600, words).ticks.filter(k => k.kind === 'hour' && k.text.startsWith('02')).map(k => k.text).join(' ');
+  ok(twos === '02A 02B' && narrow === '02A', `the ribbon on the 25-hour day: its two 02 hours are 02A and 02B (${twos || 'none'}); 25 px an hour: ${narrow || 'none'} alone`);
+  const springNoon = at('2026-03-29T12:00'), sHours = ticksFor(springNoon - 24 * HOUR, springNoon, W, words).ticks.filter(k => k.kind === 'hour').map(k => k.text);
+  ok(!sHours.some(x => /[AB]/.test(x)) && !sHours.includes('02') && sHours.includes('03'), `the ribbon on the 23-hour day: no 02, no letters (${sHours.slice(0, 5).join(' ')} ...)`);
+  // The day graph's chip: an hour's span by the clock.
+  const m25 = midnightOf('2026-10-25'), m23 = midnightOf('2026-03-29'), m24 = midnightOf('2026-11-18');
+  const got = [hourRange(m25 + 2 * HOUR), hourRange(m25 + 3 * HOUR), hourRange(m25 + 4 * HOUR), hourRange(m25 + 24 * HOUR), hourRange(m23 + HOUR), hourRange(m24 + 14 * HOUR), hourRange(m24 + 23 * HOUR)].join(' ');
+  ok(got === '02A–02B 02B–03 03–04 23–24 01–03 14–15 23–24', `the day graph's hours: the 25-hour day's two 02 hours told apart, the others as before (${got})`);
+  ok(hourName(m25 + 2.5 * HOUR) === '02A' && hourName(m25 + 3.5 * HOUR) === '02B' && hourName(m24 + 2 * HOUR) === '02', `an hour's name: 02A and 02B only in the repeated hour (${hourName(m25 + 2.5 * HOUR)}, ${hourName(m25 + 3.5 * HOUR)}, ${hourName(m24 + 2 * HOUR)})`);
+  if (process.argv.includes('--labels')) {
+    for (const n of notes) console.log(`ok   [${zone}] ${n}`);
+    for (const f of fails) console.log(`FAIL [${zone}] ${f}`);
+    process.exit(fails.length ? 1 : 0);
+  }
+}
 
 async function night(n) {
   const served = new Map(n.days.map(d => [d, shiftDay(DAY, '2026-11-17', d)]));

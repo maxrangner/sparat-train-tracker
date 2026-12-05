@@ -4,7 +4,7 @@
 // Run: node tools/upload-check.mjs     exit code 0: all hold; 1: one failed
 import { EventEmitter } from 'node:events';
 import { createUploader, checkDir, MARK, NAME, order, uploadStuck, STUCK_MS } from '../fetcher/upload.mjs';
-import { createShelf, KINDS } from '../fetcher/files.mjs';
+import { createShelf, KINDS, lateKinds } from '../fetcher/files.mjs';
 import { historyName, historySlot } from '../src/live-file.js';
 
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -418,6 +418,178 @@ for (const [name, entries, dirOrRe, re] of refusals) {
   check('last resort: not connected and no new failure for 3 min (a hung connect): restart', uploadStuck(st({ connected: false, lastErrorAt: now - 4 * 60000 }), { now, since, lastRecordAt: fresh }));
   check('last resort: connected, puts failing, nothing through: restart', uploadStuck(st({ connected: true, lastErrorAt: now - 10000 }), { now, since, lastRecordAt: fresh }));
   check('last resort: the folder or the login refused: no (a restart can\'t help)', !uploadStuck(st({ refused: 'x' }), { now, since, lastRecordAt: fresh }) && !uploadStuck(st({ loginRefused: true }), { now, since, lastRecordAt: fresh }));
+  // Connected and every write refused (the web space full; 2026-12-05, v1 review r7-9): no restart while the refusals
+  // keep coming; a restart again when they stop coming and still nothing gets through (something else is stuck).
+  check('last resort: connected, one.com refusing every write just now: no (a restart can\'t help)',
+    !uploadStuck(st({ connected: true, lastErrorAt: now - 10000, writesRefused: 'Failure', writeRefusedAt: now - 50000 }), { now, since, lastRecordAt: fresh }));
+  check('last resort: writes refused, but no new refusal for 4 min and nothing through: restart',
+    uploadStuck(st({ connected: true, lastErrorAt: now - 4 * 60000, writesRefused: 'Failure', writeRefusedAt: now - 4 * 60000 }), { now, since, lastRecordAt: fresh }));
+}
+
+// 13. The web space full (2026-12-05, v1 review r7-9): one.com lets us in and answers every write with a refusal. The
+// fetcher restarted itself every 10 minutes for as long as it lasted (each start: three days of timetable asked anew,
+// the day's history so far thrown away) and nothing said why. Now a state of its own: told in the status (the monitor
+// mails it), no restart, one file tried at a slow pace, and it goes on by itself when writes work again.
+{
+  const s = space(marked());
+  const logs = [];
+  const up = createUploader(cfg(DIR), m => logs.push(m), { Client: s.Client, tryAgainMs: 20, refusedAfterMs: 300, refusedTryMs: 200 });
+  await wait(30);
+  up.add('live-400.json', live); await wait(30);
+  const okBefore = up.stats().ok;
+  s.failWrites(1e9);
+  // The shelf goes on making files: a live file every 50 ms, the one before let go of.
+  let n = 400;
+  const make = setInterval(() => { n++; up.add(`live-${n}.json`, live); up.remove(`live-${n - 2}.json`); }, 50);
+  await wait(900);
+  const st = up.stats();
+  check('web space full: its own state in the status, still connected', st.connected === true && st.writesRefused === 'refused' && st.writesRefusedSince > 0 && st.ok === okBefore, JSON.stringify(st));
+  check('web space full: no restart (the fetcher\'s last resort says no)', !uploadStuck({ ...st, lastOkAt: Date.now() - STUCK_MS - 1000 }, { now: Date.now(), since: Date.now() - 3600000, lastRecordAt: Date.now() }), JSON.stringify(st));
+  check('web space full: said once in the log', logs.filter(l => /refused every write/.test(l)).length === 1, logs.join(' | '));
+  await wait(700);
+  const later = up.stats();
+  check(`web space full: one file tried at a slow pace (${later.failed - st.failed} tries in 0.7 s, a file every 0.2 s), the waiting list does not grow (${st.waiting}, then ${later.waiting}: the files made meanwhile are forgotten as the shelf lets go of them)`,
+    later.failed - st.failed >= 1 && later.failed - st.failed <= 5 && later.waiting <= st.waiting + 2 && later.waiting <= 15 && later.writesRefused === 'refused', JSON.stringify(later));
+  s.failWrites(0);
+  await wait(500);
+  clearInterval(make);
+  await wait(100);
+  const back = up.stats();
+  check('writes work again: the state is over by itself, the newest live file is there, nothing waits', back.writesRefused === null && back.writesRefusedSince === null && back.ok > okBefore
+    && s.fs.has(`${DIR}/live-${n}.json`) && back.waiting === 0 && logs.some(l => /takes writes again/.test(l)), JSON.stringify(back) + ' | ' + logs.slice(-3).join(' | '));
+  up.add('stats-401.json', { kind: 'stats', gz: Buffer.from('s') }); await wait(30);
+  check('writes work again: the next file goes at once', s.fs.has(`${DIR}/stats-401.json`));
+  // A single file refused among others that arrive is not that state (a file is still tried 3 times and given up).
+  s.failWrites(6);
+  up.add('card-05-1.json', { kind: 'card-05', gz: Buffer.from('c') });
+  await wait(400);
+  up.add('stats-402.json', { kind: 'stats', gz: Buffer.from('s') }); await wait(30);
+  const one = up.stats(); await up.close();
+  check('one file refused 3 times, others arriving: not that state', one.writesRefused === null && s.fs.has(`${DIR}/stats-402.json`) && logs.some(l => /card-05-1\.json.*given up after 3 tries/.test(l)), JSON.stringify(one));
+}
+
+// 13b. The first minute of a full web space (2026-12-05, the night's review of section 13's state): before the state
+// is known, every refused file still went the old way, 3 tries 5 s apart and then given up, and nothing makes such a
+// file again (the restart that did is gone in this state): a quarter's history file refused in that minute was a hole
+// in Rewind for a day. Now a file refused while files of several names are refused in a row is not counted as a try:
+// it waits in the list and goes when writes work again. h0 is the first file refused (counted once, then kept), h1 is
+// refused second (kept at once), h2 is made later in that first minute.
+{
+  const s = space(marked());
+  const logs = [];
+  const up = createUploader(cfg(DIR), m => logs.push(m), { Client: s.Client, tryAgainMs: 20, refusedAfterMs: 300, refusedTryMs: 200 });
+  await wait(30);
+  up.add('live-500.json', live); await wait(30);
+  const slot = historySlot(Date.now()), hist = k => ({ kind: 'history', gz: Buffer.from(`h${k}`) });
+  const [h0, h1, h2] = [3, 2, 1].map(k => historyName(slot - k));
+  s.failWrites(1e9);
+  up.add(h0, hist(0)); up.add(h1, hist(1));
+  let n = 500;
+  const make = setInterval(() => { n++; up.add(`live-${n}.json`, live); up.remove(`live-${n - 2}.json`); }, 50);
+  await wait(120);
+  up.add(h2, hist(2));
+  check('web space full, its first minute: no file is given up', !logs.some(l => /given up after/.test(l)), logs.join(' | '));
+  await wait(900);
+  const st = up.stats();
+  check('web space full, its first minute: then the state, and still no file given up', st.writesRefused === 'refused' && !logs.some(l => /given up after/.test(l)) && ![h0, h1, h2].some(h => s.fs.has(`${DIR}/${h}`)),
+    JSON.stringify(st) + ' | ' + logs.join(' | '));
+  s.failWrites(0);
+  await wait(500);
+  clearInterval(make);
+  await wait(100);
+  const back = up.stats();
+  const missing = [h0, h1, h2].filter(h => !s.fs.has(`${DIR}/${h}`));
+  check('writes work again: the history files refused in the first minute are there', missing.length === 0, `missing: ${missing.join(', ')} | ${logs.filter(l => /history-/.test(l)).join(' | ')}`);
+  check('writes work again: the newest live file is there, nothing waits', back.writesRefused === null && s.fs.has(`${DIR}/live-${n}.json`) && back.waiting === 0, JSON.stringify(back));
+  await up.close();
+}
+
+// 14. A kind never made after a restart (2026-12-05, v1 review, Codex's point 4): the fetcher starts while Trafikverket's
+// station question fails. It has no stations file, so nothing called it late (no mail), and the first sweep deleted the
+// stations file the run before had left on one.com. Now a kind that should exist counts as late 20 minutes after the
+// start, and the sweep leaves the newest file of a kind on one.com until this run has put one of its own there.
+{
+  const now = 1_800_000_000_000, MIN = 60000;
+  const expect = ['stations', 'daysum', 'disruptions'];
+  const names = { live: 'live-1.json', disruptions: `disruptions-${now - 2 * MIN}.json` };
+  const late = lateKinds(names, now, { since: now - 25 * MIN, expect });
+  check('never made: late 25 minutes after the start (stations, daysum), said as never made; a kind made is not',
+    late.map(k => k.kind).sort().join() === 'daysum,stations' && late.every(k => k.never === true && k.age === 25 * 60) && late.find(k => k.kind === 'stations').every === 86400, JSON.stringify(late));
+  check('never made: not in the first 20 minutes (the day\'s overview comes with the first quarter\'s end)', lateKinds(names, now, { since: now - 19 * MIN, expect }).length === 0,
+    JSON.stringify(lateKinds(names, now, { since: now - 19 * MIN, expect })));
+  check('never made: only the kinds this fetcher makes (none asked for: none late)', lateKinds(names, now, { since: now - 25 * MIN, expect: ['daysum'] }).map(k => k.kind).join() === 'daysum'
+    && lateKinds(names, now).length === 0 && lateKinds(names, now, { since: now - 25 * MIN }).length === 0);
+  const older = lateKinds({ stations: `stations-${now - 80 * 3600000}.json` }, now, { since: now - 90 * 3600000, expect });
+  check('a kind made and then stopped is late as before (not "never")', older.find(k => k.kind === 'stations')?.never === undefined && older.some(k => k.kind === 'stations'), JSON.stringify(older));
+
+  const t = Date.now(), H = 3600000;
+  const before = `stations-${t - 30 * H}.json`, older2 = `stations-${t - 54 * H}.json`, oldDis = `disruptions-${t - 20 * MIN}.json`, oldCard = `card-07-${t - 40 * MIN}.json`;
+  const s = space(marked({ [`${DIR}/${before}`]: file(), [`${DIR}/${older2}`]: file(), [`${DIR}/${oldDis}`]: file(), [`${DIR}/${oldCard}`]: file(),
+    [`${DIR}/live-1.json`]: file(), [`${DIR}/stations-1.json.tmp`]: file() }));
+  const logs = []; const up = createUploader(cfg(DIR), m => logs.push(m), { Client: s.Client });
+  await wait(30);
+  const newDis = `disruptions-${t}.json`;
+  up.add(newDis, { kind: 'disruptions', gz: Buffer.from('d') }); await wait(30);
+  up.sweep(); await wait(60);
+  const del = () => s.ops.filter(o => o[0] === 'delete').map(o => o[1].slice(DIR.length + 1)).sort();
+  check('the first sweep after a restart: the last stations file from before stays (none made anew), and a group file\'s',
+    s.fs.has(`${DIR}/${before}`) && s.fs.has(`${DIR}/${oldCard}`), JSON.stringify(del()));
+  check('the first sweep after a restart: older files of that kind, a kind made anew, live files and temporary files go as before',
+    JSON.stringify(del()) === JSON.stringify([oldDis, 'live-1.json', 'stations-1.json.tmp', older2].sort()) && s.fs.has(`${DIR}/${newDis}`), JSON.stringify(del()));
+  // (until 2026-12-05 later that night the stations file from before was only kept, not named: section 15)
+  check('a card file kept from before is not named by this run', up.names()['card-07'] === undefined && up.names().disruptions === newDis, JSON.stringify(up.names()));
+  const newSt = `stations-${t + 1}.json`;
+  up.add(newSt, { kind: 'stations', gz: Buffer.from('s') }); await wait(30);
+  up.sweep(); await wait(60);
+  check('a new stations file is up: the one from before goes at the next sweep', !s.fs.has(`${DIR}/${before}`) && s.fs.has(`${DIR}/${newSt}`) && s.fs.has(`${DIR}/${oldCard}`) && up.names().stations === newSt, JSON.stringify(del()));
+  await up.close();
+}
+
+// 15. The stations file from before the restart is named too (2026-12-05, the rest of Codex's point 4): section 14 kept
+// it on one.com, but the new run's live files named only its own uploads, so a page opened while Trafikverket's station
+// question failed had no stations at all. Now the live files name the file from before of the two kinds an old file is
+// right for (the stations; the day's overview while no older than a day), until this run has one of its own there.
+// Nothing that tells of trains now is named from before.
+{
+  const t = Date.now(), H = 3600000, MIN = 60000;
+  const st = `stations-${t - 30 * H}.json`, stOlder = `stations-${t - 54 * H}.json`, sum = `daysum-${t - 20 * MIN}.json`;
+  const others = [`disruptions-${t - 20 * MIN}.json`, `stats-${t - 20 * MIN}.json`, `passings-${t - 20 * MIN}.json`, `planned-${t - 20 * MIN}.json`, `arrivals-${t - 20 * MIN}.json`,
+    `card-07-${t - 20 * MIN}.json`, `board-07-${t - 20 * MIN}.json`, `day-07-${t - 20 * MIN}.json`, `taps-add-${t - 20 * MIN}.json`, `taps-index-${t - 20 * MIN}.json`, `messages-${t - 20 * MIN}.json`];
+  const s = space(marked(Object.fromEntries([st, stOlder, sum, ...others].map(n => [`${DIR}/${n}`, file()]))));
+  const up = createUploader(cfg(DIR), () => {}, { Client: s.Client });
+  await wait(30);
+  const newDis = `disruptions-${t}.json`;
+  up.add(newDis, { kind: 'disruptions', gz: Buffer.from('d') }); await wait(30);
+  check('before the folder has been listed: only this run\'s own files are named', JSON.stringify(up.names()) === JSON.stringify({ disruptions: newDis }), JSON.stringify(up.names()));
+  up.sweep(); await wait(60);
+  const n1 = up.names();
+  check('after a restart with no stations made: the live files name the newest stations file from before, and it is there',
+    n1.stations === st && s.fs.has(`${DIR}/${st}`), JSON.stringify(n1));
+  check('... and the day\'s overview from before (20 minutes old)', n1.daysum === sum && s.fs.has(`${DIR}/${sum}`), JSON.stringify(n1));
+  check('... and nothing else from before: what tells of trains now is named only when this run has made it',
+    JSON.stringify(Object.keys(n1).sort()) === JSON.stringify(['daysum', 'disruptions', 'stations']) && n1.disruptions === newDis, JSON.stringify(n1));
+  // (what a page gets: fetcher/main.mjs puts these names in the live file as they are)
+  const live1 = JSON.parse(JSON.stringify({ files: n1 }));
+  check('the name is a plain file name of its kind, as a page reads it', NAME.test(live1.files.stations) && /^stations-\d+\.json$/.test(live1.files.stations));
+  const newSt = `stations-${t + 1}.json`;
+  up.add(newSt, { kind: 'stations', gz: Buffer.from('s') }); await wait(30);
+  check('this run\'s own stations file is up: it is the one named, at once', up.names().stations === newSt && up.names().daysum === sum, JSON.stringify(up.names()));
+  up.sweep(); await wait(60);
+  check('... and the one from before goes at the next sweep, the overview from before stays named', !s.fs.has(`${DIR}/${st}`) && up.names().stations === newSt && up.names().daysum === sum && s.fs.has(`${DIR}/${sum}`), JSON.stringify(up.names()));
+  await up.close();
+
+  // An overview more than a day old (the fetcher was off for a day): kept as before, not named.
+  const oldSum = `daysum-${t - 25 * H}.json`;
+  const s2 = space(marked({ [`${DIR}/${oldSum}`]: file(), [`${DIR}/${st}`]: file() }));
+  const up2 = createUploader(cfg(DIR), () => {}, { Client: s2.Client });
+  await wait(30);
+  up2.sweep(); await wait(60);
+  check('an overview from before more than a day old: not named (the stations are, whatever their age)', up2.names().daysum === undefined && up2.names().stations === st && s2.fs.has(`${DIR}/${oldSum}`), JSON.stringify(up2.names()));
+  // The file from before gone from the folder (deleted by hand): no longer named after the next listing.
+  s2.fs.delete(`${DIR}/${st}`);
+  up2.sweep(); await wait(60);
+  check('a file from before that is gone from the folder is no longer named', up2.names().stations === undefined, JSON.stringify(up2.names()));
+  await up2.close();
 }
 
 console.log(failed ? `${failed} failed` : 'upload-check: all hold');

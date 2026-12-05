@@ -1,7 +1,10 @@
 // Does the camera follow a tapped train? Taps the moving train nearest the middle, then measures (in screen pixels)
 // how far the train sits from the point the camera keeps it at; then drags the map a little and far (since
 // 2026-11-13 a drag keeps following and moves the point the train is kept at: the px after a drag are from the new
-// point, so 0), and presses Follow again (back to the usual point).
+// point, so 0), and presses Follow twice. The button is a switch (src/stack.js, its click; src/main.js onFollow): the
+// first press, while following, switches following off (the button says Follow, the camera holds no point and stays
+// where it is); the second switches it on again. Both are checked (ok / FAIL lines; a FAIL: exit code 1); the rest
+// is measured, not judged.
 // Run (with `npm run dev` going): node tools/follow-check.mjs [--view 12/59.33/18.06] [--size 400x800] [--wait 25] [--fastest]
 // --fastest taps the fastest-moving train on screen instead of the one nearest the middle.
 import puppeteer from 'puppeteer-core';
@@ -57,7 +60,8 @@ await sleep(0.5);
 const opened = await page.$eval('#panel .panel-head strong', el => el.textContent).catch(() => '(nothing)');
 if (!opened.startsWith(String(pick.label).split(' ')[0])) console.log(`the tap opened ${opened}, not ${pick.label}: the numbers below are for ${pick.label}`);
 
-const watch = async (what, seconds) => {
+// (from: what the px are counted from; not following, measure() counts from the map's middle)
+const watch = async (what, seconds, from = 'the follow point') => {
   const offs = [];
   let first, last;
   for (let i = 0; i < seconds * 2; i++) {
@@ -66,7 +70,7 @@ const watch = async (what, seconds) => {
     if (m) { offs.push(m.off); first ??= m; last = m; }
   }
   const metres = first ? Math.round(Math.hypot((last.lon - first.lon) * Math.cos(first.lat * Math.PI / 180), last.lat - first.lat) * 111195) : 0;
-  console.log(`${what}: px from the follow point ${offs.join(' ')} · the train went ${metres} m · button "${await button()}"`);
+  console.log(`${what}: px from ${from} ${offs.join(' ')} · the train went ${metres} m · button "${await button()}"`);
   return offs;
 };
 mkdirSync('shots', { recursive: true });
@@ -122,11 +126,31 @@ await watch('after a wheel zoom in', 4);
 await drag(-(width * 0.45), -(height * 0.25));
 await watch('after a long drag (re-framed)', 4);
 await page.screenshot({ path: 'shots/follow-2.png' });
+// Follow is a switch: pressed while following (a drag keeps following), it switches following off; pressed again, on.
+// (Until 2026-12-05 this step pressed it once and called that "back to the usual point": true before 2026-11-13, when
+// a drag still ended following.) Read: the button's own state and words, and whether the camera holds a follow point
+// (src/map.js __followFocus); the map's middle before and after the 4 s, to show the camera left alone.
+let wrong = 0;
+const says = (ok, what) => { console.log(`${ok ? 'ok  ' : 'FAIL'} ${what}`); if (!ok) wrong++; };
+const followState = () => page.evaluate(() => { const b = document.querySelector('#sheet .sh-follow'), c = window.__map.getCenter();
+  return { pressed: b && !b.hidden ? b.getAttribute('aria-pressed') : '(no button)', text: b?.textContent.trim() ?? '', point: Boolean(window.__followFocus?.()), middle: `${c.lng.toFixed(5)},${c.lat.toFixed(5)}` }; });
+const was = await followState();
+says(was.pressed === 'true' && was.point, `after the drags it still follows (button "${was.text}", pressed ${was.pressed}, the camera holds a point: ${was.point})`);
 await page.click('#sheet .sh-follow');
-await watch('after pressing Follow', 4);
+await sleep(0.5);
+const off = await followState();
+await watch('following off', 4, 'the map\'s middle');
+const offEnd = await followState();
+says(off.pressed === 'false' && !off.point && offEnd.pressed === 'false' && !offEnd.point,
+  `Follow pressed while following: following off (button "${off.text}", pressed ${off.pressed}, the camera holds a point: ${off.point}; 4 s later pressed ${offEnd.pressed}, the map's middle ${off.middle === offEnd.middle ? 'the same' : `${off.middle} → ${offEnd.middle}`})`);
+await page.click('#sheet .sh-follow');
+const back = await watch('after pressing Follow again', 4);
+const on = await followState();
+says(on.pressed === 'true' && on.point, `Follow pressed again: following (button "${on.text}", pressed ${on.pressed}, the camera holds a point: ${on.point}; the train ${back.at(-1) ?? '?'} px from it)`);
 await page.screenshot({ path: 'shots/follow-3.png' });
 await page.evaluate(() => window.__stack.back());   // the train's page closed (one step back: what its × did)
 await sleep(1);
 console.log(`after × : panel ${await page.$eval('#panel', el => el.hidden ? 'hidden' : 'open')}, padding`,
   await page.evaluate(() => JSON.stringify(window.__map.getPadding())));
 await browser.close();
+if (wrong) process.exit(1);

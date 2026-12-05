@@ -62,12 +62,14 @@ const EN = {
   help: 'About',
   aboutLine: "A live map of Sweden's trains", coffee: 'Buy me a coffee', reportBug: 'Report a bug', comingSoon: 'Both buttons work soon.',
   bugSubject: v => `Spårat ${v}: bug report`, bugWhat: 'What happened? (A screenshot helps.)', bugView: 'Map view', bugTrain: 'Selected train', bugMode: 'Data, language, look', bugDevice: 'Phone or browser',
+  licences: 'Licences', licencesLine: 'Licence texts of what Spårat is built with',   // (About's last credit line: the link to licences.txt)
   credits: 'Credits', notAffiliated: "Train companies' names and liveries belong to their owners. Spårat is not affiliated with them or with Trafikverket.",
   closeHelp: 'Close',
   closeSettings: 'Close settings',
   close: 'Close',
   myLocation: 'Show my location',
   noLocation: 'My location needs a secure (https) address: it works on the computer itself (localhost) and in the app, not over the home wifi.',
+  outsideSweden: 'You are outside Sweden.', locationOff: 'Location is switched off for this page in the browser.',
   // Settings
   trains: 'Trains',
   toys: 'Compact',              // the enlarged trains (Max, 2026-11-12: "compact" and "realistic")
@@ -97,7 +99,6 @@ const EN = {
   colourBlind: 'Colour-blind mode',
   // (privacy, soft launch 2026-12-03; Max: "Keep. Go all" to the text)
   countNote: 'No accounts, no ads. Your settings, favourites and searches stay on this device. An anonymous count (a random number, new every day) tells us how many use Spårat. My location is used only on your screen and never sent. A bug report opens your own mail, so you see all it sends.',
-  bugMailLine: 'No mail app? Write to',
   auto: 'Auto',
   light: 'Light',
   dark: 'Dark',
@@ -133,7 +134,8 @@ const EN = {
   loading: 'Loading…',
   mapRetry: 'The map didn’t load. Trying again…',
   view3d: '3D view: tilt the map', viewFlat: 'Flat map, north up',
-  boardFailed: m => `Couldn't load the board: ${m}`,
+  boardFailed: 'Couldn’t load the board. Trying again soon.',
+  loadNoNet: 'No connection. Trying again soon.', loadNotReady: 'The timetable isn’t ready yet. Trying again soon.',
   updatedAt: time => `Updated ${time}`,
   cancelled: 'Cancelled',
   noDepartures: 'No departures in the next hours.',
@@ -150,7 +152,7 @@ const EN = {
   follow: 'Follow',
   following: 'Following',
   loadingRoute: 'Loading the route…',
-  routeFailed: m => `Couldn't load the route: ${m}`,
+  routeFailed: 'Couldn’t load the route. Trying again soon.',
   cancelledStop: 'cancelled', tripEndsHere: 'Trip ends here', stopsCancelled: names => `${names.join(', ')} cancelled`,
   // The way not known on the card (TODO 77, 2026-11-28; src/panel.js wayText): what we know, not a guess at the cause
   wayTitle: (a, b) => `Way not known between ${a} and ${b}`,
@@ -373,12 +375,14 @@ const SV = {
   help: 'Om Spårat',
   aboutLine: 'Sveriges tåg i realtid', coffee: 'Bjud mig på kaffe', reportBug: 'Rapportera fel', comingSoon: 'Knapparna fungerar snart.',
   bugSubject: v => `Spårat ${v}: felrapport`, bugWhat: 'Vad hände? (Bifoga gärna en skärmbild.)', bugView: 'Kartvy', bugTrain: 'Valt tåg', bugMode: 'Data, språk, utseende', bugDevice: 'Telefon eller webbläsare',
+  licences: 'Licenser', licencesLine: 'Licenstexter för det Spårat är byggt med',
   credits: 'Tack till', notAffiliated: 'Tågbolagens namn och färger tillhör respektive bolag. Spårat är fristående från dem och från Trafikverket.',
   closeHelp: 'Stäng',
   closeSettings: 'Stäng inställningarna',
   close: 'Stäng',
   myLocation: 'Visa min plats',
   noLocation: 'Min plats kräver en säker (https) adress: den fungerar på själva datorn (localhost) och i appen, inte över hemmets wifi.',
+  outsideSweden: 'Du är utanför Sverige.', locationOff: 'Platsen är avstängd för den här sidan i webbläsaren.',
   trains: 'Tåg',
   toys: 'Kompakt',
   realSize: 'Realistisk',
@@ -405,7 +409,6 @@ const SV = {
   accent: 'Accentfärg',
   colourBlind: 'Färgblindläge',
   countNote: 'Inga konton, ingen reklam. Dina inställningar, favoriter och sökningar stannar i den här enheten. En anonym räkning (ett slumptal, nytt varje dag) visar hur många som använder Spårat. Min plats används bara på din skärm och skickas aldrig. En felrapport öppnar din egen e-post, så du ser allt den skickar.',
-  bugMailLine: 'Ingen e-postapp? Skriv till',
   auto: 'Auto',
   light: 'Ljust',
   dark: 'Mörkt',
@@ -437,7 +440,8 @@ const SV = {
   loading: 'Laddar…',
   mapRetry: 'Kartan laddades inte. Försöker igen…',
   view3d: '3D: luta kartan', viewFlat: 'Platt karta, norr uppåt',
-  boardFailed: m => `Kunde inte ladda tavlan: ${m}`,
+  boardFailed: 'Kunde inte ladda tavlan. Försöker igen snart.',
+  loadNoNet: 'Ingen anslutning. Försöker igen snart.', loadNotReady: 'Tidtabellen är inte klar än. Försöker igen snart.',
   updatedAt: time => `Uppdaterad ${time}`,
   cancelled: 'Inställt',
   noDepartures: 'Inga avgångar de närmaste timmarna.',
@@ -453,7 +457,7 @@ const SV = {
   follow: 'Följ',
   following: 'Följer',
   loadingRoute: 'Laddar tidtabellen…',
-  routeFailed: m => `Kunde inte ladda tidtabellen: ${m}`,
+  routeFailed: 'Kunde inte ladda tidtabellen. Försöker igen snart.',
   cancelledStop: 'inställt', tripEndsHere: 'Resan slutar här', stopsCancelled: names => `${names.join(', ')} ${names.length > 1 ? 'inställda' : 'inställt'}`,
   wayTitle: (a, b) => `Okänd väg mellan ${a} och ${b}`,
   wayGone: names => `Tåget stannar inte i ${names.join(', ')} i dag. Trafikverket har tagit bort ${names.length > 1 ? 'stoppen' : 'stoppet'}.`,
@@ -620,6 +624,21 @@ const SV = {
 export function t(key, ...values) {
   const v = (lang() === 'sv' ? SV : EN)[key] ?? EN[key] ?? key;
   return typeof v === 'function' ? v(...values) : v;
+}
+
+// A train's card or a station's board that could not be loaded, in one plain sentence in the page's language (Max,
+// 2026-12-05; v1 review r5-8: the computer's own text came after the Swedish words, "Kunde inte ladda tidtabellen:
+// Failed to fetch", "…: card-17.json: 503"). The raw text goes to the console. key: the sentence for anything else
+// ('routeFailed', 'boardFailed'). Told apart: no connection (the browser says it is offline, or its fetch failed: a
+// TypeError, "Failed to fetch", "Load failed", "NetworkError…"), and the fetcher's files not there yet
+// (src/files-source.js: "the timetable is not ready yet…"). Each says "Trying again soon": the card asks again each
+// minute, the board each 30 s.
+export function failText(key, e) {
+  const raw = String(e?.message ?? e ?? '');
+  console.warn(`${key}:`, raw);
+  if ((typeof navigator !== 'undefined' && navigator.onLine === false) || (e?.name === 'TypeError' && /fetch|load failed|network/i.test(raw))) return t('loadNoNet');
+  if (/not ready yet/i.test(raw)) return t('loadNotReady');
+  return t(key);
 }
 
 export function translatePage(root = document) {

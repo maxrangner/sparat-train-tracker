@@ -19,7 +19,7 @@
 // lastRecordAt: when the fetcher last got a position report, on its clock, or null from fetchers before 0.6.0).
 import { trainOf, passingOf, plannedOf, LIVE_MS, FORMAT, HISTORY_MS, historySlot, historyName } from './live-file.js';
 import { setClock } from './clock.js';
-import { groupOf, withChanges, BOARD_BACK_MS } from './tap-files.js';
+import { groupOf, withChanges, decodeRow, BOARD_BACK_MS } from './tap-files.js';
 
 const READ_AT_MS = 2000;      // ask this long into each 5-s slot (the fetcher makes it at +0.05 s, uploads in ~0.5 s)
 const GAP_MS = 30 * 1000;     // files missed for longer: read the passings files again
@@ -47,12 +47,15 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
   base = base.replace(/\/?$/, '/');
   let names = {};               // kind -> newest file name (from the live file)
   const loaded = {};            // kind -> the name taken in last (planned, planned-add, stations)
-  const cache = new Map();      // file name -> promise of its contents (names never change content); only files that came
+  const cache = new Map();      // file name -> promise of its contents (names never change content); only files that came,
+                                // and only while a kind's newest name is theirs (take), the planned and passings files
+                                // only until they are taken in (done)
   const historyStore = new Map();   // the same for the day's history files (stop.history)
   const failed = new Map();     // file name -> { tries, at }: not there or not read; asked again after a growing wait
   const loading = {};           // 'passings' | 'planned' | 'stations' -> its promise while it is being taken in
   const trainSeen = new Map();  // train id -> time of its newest report taken in
-  const passSeen = new Map();   // passing key|station|activity|time -> its time
+  const goneSeen = new Set();   // train ids whose report taken in last said gone
+  const passSeen = new Map();   // passing key|station|activity -> { time, minutes, brand, at (its file's time) }
   let lastFile = null;          // the newest live file taken in: { t, at (this computer's clock) }
   let lastSlot = -Infinity;     // its name's slot: the walk back stops before it (it is in already)
   let skew = 0;                 // the fetcher's clock minus this computer's (learnt from the files)
@@ -97,6 +100,11 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
     if (store.size > most) store.delete(store.keys().next().value);
     return p;
   }
+  // A file that has been taken in is let go of (the review before version 1, r1's point 3: a page open for hours kept
+  // every planned file it had read, megabytes each, a new one every 10 minutes and one of additions every minute, until
+  // 400 newer files had pushed it out; nothing else freed them). Its rows are in the page by then and its name is
+  // remembered (loaded), so it is not read again; passings wanted again after a break are asked again.
+  const done = (name) => { cache.delete(name); };
   // The newest of a kind the live file names (null: not made yet, or not there now).
   const latest = kind => (names[kind] ? get(names[kind]) : Promise.resolve(null));
 
@@ -157,23 +165,38 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
   // The passings of the last 90 minutes: the newest passings file and, when the live file names one, the newest -add.
   // needPassings is cleared only when every file named was read (one that failed is tried again with the next file).
   async function takePassings() {
-    const lists = [];
+    const lists = [], read = [];
     for (const kind of ['passings', 'passings-add']) {
-      if (!names[kind]) continue;
+      const name = names[kind];
+      if (!name) continue;
       let f = null;
-      try { f = await latest(kind); } catch (e) { console.warn('passings file:', e.message); }
+      try { f = await get(name); } catch (e) { console.warn('passings file:', e.message); }
       if (!f) return;
-      lists.push(f.passings);
+      lists.push(f);
+      read.push(name);
     }
     needPassings = false;
+    read.forEach(done);
     const out = [];
-    for (const rows of lists) for (const row of rows) addPassing(passingOf(row), out);
+    for (const f of lists) for (const row of f.passings) addPassing(passingOf(row), out, f.t);
     if (out.length) onPassings?.(out);
   }
-  function addPassing(p, out) {
-    const k = `${p.key}|${p.station}|${p.activity}|${p.time}`;
-    if (passSeen.has(k)) return;
-    passSeen.set(k, p.time);
+  // One row per train, station and activity, the newest, as the fetcher keeps them (fetcher/state.mjs addPassings).
+  // Until 2026-12-05 the time was in the key and the first row won: when Trafikverket corrected a planned time (passed
+  // 10:06, planned 10:00 then 10:05) an open page kept "6 min late" while a page opened later said 1 (Codex's point 13
+  // before version 1). A row that says something else than the one taken replaces it and is passed on; the same row
+  // again is not. at: the time of the file it came in: a file older than the one the row was taken from (the passings
+  // file of the last 90 minutes, read after the first live file) holds an older state and never replaces it.
+  function addPassing(p, out, at) {
+    at = Number.isFinite(at) ? at : 0;
+    const k = `${p.key}|${p.station}|${p.activity}`;
+    const had = passSeen.get(k);
+    if (had) {
+      if (at < had.at) return;
+      had.at = at;
+      if (had.time === p.time && had.minutes === p.minutes && had.brand === p.brand) return;
+    }
+    passSeen.set(k, { time: p.time, minutes: p.minutes, brand: p.brand, at });
     out.push(p);
   }
   async function takePlanned() {
@@ -184,6 +207,7 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
         const f = await get(name);
         if (!f) continue;   // not there now: asked again later (get's wait)
         loaded[kind] = name;
+        done(name);
         onPlanned?.(f.rows.map(row => plannedOf(row, f.brands)));
       } catch (e) { console.warn('planned file:', e.message); }
     }
@@ -215,6 +239,11 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
     // (a kind the file doesn't name keeps its last name: a restarted fetcher names only what it has sent itself, so for a
     // minute or two every open page lost cards, boards and the number search; the files are still on the site. The
     // review before version 1, 2026-12-04)
+    // (a kind's older file is let go of when the live file names a newer one: everything is asked by its kind's newest
+    // name, so nothing can ask for the old one again; a read of it on its way still gets its answer. r1's point 3)
+    for (const [kind, name] of Object.entries(file.files ?? {})) {
+      if (names[kind] && names[kind] !== name) { cache.delete(names[kind]); failed.delete(names[kind]); }
+    }
     names = { ...names, ...(file.files ?? {}) };
     // (its reports moved to now, as if the data had just stopped: the map's own "no data" then brakes every train to a
     // stop where it is and greys it; at their own times they were too old to show, over 15 minutes)
@@ -223,15 +252,21 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
     for (const row of file.trains) {
       const r = trainOf(row, file.t);
       const had = trainSeen.get(r.id);
-      if (had !== undefined && r.time <= had) continue;
+      // (a report that says gone is taken whatever its time, once: the fetcher takes it, fetcher/state.mjs addRecords,
+      // and when it carries the very time of the train's last position (how often: not measured) the train stayed on
+      // an open page until its own timeout. Codex's point 12 before version 1. And one that says "back" at the time
+      // it went.)
+      const turned = r.gone !== goneSeen.has(r.id) && (r.gone || r.time === had);
+      if (had !== undefined && r.time <= had && !turned) continue;
       trainSeen.set(r.id, r.time);
+      if (r.gone) goneSeen.add(r.id); else goneSeen.delete(r.id);
       records.push(frozen ? { ...r, time: r.time + shift } : r);
     }
     if (records.length) onRecords(records, frozen ? { frozen } : undefined);
     onFile?.(file.t, file.feeds?.lastRecordAt ?? null, frozen);
     if (frozen) {
       const fresh = [];
-      for (const row of file.passings) addPassing(passingOf(row), fresh);
+      for (const row of file.passings) addPassing(passingOf(row), fresh, file.t);
       if (fresh.length) onPassings?.(fresh);
       status('paused');
       needPassings = true;
@@ -241,7 +276,7 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
       return true;
     }
     const fresh = [];
-    for (const row of file.passings) addPassing(passingOf(row), fresh);
+    for (const row of file.passings) addPassing(passingOf(row), fresh, file.t);
     if (fresh.length) onPassings?.(fresh);
     const m = file.feeds?.positions ?? 'stream';
     status(m === 'starting' ? 'starting' : m);
@@ -314,8 +349,8 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
     }
     // Forget what is long past (the lists only grew; train ids carry their day, so an old one never comes back).
     const old = Date.now() + skew - KEEP_SEEN_MS;
-    if (passSeen.size > 20000) for (const [k, t] of passSeen) if (t < old) passSeen.delete(k);
-    if (trainSeen.size > 2000) for (const [k, t] of trainSeen) if (t < old) trainSeen.delete(k);
+    if (passSeen.size > 20000) for (const [k, v] of passSeen) if (v.time < old) passSeen.delete(k);
+    if (trainSeen.size > 2000) for (const [k, t] of trainSeen) if (t < old) { trainSeen.delete(k); goneSeen.delete(k); }
   }
   function schedule() {
     if (stopped || paused) return;
@@ -380,8 +415,25 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
 // questions as src/trafikverket.js asks Trafikverket, answered from the newest files the live file names, in
 // Trafikverket's own answer shape, so the card, board, search and messages read them as before. asOf: when the
 // answer's newest file was made (the card and board say "updated" when it is older than 2 minutes).
+// Since 2026-12-05 (v1 review, Codex's point 3) the tap files say when the fetcher's timetable was last known good
+// (their asOf field, fetcher/tap-round.mjs): the file's own time while Trafikverket's timetable changes come, an
+// older one when they are stuck while the files go on being made (until then a board said its times were current).
+// That is the answer's time; a file without the field (an older fetcher) gives its own time, as before. The station
+// messages' file already says when Trafikverket last answered them (`at`): used the same way.
+// (the first of the files that has a time: the changes file, else the group's own, as before)
+const asOfOf = (...files) => { const f = files.find(x => x?.t != null) ?? {}; return Number.isFinite(f.asOf) && f.asOf < f.t ? f.asOf : f.t; };
 // latest(kind) -> Promise of the newest file of that kind (null: none yet); at() -> the page's clock.
 const byPlanned = (a, b) => Date.parse(a.AdvertisedTimeAtLocation) - Date.parse(b.AdvertisedTimeAtLocation);
+// The rows of several files put over each other, in the order given (the newest state last): src/tap-files.js
+// withChanges for more than two files, the same row found by the same marks.
+function overlay(files, keep) {
+  const out = new Map();
+  for (const f of files) for (const r of f?.r ?? []) {
+    if (!keep(r, f)) continue;
+    out.set(`${r[0]}|${f.d[r[2]] ?? ''}|${r[3]}|${r[4]}|${r[6] === null ? '' : f.b + r[6]}`, decodeRow(r, f.d, f.b));
+  }
+  return [...out.values()];
+}
 export function filesTapAsker(latest, at) {
   const need = async kind => {
     const f = await latest(kind);
@@ -392,18 +444,26 @@ export function filesTapAsker(latest, at) {
     const now = at();
     if (kind === 'messages') {
       const f = await need('messages');
-      return { asOf: f.t, TrainStationMessage: f.messages.filter(m => m[0] === p.sig && (!m[2] || Date.parse(m[2]) < now) && (!m[3] || Date.parse(m[3]) > now))
+      return { asOf: Number.isFinite(f.at) && f.at < f.t ? f.at : f.t, TrainStationMessage: f.messages.filter(m => m[0] === p.sig && (!m[2] || Date.parse(m[2]) < now) && (!m[3] || Date.parse(m[3]) > now))
         .map(m => ({ LocationCode: m[0], FreeText: m[1], StartDateTime: m[2], EndDateTime: m[3], Status: m[4] })) };
     }
     const add = await latest('taps-add');
     if (kind === 'day') {
       // A station's whole day (fetchStationDay): its group's day file (since 2026-11-21); from a server that makes none
       // yet, its board file (the next trains only: partial).
+      // The night after too (p.over: My trains, v1 review r5-3, 2026-12-05): the day file holds only rows planned on the
+      // day it was made, so the 23:41 that arrives 00:19 had no arrival and the 00:05 could not be picked at 23:55. The
+      // station's board file holds its next trains not yet gone whatever their day (fetcher/timetable.mjs board: 80 a
+      // direction), so its rows are put over the day file's (the older file first; the changes last, as before).
+      // Not there: a train after midnight further on than the station's next 80, and (asked after midnight for the day
+      // before, p.day: a change pinned yesterday) yesterday's trains that are gone: no file by station holds them.
       const act = p.act === 'Avgang' ? 'D' : 'A';
       const dayFile = await latest(`day-${groupOf(p.sig)}`).catch(() => null);
-      const g = dayFile ?? await need(`board-${groupOf(p.sig)}`);
-      const rows = withChanges(g, add, r => r[3] === p.sig && r[4] === act).filter(a => a.Advertised && !a.Deleted).sort(byPlanned);
-      return { asOf: add?.t ?? g.t, partial: !dayFile, TrainAnnouncement: rows };
+      const board = dayFile ? (p.over ? await latest(`board-${groupOf(p.sig)}`).catch(() => null) : null) : await need(`board-${groupOf(p.sig)}`);
+      const g = dayFile ?? board;
+      const files = [dayFile, board].filter(Boolean).sort((a, b) => (a.t ?? 0) - (b.t ?? 0));
+      const rows = overlay([...files, add], r => r[3] === p.sig && r[4] === act).filter(a => a.Advertised && !a.Deleted).sort(byPlanned);
+      return { asOf: asOfOf(add, g), partial: !dayFile, TrainAnnouncement: rows };
     }
     if (kind === 'board') {
       // Every row of the station from BOARD_BACK_MS back (4 h: a very late train still shows): fetchBoard
@@ -413,7 +473,7 @@ export function filesTapAsker(latest, at) {
       const g = await need(`board-${groupOf(p.sig)}`), act = p.act === 'Avgang' ? 'D' : 'A';
       const rows = withChanges(g, add, r => r[3] === p.sig && r[4] === act)
         .filter(a => a.Advertised && !a.Deleted && Date.parse(a.AdvertisedTimeAtLocation) > now - BOARD_BACK_MS).sort(byPlanned);
-      return { asOf: add?.t ?? g.t, TrainAnnouncement: rows };
+      return { asOf: asOfOf(add, g), TrainAnnouncement: rows };
     }
     // route (by public or internal number) and train (the number search): the train's group, by its public number
     // (an internal number finds it in the index).
@@ -422,6 +482,6 @@ export function filesTapAsker(latest, at) {
     const groupKey = number ?? (await latest('taps-index'))?.ops?.[op] ?? op;
     const g = await need(`card-${groupOf(groupKey)}`);
     const rows = withChanges(g, add, (r, f) => (number ? r[1] === number : r[0] === op) && String(f.d[r[2]] ?? '').slice(0, 10) === day).sort(byPlanned);
-    return { asOf: add?.t ?? g.t, TrainAnnouncement: rows };
+    return { asOf: asOfOf(add, g), TrainAnnouncement: rows };
   };
 }

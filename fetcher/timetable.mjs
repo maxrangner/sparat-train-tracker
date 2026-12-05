@@ -32,6 +32,9 @@ const tripOf = x => `${x.r[1] || x.r[0]}|${x.day}`;   // a train's trip: its pub
 // 07:30); the old rule left it short 11 times in 7,027 station-quarter-hours, this one 0.
 const BOARD_ROWS = 80;
 const CHANGES_BACK_MS = 15 * MIN;     // the changes stream starts from changes in the last 15 minutes
+// Trafikverket heard from within this time: the timetable counts as up to date (goodAt below). A quiet changes stream
+// is opened again after 3 minutes and that answer counts, so 5 minutes of nothing is not a quiet night.
+const GOOD_MS = 5 * MIN;
 const FIELDS = TAP_FIELDS.map(f => `<INCLUDE>${f}</INCLUDE>`).join('');
 // Deleted rows too (includedeletedobjects, 2026-11-28, TODO 77): a stop taken out of a train's plan says it runs another
 // way (src/trip.js changedStretches); without it Trafikverket leaves them out, and a deletion during the day never
@@ -66,6 +69,10 @@ export function createTimetable({ log, onChange = () => {}, onLoaded = () => {},
   const rows = new Rows();            // rowKey -> { r (base 0: times in seconds since 1970), mod (ms), day }
   const days = new Set(seed?.days ?? []);   // days loaded (YYYY-MM-DD)
   let messages = [], messagesAt = null, lastChange = Date.now(), stopped = false, loading = null;
+  // When the timetable here was last known good (2026-12-05, v1 review, Codex's point 3): the newest answer of the
+  // changes stream (any answer, also one with no rows) or a day loaded. With the changes stuck while positions still
+  // came, the tap files went on being made with fresh times, and a station's board said its times were current.
+  let lastGood = null;
   const again = new Set();            // days held but to be asked again (03:30, a stream gap)
   const counts = { asks: 0, loads: 0, changes: 0, rows: 0 };
 
@@ -160,6 +167,7 @@ export function createTimetable({ log, onChange = () => {}, onLoaded = () => {},
     // (a deleted stop stays: Trafikverket forgets it about 25 hours after, and it still says the trip changed)
     for (const [k, x] of rows) if (x.day === day && (from === null || x.r[6] * 1000 >= from) && !got.has(k) && x.mod < t0 && !(x.r[5] & 4)) rows.delete(k);
     counts.loads++;
+    lastGood = Date.now();
     log(`timetable: ${day} loaded, ${n} rows (${((Date.now() - t0) / 1000).toFixed(0)} s)`);
     onLoaded(day);   // every card and board file made again (a loaded day's rows are older than the changes file)
   }
@@ -206,6 +214,7 @@ export function createTimetable({ log, onChange = () => {}, onLoaded = () => {},
     onResult: (r) => {
       const gap = Date.now() - lastChange, before = lastChange;
       lastChange = Date.now();
+      lastGood = lastChange;
       if (gap > CHANGES_BACK_MS - MIN) backfill(before - CHANGES_BACK_MS);   // (the stops taken out meanwhile, every day)
       let n = 0;
       const came = Date.now();
@@ -319,7 +328,14 @@ export function createTimetable({ log, onChange = () => {}, onLoaded = () => {},
     changes: (since, t) => out(all().filter(x => x.mod >= since || (x.at ?? 0) >= since), { kind: 'taps-add', t, since }),
     index: t => { const ops = {}; for (const x of rows.values()) if (x.r[1] && x.r[0]) ops[x.r[0]] = x.r[1]; return { kind: 'taps-index', t, groups: GROUPS, ops }; },
     messages: t => ({ kind: 'messages', t, at: messagesAt, messages: messages.map(m => [m.LocationCode, m.FreeText, m.StartDateTime ?? null, m.EndDateTime ?? null, m.Status ?? null]) }),
-    stats: () => ({ ...counts, rows: rows.size, days: [...days], words: w.list.length, messages: messages.length, lastChangeAgo: Math.round((Date.now() - lastChange) / 1000), deleted: deletedStops.size }),
+    // The time the rows were last known good, for a file made at t (fetcher/tap-round.mjs puts it in every card, board,
+    // day and changes file as asOf; the page gives it as the answer's time, src/files-source.js): t itself while
+    // Trafikverket was heard from within GOOD_MS, else when it was last heard from. Seeded (a replay, a check): t.
+    goodAt: t => (seed || lastGood === null || t - lastGood <= GOOD_MS ? t : lastGood),
+    // (goodAgo: s since the timetable was last known good, null: not yet; messagesAgo: the same for the station
+    // messages' question; the monitor mails a timetable stuck for 10 minutes: monitor/rules.mjs 'timetable-stuck')
+    stats: () => ({ ...counts, rows: rows.size, days: [...days], words: w.list.length, messages: messages.length, lastChangeAgo: Math.round((Date.now() - lastChange) / 1000), deleted: deletedStops.size,
+      goodAgo: lastGood === null ? null : Math.round((Date.now() - lastGood) / 1000), messagesAgo: messagesAt === null ? null : Math.round((Date.now() - messagesAt) / 1000) }),
     stop() { stopped = true; clearInterval(dayTimer); clearInterval(msgTimer); stream(); deletedStops.save(true); },
   };
 }
