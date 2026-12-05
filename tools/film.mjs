@@ -555,6 +555,15 @@ const SCENES = [
   { name: 'ride page', setup: async (p) => { await inSwedish(p); p.__id = await guessedTrain(p); }, act: p => p.evaluate(id => window.__stack.open(`ride:${id}`), p.__id), ms: 1800 },
   // (a trip with every stop cancelled: "Inställt", never "Framme")
   { name: 'ride page cancelled trip', setup: async (p) => { await inSwedish(p); await ownTimetable(p); p.__id = await cancelledTrip(p); }, act: p => p.evaluate(id => window.__stack.open(`ride:${id}`), p.__id), ms: 1800 },
+  // (before the program runs; the review before version 1, r6-7. Without JavaScript: the start screen says so in both
+  // languages, no "Loading…" for ever. Then the page opened anew on a dark phone (the films' browser says dark): every
+  // painted frame from the reload on, no light frame before the dark start screen. The second one's setup switches
+  // JavaScript on again: it stays right after the first)
+  { name: 'cold start without JavaScript', whole: true, spread: true, frames: 6, setup: async () => {},
+    act: async (p) => { await p.setJavaScriptEnabled(false); await p.reload({ waitUntil: 'domcontentloaded' }); }, ms: 1800 },
+  { name: 'cold start dark', whole: true, frames: 24,
+    setup: async (p) => { await p.setJavaScriptEnabled(true); await p.reload({ waitUntil: 'domcontentloaded' }); await until(p, () => Boolean(window.__stack?.top()), 30000); await sleep(2500); },
+    act: p => p.reload({ waitUntil: 'domcontentloaded' }), ms: 2500 },
   // (a card or a board that can't be loaded: one plain sentence in the page's language, no computer text after it;
   // Max, 2026-12-05. The connection cut; a server's bad answer; a station's board)
   { name: 'train card load fails', setup: async (p) => { await inSwedish(p); await ownTimetable(p); await failing(p, 'useSavedRoutes', true); p.__id = (await publicTrains(p))[0]; }, act: p => openKey(p, `train:${p.__id}`), ms: 1800 },

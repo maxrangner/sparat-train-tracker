@@ -38,6 +38,9 @@
     --chips-row: 46px;     /* a computer's chip card: their row under the search box */
   }
   :root[data-theme="dark"] { color-scheme: dark; }
+  /* (said for light too since index.html's <meta name="color-scheme" content="light dark">: without it the Light look on
+     a dark phone would get the browser's dark scrollbars and fields) */
+  :root[data-theme="light"] { color-scheme: light; }
   /* Debug → Animation speed: Calmer (src/settings.js motionSpeed): every page change and the sheet's glide take --mk
      times as long. */
   :root[data-mspeed="calm"] { --mk: 1.3333; }
