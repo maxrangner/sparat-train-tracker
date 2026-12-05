@@ -131,11 +131,23 @@ function analyse(rec, kind, { glide = false, scrollWithGlide = false } = {}) {
   const still = i => glide && (i > standAt || i < moveAt);
   // scrollWithGlide: the page scrolls on purpose while the sheet glides too ('train less': back to its top as the sheet
   // goes down, one motion; Max's phone, 2026-12-05, src/stack.js setIndex): taken out during the grow as well
-  const scrolled = i => (!glide ? 0 : i > standAt ? off(i, standAt) : i < moveAt ? off(i, moveAt) : scrollWithGlide ? off(i, moveAt) : 0);
+  // (with one reference, the glide's start, throughout: the stand's own reference added the whole scroll back in one
+  // frame, a 327 px 'jump' that the page did not make; the merge's check, 2026-12-05)
+  const scrolled = i => (!glide ? 0 : scrollWithGlide ? (i < moveAt ? off(i, moveAt) : off(i, moveAt)) : i > standAt ? off(i, standAt) : i < moveAt ? off(i, moveAt) : 0);
   // (and the stops' own box's scroll, for its rows: the same glide on a computer since 2026-11-30)
   const offL = (i, ref) => (frames[i].list != null && frames[ref]?.list != null ? frames[i].list - frames[ref].list : 0);
-  const listScrolled = i => (!glide ? 0 : i > standAt ? offL(i, standAt) : i < moveAt ? offL(i, moveAt) : scrollWithGlide ? offL(i, moveAt) : 0);
+  const listScrolled = i => (!glide ? 0 : scrollWithGlide ? offL(i, moveAt) : i > standAt ? offL(i, standAt) : i < moveAt ? offL(i, moveAt) : 0);
   const b = els(before), a = els(after), finds = [];
+  // (scrollWithGlide: the page's scroll is taken out of every place above, so it is judged on its own: it glides, never
+  // more than 80 px between two frames; a cut-short smooth scroll ended in one 327 px step, 2026-12-05)
+  if (scrollWithGlide) {
+    // (a jump: one step over 80 px and over 2.5 times the larger of the steps beside it; a long smooth scroll's fastest
+    // frames are as big as their neighbours: 116 px mid-glide on a scroll of a long card)
+    const st = []; for (let i = 1; i < frames.length; i++) st.push(frames[i].scroll != null && frames[i - 1].scroll != null ? Math.abs(frames[i].scroll - frames[i - 1].scroll) : 0);
+    let worst = 0, at = -1;
+    st.forEach((d, k) => { const near = Math.max(st[k - 1] ?? 0, st[k + 1] ?? 0); if (d > 80 && d > 2.5 * near && d > worst) { worst = d; at = k + 1; } });
+    if (at >= 0) finds.push({ kind: 'jump', id: -1, what: 'the page scroll', info: `moved ${Math.round(worst)} px in one frame (frame ${at} of ${frames.length}; its neighbours ${Math.round(st[at - 2] ?? 0)} and ${Math.round(st[at] ?? 0)} px)` });
+  }
   const say = id => `${meta[id].pg} ${meta[id].el}${meta[id].text ? ` "${meta[id].text}"` : ''}`;
   // stray
   // (a leaving page's still copy, src/stack.js ghostOf: its part counts as seen when the same part, look and words, of
