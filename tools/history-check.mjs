@@ -308,7 +308,12 @@ if (files.length) {
     go(a, BEGIN, STOP);
     const size = statSync(file).size;
     const b = start(STOP + 20000, file);
-    go(b, STOP + 20000, Q + 15 * M + 10000);
+    go(b, STOP + 20000, STOP + 25000);
+    // (the overview at once from the counts kept, not only at the quarter's end: a page opened meanwhile got no bars;
+    // Max, 2026-12-05, after the restart of 4 Dec 21:28)
+    const sumAtOnce = sumOf(b);
+    ok(sumAtOnce?.slots.map(r => r[0] - slotQ).join() === '-1', `started again: the overview goes out with the first tick, the quarter before in it (${sumAtOnce ? sumAtOnce.slots.map(r => r[0] - slotQ).join(' ') || 'none' : 'no overview'})`);
+    go(b, STOP + 25000, Q + 15 * M + 10000);
     const got = fileOf(b, slotQ), gotSum = sumOf(b);
     ok(isDeepStrictEqual(got, want), `stopped mid-quarter and started again: the quarter's file holds the samples from before the stop, exactly the file of a fetcher never stopped (${got?.trains.map(r => r[5].length).join(' ')} points; first at ${got ? new Date(got.t + got.trains[0]?.[5][0] * 1000).toISOString().slice(11, 19) : '-'}Z)`);
     ok(isDeepStrictEqual(gotSum, wantSum), `... and the day's overview holds the quarters from before the stop (${gotSum?.slots.map(r => r[0] - slotQ).join(' ')})`);

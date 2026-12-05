@@ -46,6 +46,10 @@ export function createHistory({ state, shelf, file = null, log = () => {}, endsO
   const daySums = new Map();                // slot -> historyCounts, the last day's (the overview)
   let since = now;                          // from when the day's files are known here without a hole in the knowing
   let saveError = null;
+  // (the overview at the first tick when its counts came back from disk: until 2026-12-05 it went out only at the
+  // running quarter's end, so a page opened in those up to 15 minutes after a restart got no bars at all; Max saw it
+  // after the restart of 2026-12-04 21:28, his yes 2026-12-05)
+  let sumDue = false;
 
   const kept = readKept(file, log);
   if (kept) {
@@ -65,6 +69,7 @@ export function createHistory({ state, shelf, file = null, log = () => {}, endsO
       daySums.set(h.slot, historyCounts(f.trains));
       log(`history: the quarter that ended while the fetcher was stopped goes out with what it had (${h.trains.length} trains); ${daySums.size} quarters in the day's overview`);
     } else log(`history: nothing to go on from (the fetcher was stopped for longer); ${daySums.size} quarters in the day's overview`);
+    sumDue = daySums.size > 0;
   }
 
   function save(t, slot) {
@@ -84,6 +89,12 @@ export function createHistory({ state, shelf, file = null, log = () => {}, endsO
   return {
     // Called with every live file (fetcher/main.mjs liveTick); does its work once a minute.
     tick(t) {
+      // (before the once-a-minute test: the first tick after a restart is often in the minute sampled last before it)
+      if (sumDue) {
+        sumDue = false;
+        for (const s of daySums.keys()) if (historyUntil(s * HISTORY_MS) < t) daySums.delete(s);
+        shelf.put('daysum', t, buildDaySum(t, daySums));
+      }
       const minute = Math.floor(t / HISTORY_EVERY_MS);
       if (minute === sampledAt) return;
       sampledAt = minute;
@@ -98,6 +109,7 @@ export function createHistory({ state, shelf, file = null, log = () => {}, endsO
         // (the overview with every slot's end, also one without trains: it says the history goes on; lateKinds watches it)
         for (const s of daySums.keys()) if (historyUntil(s * HISTORY_MS) < t) daySums.delete(s);
         shelf.put('daysum', t, buildDaySum(t, daySums));
+        sumDue = false;
       }
       historyAt = slot;
       state.sampleHistory(t, endsOf);
