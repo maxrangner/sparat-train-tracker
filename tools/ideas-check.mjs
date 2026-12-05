@@ -693,17 +693,33 @@ try {
 
     // A ?train= link (the kind Share makes since 2026-12-05, src/share.js; Max's iPhone: a #train= link opened a second
     // time in the messenger's own browser showed the plain map, and a chat's card dropped the # part): it opens 531 and
-    // leaves the address; the same link opened again in that tab, the card closed, loads the page anew and opens 531
-    // again. (The card's own address, og:url, is not in the built page: tools/build-public.mjs; seen on /dev's page.)
+    // stays in the address while the card is open, so the page loaded again from its address (a reload: what the iPhone
+    // messenger's browser seems to do when the link is opened a second time; Max, 2026-12-05, the ?train= links taken out
+    // of the address at once still showed the map there) opens 531 again; the card closed, the address loses it; the same
+    // link opened again in that tab loads the page anew and opens 531.
+    // (The card's own address, og:url, is not in the built page: tools/build-public.mjs; seen on /dev's page.)
     const q = await openMap(browser, { ...hash });
     const link = address({ ...hash }).replace('#', '?train=531#');
+    const at = () => q.evaluate(() => ({ search: location.search, hash: location.hash, fresh: window.__loadedAt === undefined }));
+    const mark = () => q.evaluate(() => { window.__loadedAt = performance.timeOrigin; }).catch(() => {});
+    const card531 = () => until(q, () => String(window.__stack?.top()).startsWith('train:531/'), 30000);
     for (const time of ['first', 'second']) {
-      if (time === 'second') { await toRest(q); await sleep(600); }
-      await q.evaluate(() => { window.__loadedAt = performance.timeOrigin; }).catch(() => {});
+      await mark();
       await q.goto(link, { waitUntil: 'domcontentloaded' });
-      const opened = await until(q, () => String(window.__stack?.top()).startsWith('train:531/'), 30000);
-      const at = await q.evaluate(() => ({ search: location.search, hash: location.hash, fresh: window.__loadedAt === undefined }));
-      ok(opened && at.fresh && !/train=531/.test(at.search + at.hash), `a ?train=531 link, opened the ${time} time in the tab: 531 opens (${opened}), the page loaded anew (${at.fresh}), the link leaves the address (now "${at.search}${at.hash}")`);
+      const opened = await card531();
+      await sleep(2500);
+      const a = await at();
+      ok(opened && a.fresh && /train=531/.test(a.search), `a ?train=531 link, opened the ${time} time in the tab: 531 opens (${opened}), the page loaded anew (${a.fresh}), the link stays in the address while the card is open (now "${a.search}${a.hash}")`);
+      if (time === 'first') {
+        await mark();
+        await q.reload({ waitUntil: 'domcontentloaded' });
+        const again = await card531(), r = await at();
+        ok(again && r.fresh, `the page loaded again from its address with 531's card open: 531 opens again (${again}), loaded anew (${r.fresh})`);
+      }
+      await toRest(q);
+      await sleep(1800);
+      const c = await at();
+      ok(!/(^|[?#&])train=\d/.test(c.search + c.hash), `the card closed: the link leaves the address (now "${c.search}${c.hash}")`);
     }
     if (q.errors.length) ok(false, `page errors: ${q.errors.join(' | ')}`);
     await q.close();

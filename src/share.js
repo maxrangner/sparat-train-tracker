@@ -53,12 +53,18 @@ export function sharedNumber(hash = location.hash, search = location.search) {
   return digits(new URLSearchParams(String(search).slice(1)).get('train'))
     ?? digits(new URLSearchParams(String(hash).slice(1)).get('train'));
 }
-// The address without it (the rest kept, and the history entry's own state), as #view is dropped (src/map.js startView).
-export function dropShared() {
-  if (!sharedNumber()) return;
+// The address with the shared train as ?train=<number> (keep) or without it (the rest kept, and the history entry's own
+// state), as #view is dropped (src/map.js startView). An old #train= link is moved to ?train= at the start.
+// Kept while its card is open (src/main.js), out once the card is closed: a phone's browser that brings the page back by
+// loading its address again (the iPhone messenger's own browser, opened a second time: Max, 2026-12-05) opens the train
+// again; taken out at once, as until then, it showed the plain map.
+function writeShared(number) {
   const q = new URLSearchParams(location.search.slice(1)), h = new URLSearchParams(location.hash.slice(1));
   if (digits(q.get('train'))) q.delete('train');
   if (digits(h.get('train'))) h.delete('train');
+  if (number) q.set('train', number);
   const search = q.toString(), rest = h.toString().replace(/%2F/g, '/');
   try { history.replaceState(history.state, '', `${location.pathname}${search ? `?${search}` : ''}${rest ? `#${rest}` : ''}`); } catch { /* (a sandboxed frame) */ }
 }
+export const keepShared = (number) => { if (digits(number)) writeShared(number); };
+export function dropShared() { if (sharedNumber()) writeShared(null); }
