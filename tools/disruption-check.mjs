@@ -75,14 +75,18 @@ try {
       expect(aligned(ics0) && aligned(ics1), `the list's disruption icons in one column, one size, folded and not: ${JSON.stringify(ics0)}, ${JSON.stringify(ics1)}`);
       const workRows = l.rows.filter(Boolean).length;
       expect(wasOpen ? workRows === 0 : workRows === works, `"Banarbeten (${works})" ${wasOpen ? 'folds' : 'unfolds'}: ${workRows} rail work row(s) shown, each with a cone`);
+      // (shut each time the list is opened, also after a reload and after it was left open: Max, 2026-12-05, "Should always
+      // start collapsed"; until then remembered on the device)
+      await page.evaluate(L => { const f = document.querySelector(`${L} .dis-fold`); if (f.getAttribute('aria-expanded') !== 'true') f.click(); }, LIST);   // (left open)
+      await sleep(300);
+      await page.evaluate(() => localStorage.setItem('railWorksOpen', 'true'));   // (a value left by an older page)
       await page.reload({ waitUntil: 'domcontentloaded' });
       await until(page, () => Boolean(window.__stack?.top()), 20000);
       await loaded();
       await sleep(1500);
       await openList();
       const again = await list();
-      expect(again.open === String(!wasOpen), `the fold is remembered after a reload (${again.open})`);
-      if (again.open === 'true') { await page.evaluate(L => document.querySelector(`${L} .dis-fold`).click(), LIST); await sleep(300); }
+      expect(again.open === 'false', `the fold starts shut after a reload, though it was left open (${again.open})`);
     } else {
       notes.push('no rail work in force now: the fold not checked');
       expect(aligned(ics0), `the list's disruption icons in one column, one size: ${JSON.stringify(ics0)}`);
