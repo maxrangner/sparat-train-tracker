@@ -81,6 +81,9 @@ export function createDayView({ history, overview = async () => null, stationNam
   // the trails' length (ms of the trains' time): grown by the play watched since the last jump, and, paused, the length
   // then and when
   let played = 0, stillFrom = null, stillLen = 0;
+  // the longest trail drawn in the last frame while playing (ms of the trains' time it reaches back; Infinity: none
+  // drawn since the last jump), and the one being gathered in the frame drawn now
+  let drawnSpan = Infinity, passSpan = 0;
   const slots = new Map();            // slot -> { state: 'loading' | 'ok' | 'gap', n, c: { ontime, some, late, unknown }, at }
   let sum = null, sumFirst = null, sumAt = 0;   // the day's overview: slot -> { n, c } (null: none yet), its first slot, made when
   const queue = [];
@@ -249,7 +252,7 @@ export function createDayView({ history, overview = async () => null, stationNam
     if (at >= end - 1000) { live(); return; }
     T = Math.max(startT(), at);
     if (!keep) rate = 0;
-    played = 0; stillFrom = null;   // (a jump: the trails grow again from nothing)
+    played = 0; stillFrom = null; drawnSpan = Infinity;   // (a jump: the trails grow again from nothing)
     need(T);
     setMode(true);
     draw();
@@ -321,7 +324,10 @@ export function createDayView({ history, overview = async () => null, stationNam
     const full = played;
     if (rate) { stillFrom = null; return full; }
     const t = performance.now();
-    if (stillFrom === null) { stillFrom = t; stillLen = full; }
+    // (from the longest trail on the screen, not from a length none of them has: with the file before the moment's
+    // missing or not in yet, or a day's first quarter, every trail starts where the known way starts, and since
+    // 2026-12-04 (40 minutes at every speed) the draw-back then began with seconds in which nothing moved)
+    if (stillFrom === null) { stillFrom = t; stillLen = Math.min(full, drawnSpan); }
     const left = stillLen * Math.max(0, 1 - (t - stillFrom) / TAIL_FADE_MS);
     if (!left) played = 0;
     return left;
@@ -765,7 +771,14 @@ export function createDayView({ history, overview = async () => null, stationNam
     tailMs,
     // (paused with trails still drawing back: src/frame.js draws them each frame then, not 4 times a second)
     get tailsFading() { return Boolean(settings.dayTrails && T !== null && !rate && stillFrom !== null && performance.now() - stillFrom < TAIL_FADE_MS && stillLen > 0); },
-    tailOf: (id, L, thinDeg = 0) => (day && T !== null ? day.tailOf(id, T, L, TAIL_MIN_M, thinDeg) : null),
+    tailOf(id, L, thinDeg = 0) {
+      const line = day && T !== null ? day.tailOf(id, T, L, TAIL_MIN_M, thinDeg) : null;
+      // (one of the whole length asked for: no limit, the draw-back starts from the length grown to)
+      if (line) { const span = day.tailSpan >= L - 1 ? Infinity : day.tailSpan; if (span > passSpan) passSpan = span; }
+      return line;
+    },
+    // (src/frame.js, after a frame's trails: the longest of them, for the draw-back's start, tailMs)
+    tailsDone() { if (rate) drawnSpan = passSpan || Infinity; passSpan = 0; },   // (no trail in view: no limit)
     get stationShown() { return Boolean(station); },
     at: (at, near) => (day ? day.at(at, { near, budgetMs: 6 }) : []),   // (6 ms a frame for new ways along the rails)
     placeOf: id => (day && T !== null ? placeAt(id) : null),     // (one train at the moment shown; the picked one held where it isn't running)

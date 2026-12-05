@@ -112,6 +112,7 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
           if (line) tails.push({ type: 'Feature', properties: { late: lateClass(x.late) }, geometry: { type: 'LineString', coordinates: line } });
         }
         map.setTails({ type: 'FeatureCollection', features: tails });
+        view.tailsDone();   // (the longest of them: where a pause's draw-back starts from)
         tailsShown = true;
       } else if (tailsShown) { tailsShown = false; map.setTails(null); }
     }

@@ -245,12 +245,14 @@ export function createDayTrains({ net = null } = {}) {
   // last one kept is left out (half a pixel at the zoom shown; the drawing, src/dots-gl.js, leaves them out anyway): at
   // ×600 a trail held thousands of the rails' points, all made anew in every frame (2026-12-02). The train's own end is
   // always kept; whether it reaches minM counts every place.
+  let tailSpan = 0;   // (the trains' time the trail made last reaches back, ms: src/day-view.js draws back from the longest drawn)
   function tailOf(tr, T, L, minM, thinDeg = 0) {
     const pts = tr.points, end = lastAtOrBefore(pts, T, 'time');
     if (end < 0 || !pts[end + 1] || pts[end + 1].time - pts[end].time > MAX_GAP_MS) return null;   // (standing: no tail)
     const from = T - L;
     let i = Math.max(0, lastAtOrBefore(pts, from, 'time'));
     for (let k = end - 1; k >= i; k--) if (pts[k + 1].time - pts[k].time > MAX_GAP_MS) { i = k + 1; break; }   // (after a gap)
+    tailSpan = T - Math.max(from, pts[i].time);   // (how far back this one reaches: under L where its known way starts later)
     const out = [];
     let m = 0, lastLon = NaN, lastLat = NaN, keptLon = NaN, keptLat = NaN, skipped = false;
     const thinLat = thinDeg * Math.cos(pts[end].lat * R);
@@ -371,6 +373,7 @@ export function createDayTrains({ net = null } = {}) {
     headOf: (id, T) => (trains.has(id) ? headOf(trains.get(id), T) : null),
     // Its trail (the trains at T worked out first by at(): the same ways, and new ones only in the time it left)
     tailOf: (id, T, L, minM = 0, thinDeg = 0) => (trains.has(id) ? tailOf(trains.get(id), T, L, minM, thinDeg) : null),
+    get tailSpan() { return tailSpan; },   // (of the trail tailOf gave last)
     // The time of the train's last point at or before T (null: none): its trail up to there changes only when it changes.
     pointBefore(id, T) { const tr = trains.get(id), i = tr ? lastAtOrBefore(tr.points, T, 'time') : -1; return i < 0 ? null : tr.points[i].time; },
     // The points a train is drawn through ({ time (as drawn, TOP may have moved it), t0 (its report's), lon, lat, ... }),
