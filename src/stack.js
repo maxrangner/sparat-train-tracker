@@ -1280,9 +1280,16 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     // reload does not bring the old value back; TODO 68, src/settings.js cleanAddress. It keeps the entry's state and
     // the history's length, which the lines below read.)
     cleanAddress();
-    if (NATIVE || !guarded) return;
+    if (NATIVE) return;
+    // (Forward onto a pasted link's spent entry (src/main.js): straight back to ours, nothing closed; 2026-12-05)
+    if (e.state?.spent) { history.back(); return; }
+    // (back on an entry of ours from a link's or an address's entry above it: armed again while there is something to
+    // step back from, so the next back closes a page and is not a dead press; nothing is closed now. Until 2026-12-05
+    // landing here disarmed the guard: a pasted #train link to a card already open left one dead back press)
+    if (e.state?.sparat) { guarded = stack.length > 1 || idx > 0 || srch || held(); guardLen = history.length; return; }
+    if (!guarded) return;
     guarded = false;
-    if (e.state?.sparat || history.length !== guardLen) return;   // (not a step back off our entry)
+    if (history.length !== guardLen) return;   // (not a step back off our entry)
     if ((onBack ?? back)()) guard();
     else history.back();   // (nothing left to step back from, the pages closed in the app meanwhile: the user meant to leave)
   });

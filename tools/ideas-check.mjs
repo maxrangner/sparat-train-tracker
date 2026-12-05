@@ -664,6 +664,28 @@ try {
     const opened2 = await until(p, n => String(window.__stack.top()).startsWith('train:') && document.querySelector('#panel .panel-title strong')?.textContent === n, 8000, other.number);
     const after2 = await p.evaluate(() => ({ hash: location.hash, top: window.__stack.top() }));
     ok(opened2 && !/(^|[#&])train=\d/.test(after2.hash), `after that change of the train style, the address changed to #train=${other.number}, no reload: its card opens (on top: ${after2.top}), the link out of the address (now "${after2.hash}")`);
+    // The browser's Forward after a link pasted over an open card (the night's second review, 2026-12-05, Max: "fix"):
+    // the link's history entry stayed above as a forward entry, and Forward was taken for a back press: the card closed
+    // and the link opened it again. Now: Forward changes nothing (the card stays, the address never has #train= again),
+    // and one back press after it still closes the card (no dead press), the same page all along.
+    if (opened2) {
+      await sleep(800);
+      await setHash('train', other.number);   // (the same train, its card open: the case a back press could go dead in)
+      await sleep(2000);
+      await p.evaluate(() => {
+        window.__seen = { tops: [window.__stack.top()], link: false };
+        window.__seenT = setInterval(() => { const t = window.__stack.top(); if (window.__seen.tops.at(-1) !== t) window.__seen.tops.push(t); if (/(^|[#&])train=\d/.test(location.hash)) window.__seen.link = true; }, 15);
+      });
+      await Promise.race([p.goForward().catch(() => null), sleep(3000)]);
+      await sleep(2500);
+      const fwd = await p.evaluate(() => { clearInterval(window.__seenT); return { ...window.__seen, top: window.__stack.top(), hash: location.hash, same: window.__loadedAt === performance.timeOrigin }; });
+      ok(fwd.tops.length === 1 && fwd.top === after2.top && !fwd.link && fwd.same,
+        `the browser's Forward after a link pasted over its open card: on top ${fwd.tops.join(' → ')} (want ${after2.top} all the time), the address ${fwd.link ? 'had #train= again' : 'never had #train='}, ${fwd.same ? 'the same page' : 'the page was left or reloaded'}`);
+      await p.evaluate(() => history.back());
+      await sleep(1500);
+      const back2 = await p.evaluate(() => ({ top: window.__stack.top(), same: window.__loadedAt === performance.timeOrigin }));
+      ok(back2.top !== after2.top && back2.same, `one back press after that Forward: the card closes (on top ${back2.top}), the same page (${back2.same})`);
+    }
     if (p.errors.length) ok(false, `page errors: ${p.errors.join(' | ')}`);
     await p.close();
   }

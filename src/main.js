@@ -474,6 +474,11 @@ addEventListener('hashchange', () => {
   };
   addEventListener('popstate', go);
   setTimeout(go, 700);
+  // (the link's entry stays behind as a forward entry: cleaned of its #train and marked spent, so the browser's Forward
+  // onto it is stepped straight back off by src/stack.js and closes nothing; until 2026-12-05 Forward was taken for a
+  // back press, closed the card and the link opened it again: the night's second review, Max: "fix")
+  dropShared();
+  try { history.replaceState({ spent: 1 }, ''); } catch { /* (a sandboxed frame) */ }
   history.back();
 });
 if (import.meta.env.DEV) window.__ideas = { myTrains, ride, peek, shop, why: id => trainPages.why(id), stoodFor: id => trainPages.stoodFor(id), favourites };
