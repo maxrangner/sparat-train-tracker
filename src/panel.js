@@ -287,7 +287,7 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
       number: Number(q('.panel-title strong')?.textContent), company: q('.panel-co')?.textContent ?? '',
       late: late === 0 ? 0 : late[2] ? (late[1] === '+' ? 1 : -1) * Number(late[2]) : null,
       stop: stop ? Number(stop[1] ?? 0) * 60 + Number(stop[2]) : null,
-      done: q('.cd-done')?.style.width, at: q('.cd-train')?.style.left,
+      done: q('.cd-done')?.style.width, at: q('.cd-train')?.style.left, next: q('.cd-next')?.style.left,
       words: [...el.querySelectorAll('.cd small, .cd-names > *')].map(x => x.textContent),
     };
   }
@@ -310,13 +310,15 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
       stop._v = old.stop;
       roll(stop, now.stop, 0, '', (n, last) => (last ? end : n < 60 ? `${n} min` : `${Math.floor(n / 60)} h ${n % 60} min`));
     }
-    const done = el.querySelector('.cd-done'), train = el.querySelector('.cd-train');
+    const done = el.querySelector('.cd-done'), train = el.querySelector('.cd-train'), nx = el.querySelector('.cd-next');
     if (done && train && old.done && old.at) {
-      const to = [done.style.width, train.style.left];
+      const to = [done.style.width, train.style.left, nx?.style.left];
       done.style.width = old.done; train.style.left = old.at;
+      if (nx && old.next) nx.style.left = old.next;
       void done.offsetWidth;
-      done.classList.add('moving'); train.classList.add('moving');
+      done.classList.add('moving'); train.classList.add('moving'); nx?.classList.add('moving');
       done.style.width = to[0]; train.style.left = to[1];
+      if (nx) nx.style.left = to[2];
     }
     [...el.querySelectorAll('.cd small, .cd-names > *')].forEach((x, i) => { if (x.textContent !== old.words[i]) flash(x, 'fresh'); });
   }
@@ -371,21 +373,38 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
         `${note ? ` <small>· ${note}</small>` : ''}</span><small>${r.mark}${time(r.w.at)}</small><span class="cd-in">${r.inn}</span>${on ? icon('check', 18) : '<i></i>'}</button>`;
     }).join('')}</div></div>` : '';
 
-    // The trip as one line, by planned time: the first stop, the train now (its next stop named under it, or "At X"
-    // while it stands there), and the end; a dot for the stop counted down to when it is neither.
+    // The trip as one line, by planned time: the first stop, the train now (a filled dot), its next stop (a small ring,
+    // named under it, or "At X" under the train while it stands there), and the end; a ring for the stop counted down to
+    // when it is none of these. The train between its last stop and its next one, never past the next before it is
+    // there (Max's phone, 2026-12-05: "looks like the train is always at the next stop. Should clearly show: departure,
+    // destination, current position (no text, just dot indicating ...), next stop, relative to each other"; his pick A,
+    // the dot; until then the next stop's name stood under the train's ring and nothing marked the stop itself).
     const t0 = (stops[0].dep ?? stops[0].arr).planned, t1 = (stops.at(-1).arr ?? stops.at(-1).dep).planned;
     const frac = at => (t1 > t0 ? Math.max(0, Math.min(1, (at - t0) / (t1 - t0))) : 0);
-    const here = frac(tNow - Math.max(0, late ?? 0) * 60000);
-    const next = stops[nextIdx];
-    const nextName = standing(next) ? t('cdAt', stationName(next.station)) : stationName(next.station);
+    const next = stops[nextIdx], stand = standing(next);
+    const fNext = frac((next.arr ?? next.dep).planned);
+    const fPrev = nextIdx > 0 ? frac((stops[nextIdx - 1].dep ?? stops[nextIdx - 1].arr).planned) : 0;
+    // (between the two by the times it really has: left the last stop at (actual, or expected), due at the next (actual,
+    // expected, or planned plus its lateness); never quite on the next stop's ring before it is there: a late train sat
+    // on it and hid it, as before)
+    const left = nextIdx > 0 ? whenAt(stops[nextIdx - 1], late, true).at : null, due = whenAt(next, late, false).at;
+    const share = left !== null && due > left ? Math.max(0, Math.min(0.85, (tNow - left) / (due - left))) : 0;
+    const here = stand ? fNext : fPrev + (fNext - fPrev) * share;
+    const nextName = stand ? t('cdAt', stationName(next.station)) : stationName(next.station);
     const isEnd = goal === ahead.at(-1);
     const pct = f => `${(f * 100).toFixed(1)}%`;
     const atEnd = nextIdx === stops.length - 1;   // (its name is in the end's pill: no line under the bar for it)
-    const trip = `<div class="cd-trip${atEnd ? ' no-at' : ''}"><div class="cd-bar"><span class="cd-done" style="width:${pct(here)}"></span>` +
+    // (on the way, the dot stays a dot's width short of the ring ahead, the next stop's or the end's: by the times alone a
+    // short last stretch put it half over the ring)
+    const ahead1 = stand ? null : atEnd ? 1 : fNext;
+    const at = ahead1 === null ? pct(here) : `min(${pct(here)}, calc(${pct(ahead1)} - 16px))`;
+    const trip = `<div class="cd-trip${atEnd ? ' no-at' : ''}"><div class="cd-bar"><span class="cd-done" style="width:${at}"></span>` +
       `<i class="cd-first"></i>${!isEnd && goal.i !== nextIdx ? `<i class="cd-goal" style="left:${pct(frac((goal.s.arr ?? goal.s.dep).planned))}"></i>` : ''}` +
-      `<i class="cd-train" style="left:${pct(here)}"></i><i class="cd-end${isEnd ? ' goal' : ''}"></i></div>` +
+      // (the next stop's ring: not while the train stands at it, nor when it is the end, ringed already)
+      `${stand || atEnd ? '' : `<i class="cd-next" style="left:${pct(fNext)}"></i>`}` +
+      `<i class="cd-end${isEnd ? ' goal' : ''}"></i><i class="cd-train" style="left:${at}"></i></div>` +
       `<div class="cd-names"><span class="cd-from"><em>${esc(stationName(stops[0].station))}</em></span>` +
-      (atEnd ? '' : `<b class="cd-at${goal.i === nextIdx ? ' goal' : ''}" style="--at:${pct(here)}">${esc(nextName)}</b>`) +
+      (atEnd ? '' : `<b class="cd-at${goal.i === nextIdx ? ' goal' : ''}" style="--at:${pct(stand ? here : fNext)}">${esc(nextName)}</b>`) +
       `<span class="cd-to${isEnd ? ' goal' : ''}"><em>${esc(stationName(stops.at(-1).station))}</em></span></div></div>`;
     // The timeline's line where the train is: "In 4 min" to the next stop; standing there, "Leaves in 2 min".
     const nx = row({ s: next, i: nextIdx }), soon = nx.w.at - tNow < 30000;

@@ -135,8 +135,11 @@
   .cd-first { left: 0; background: var(--accent); }
   .cd-end { left: 100%; background: var(--bg); border: 3px solid var(--line); }
   .cd-end.goal, .cd-goal { border: 3px solid var(--ink); background: var(--bg); }
-  .cd-bar .cd-train { top: 0; width: 18px; height: 18px; margin-left: -9px; background: var(--bg); border: 3.5px solid var(--accent); }
-  .cd-done.moving, .cd-train.moving { transition: width .7s var(--ez-pop), left .7s var(--ez-pop); }
+  /* the train a filled dot with the card's colour round it (over the line and the rings it passes); its next stop a
+     small ring in the text's colour (Max's pick A, 2026-12-05; the train was a ring with the next stop's name under it) */
+  .cd-bar .cd-train { top: 1px; width: 16px; height: 16px; margin-left: -8px; background: var(--accent); box-shadow: 0 0 0 3px var(--card); }
+  .cd-bar .cd-next { top: 3px; width: 12px; height: 12px; margin-left: -6px; background: var(--bg); border: 3px solid var(--ink); }
+  .cd-done.moving, .cd-train.moving, .cd-next.moving { transition: width .7s var(--ez-pop), left .7s var(--ez-pop); }
   .cd-names { display: block; position: static; height: 0; margin: 0; font-size: 13px; font-weight: 600; color: var(--muted); }
   .cd-names > * { position: absolute; min-width: 0; overflow: visible; text-overflow: ellipsis; white-space: nowrap; }
   .cd-names b { text-align: center; color: var(--ink); font-weight: 700; } .cd-names span:last-child { text-align: right; }
