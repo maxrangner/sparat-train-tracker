@@ -1,6 +1,7 @@
 // Puts the public page online (public-plan step 7) into its own address's folder on one.com, over SFTP.
 // Run: node tools/deploy.mjs <what> --env <settings file>     (e.g. --env D:/dev/sparat-site.env)
-//   tiles   the newest data/map/sweden-<date>.pmtiles into tiles/ (skipped when it is there with the same size)
+//   tiles   the newest data/map/sweden-<date>.pmtiles into tiles/ (skipped when it is there with the same size);
+//           temporary files an earlier broken upload left in tiles/ are removed first
 //   page   builds the public page for SITE_URL (tools/build-public.mjs: no key, the key search) and uploads it: every
 //           new or changed file first, index.html last, so a page being opened never mixes versions; files the new
 //           page no longer has are kept a day (pages already open may still ask for them), then deleted
@@ -38,11 +39,12 @@ import { join, posix, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import ssh2 from 'ssh2';
 
-// --- Two pieces the run's safety rests on, kept apart from the run so that tools/deploy-rules-check.mjs can try
+// --- Three pieces the run's safety rests on, kept apart from the run so that tools/deploy-rules-check.mjs can try
 // them against a pretend web host: imported, this file reads no settings and connects nowhere (MAIN below). ---
 
-// A file uploaded whole under a temporary name goes into place over the one that is there (put). `call` is the
-// run's own: call(<SFTP request>, ...arguments), a promise. Until 2026-12-05 a refused posix rename was answered by
+// A file uploaded whole under a temporary name goes into place over the one that is there (put; the map file:
+// mapIntoTiles below). `call` is the run's own: call(<SFTP request>, ...arguments), a promise. Until 2026-12-05 a
+// refused posix rename was answered by
 // deleting the file in place and then renaming: with the line dropping between the two, the site was left without
 // its index.html (v1 review, Codex's point 6). Now, in this order:
 //  1. posix rename (OpenSSH's own request): the host swaps the files in one step; a reader gets the old or the new.
@@ -76,6 +78,44 @@ export async function intoPlace(call, tmp, to) {
   throw new Error(`${to}: the new file could not be put in place (${err.message}); the one that was there is back in place`);
 }
 
+// The map file into tiles/ (the run's tiles() hands it its own pieces; the rules check a pretend host's). Until
+// 2026-12-05 a map of the same name and another size was deleted in place and the new one then renamed in, the
+// fault intoPlace was made for (the line dropping between the two: no map on the site), and the temporary file
+// of an upload that broke (hundreds of MB) stayed in tiles/ for good. Now, in this order:
+//  1. what an earlier broken run left in `dir` is removed: only names this tool makes itself (LEFT: the map's or
+//     the rules' name + .up-<pid>.tmp, an upload; + .old-<pid>-<n>.tmp, a file intoPlace moved aside), only files
+//     straight in `dir`, every path through `inside`. A file moved aside whose real name holds no file is kept (it
+//     is the only copy on the host) until the new file is in place (4). Two tiles runs at once are not meant:
+//     the second would take the first's upload for a leftover (the first then stops, the file in place untouched).
+//  2. the folder's rules (`rules`), which also makes the folder on a first run;
+//  3. skipped when the file is there with the same size, as before;
+//  4. uploaded whole under a temporary name (`send`), then intoPlace: what holds and what does not is said there.
+// A run that breaks in 4 leaves its temporary file; the next run starts at 1.
+const LEFT = /^(sweden-\d{4}-\d\d-\d\d\.pmtiles|\.htaccess)\.(up-\d+|old-\d+-\d+)\.tmp$/;
+export async function mapIntoTiles({ call, inside, dir, name, size, rules, send, say }) {
+  const orNone = async asked => { try { return await asked; } catch (e) { if (e.code === 2) return null; throw e; } };   // only "no such file" is "not there"
+  const names = ((await orNone(call('readdir', inside(dir)))) ?? []).filter(e => !e.longname.startsWith('d')).map(e => e.filename);
+  const kept = [];
+  let removed = 0;
+  for (const f of names) {
+    const m = LEFT.exec(f);
+    if (!m) continue;
+    if (m[2].startsWith('old-') && !names.includes(m[1])) { kept.push(f); continue; }
+    if ((await orNone(call('unlink', inside(`${dir}/${f}`)))) !== null) removed++;
+  }
+  if (removed) say(`tiles: ${removed} temporary file${removed === 1 ? '' : 's'} left by an earlier broken run removed`);
+  await rules();
+  const to = inside(`${dir}/${name}`), tmp = inside(`${to}.up-${process.pid}.tmp`);
+  const there = await orNone(call('stat', to));
+  if (there?.size === size) { say(`tiles: ${name} is there (${(size / 1e6).toFixed(0)} MB)`); return; }
+  say(`tiles: uploading ${name} (${(size / 1e6).toFixed(0)} MB)…`);
+  const t = Date.now();
+  await send(tmp);
+  await intoPlace(call, tmp, to);
+  for (const f of kept) if (f.startsWith(`${name}.old-`)) { try { await call('unlink', inside(`${dir}/${f}`)); } catch { /* left; the next run takes it */ } }
+  say(`tiles: ${name} uploaded in ${((Date.now() - t) / 1000).toFixed(0)} s`);
+}
+
 // Which files on the host the new page no longer has, and what becomes of each: kept until a day after it left the
 // page (pages already open may still ask for it), then deleted. record.gone holds when each left. inPage: the new
 // page's files (a Set); onHost: the files on the host that may be judged at all (page() leaves out the site's own
@@ -96,7 +136,7 @@ export function leftThePage(record, inPage, onHost, now) {
 
 // The run itself: only when this file is the script that was started (`node tools/deploy.mjs ...`: by hand, by
 // tools/release.mjs, by the rules check), told by the started script's name as tools/key-search.mjs does; imported
-// (tools/deploy-rules-check.mjs, for the two functions above), nothing below runs. (Not indented: the run was the
+// (tools/deploy-rules-check.mjs, for the three functions above), nothing below runs. (Not indented: the run was the
 // whole file until 2026-12-05.)
 if (basename(process.argv[1] ?? '').toLowerCase() === 'deploy.mjs') {
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -354,17 +394,11 @@ async function markData() {
 async function tiles() {
   const name = mapFiles().at(-1);
   if (!name) throw new Error('no data/map/sweden-<date>.pmtiles (node tools/map-file.mjs cut)');
-  const local = statSync(join(ROOT, 'data/map', name)).size;
-  await put('tiles/.htaccess', HT_TILES);
-  const there = await stat(`${SITE}/tiles/${name}`);
-  if (there?.size === local) { log(`tiles: ${name} is there (${(local / 1e6).toFixed(0)} MB)`); return; }
-  log(`tiles: uploading ${name} (${(local / 1e6).toFixed(0)} MB)…`);
-  const to = `${SITE}/tiles/${name}`, tmp = `${to}.up-${process.pid}.tmp`;
-  const t = Date.now();
-  await call('fastPut', join(ROOT, 'data/map', name), inside(tmp), { concurrency: 16, chunkSize: 1 << 17 });
-  try { await call('unlink', inside(to)); } catch { /* not there */ }
-  await call('rename', inside(tmp), inside(to));
-  log(`tiles: ${name} uploaded in ${((Date.now() - t) / 1000).toFixed(0)} s`);
+  const file = join(ROOT, 'data/map', name);
+  // (mapIntoTiles, at the top: an earlier broken run's leftovers out, the rules, the skip, the upload into place)
+  await mapIntoTiles({ call, inside, dir: `${SITE}/tiles`, name, size: statSync(file).size, say: log,
+    rules: () => put('tiles/.htaccess', HT_TILES),
+    send: tmp => call('fastPut', file, inside(tmp), { concurrency: 16, chunkSize: 1 << 17 }) });
 }
 
 // Only "no such file" answers "not paused"; any other read error stops the run (2026-12-04, v1 review r7-4: it answered
