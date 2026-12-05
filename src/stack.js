@@ -1147,7 +1147,11 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     const glides = el?.getAnimations?.({ subtree: true }).filter(a => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime)) ?? [];
     const was = glides.map(a => a.currentTime);
     for (const a of glides) a.currentTime = a.effect.getComputedTiming().endTime - 0.01;
-    try { return measure(); } finally { glides.forEach((a, i) => { a.currentTime = was[i]; }); }
+    // (put back only on a glide still under way: one that measure() itself ended (a page's look for full, atFull, hides a
+    // part whose fade was running) became a paused animation once its time was set, holding the part half faded for
+    // good: a train card's trip line stayed invisible after the card was raised from its smallest; Max's phone,
+    // 2026-12-05, "can be stuck in a dimmed mode")
+    try { return measure(); } finally { glides.forEach((a, i) => { if (a.playState !== 'idle') a.currentTime = was[i]; }); }
   }
   // Take a page off the stack wherever it is (its train is gone, its × was pressed).
   function close(key) {

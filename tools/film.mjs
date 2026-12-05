@@ -323,6 +323,29 @@ const SCENES = [
   // (at its opening height too: closed in that one tap, never down to compact first; Max, 2026-11-29)
   { name: 'train half map tap', setup: async (p) => { await trainMidTrip(p); await sleep(1200 * SLOW); p.__q = await emptyMap(p); },
     act: async (p) => { if (p.__q) { if (p.viewport()?.hasTouch) await p.touchscreen.tap(p.__q.x, p.__q.y); else await p.mouse.click(p.__q.x, p.__q.y); } }, ms: 1600, frames: 60 },
+  // (the card down to its smallest and up again, five times, by a tap on its number: the trip line (the progress bar)
+  // must come back whole each time; Max's phone, 2026-12-05: "can be stuck in a dimmed mode when minimizing fully and
+  // expanding again. Sometimes it pops back to fill color, but sometimes stuck dimmed". What it says: the line's
+  // opacity 1.5 s after each rise, and any of its animations left paused)
+  { name: 'train lowest → half, the trip line', setup: async (p) => { await trainMidTrip(p); await sleep(1200 * SLOW); },
+    act: async (p) => {
+      const seen = [];
+      for (let i = 0; i < 5; i++) {
+        await p.evaluate(() => window.__stack.setLevel(0));
+        await sleep(900);
+        const q = await p.evaluate(() => { const r = document.querySelector('#panel .panel-title strong')?.getBoundingClientRect(); return r ? { x: r.left + r.width / 2, y: r.top + r.height / 2 } : null; });
+        if (!q) break;
+        if (p.viewport()?.hasTouch) await p.touchscreen.tap(q.x, q.y); else await p.mouse.click(q.x, q.y);
+        await sleep(1500);
+        seen.push(await p.evaluate(() => {
+          const el = document.querySelector('#panel .cd-trip');
+          if (!el) return 'no line';
+          const paused = el.getAnimations().filter(a => a.playState !== 'running' && a.playState !== 'finished').map(a => a.playState);
+          return `level ${window.__stack.level}, opacity ${Number(getComputedStyle(el).opacity).toFixed(2)}${paused.length ? `, ${paused.join('/')} animation(s)` : ''}`;
+        }));
+      }
+      p.__said = `after each rise: ${seen.join('; ')}`;
+    }, ms: 600, frames: 20 },
   // (a tap on the card's number at half: the card goes down to its smallest and stays there; until 2026-12-05 the tap's
   // own click raised it again, a jump down and back up: sheet-check step 4; Max: "Fix")
   { name: 'train half number tap', setup: async (p) => { await trainMidTrip(p); await sleep(1200 * SLOW);
