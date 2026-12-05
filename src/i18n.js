@@ -97,7 +97,6 @@ const EN = {
   colourBlind: 'Colour-blind mode',
   // (privacy, soft launch 2026-12-03; Max: "Keep. Go all" to the text)
   countNote: 'No accounts, no ads. Your settings, favourites and searches stay on this device. An anonymous count (a random number, new every day) tells us how many use Spårat. My location is used only on your screen and never sent. A bug report opens your own mail, so you see all it sends.',
-  bugMailLine: 'No mail app? Write to',
   auto: 'Auto',
   light: 'Light',
   dark: 'Dark',
@@ -405,7 +404,6 @@ const SV = {
   accent: 'Accentfärg',
   colourBlind: 'Färgblindläge',
   countNote: 'Inga konton, ingen reklam. Dina inställningar, favoriter och sökningar stannar i den här enheten. En anonym räkning (ett slumptal, nytt varje dag) visar hur många som använder Spårat. Min plats används bara på din skärm och skickas aldrig. En felrapport öppnar din egen e-post, så du ser allt den skickar.',
-  bugMailLine: 'Ingen e-postapp? Skriv till',
   auto: 'Auto',
   light: 'Ljust',
   dark: 'Mörkt',
