@@ -208,6 +208,16 @@
    ],
    "cancelled": [
     "number"
+   ],
+   "cancelledBy": [
+    "array",
+    "rows"
+   ],
+   "cancelledBy[][0]": [
+    "string"
+   ],
+   "cancelledBy[][1]": [
+    "number"
    ]
   },
   "arrivals": {
@@ -238,6 +248,9 @@
    ],
    "rows[][2]": [
     "number"
+   ],
+   "rows[][3]": [
+    "string"
    ]
   },
   "passings": {
@@ -358,6 +371,9 @@
    ],
    "r[][17]": [
     "number"
+   ],
+   "asOf": [
+    "number"
    ]
   },
   "board": {
@@ -440,6 +456,9 @@
     "number"
    ],
    "r[][17]": [
+    "number"
+   ],
+   "asOf": [
     "number"
    ]
   },
@@ -526,6 +545,9 @@
     "number"
    ],
    "r[][17]": [
+    "number"
+   ],
+   "asOf": [
     "number"
    ]
   },
@@ -812,6 +834,131 @@
    ],
    "trains[][10][]": [
     "null",
+    "number"
+   ]
+  },
+  "daysum": {
+   "": [
+    "object"
+   ],
+   "v": [
+    "number"
+   ],
+   "t": [
+    "number"
+   ],
+   "kind": [
+    "string"
+   ],
+   "every": [
+    "number"
+   ],
+   "slots": [
+    "array",
+    "rows"
+   ],
+   "slots[][0]": [
+    "number"
+   ],
+   "slots[][1]": [
+    "number"
+   ],
+   "slots[][2]": [
+    "number"
+   ],
+   "slots[][3]": [
+    "number"
+   ],
+   "slots[][4]": [
+    "number"
+   ],
+   "slots[][5]": [
+    "number"
+   ]
+  },
+  "day": {
+   "": [
+    "object"
+   ],
+   "v": [
+    "number"
+   ],
+   "kind": [
+    "string"
+   ],
+   "t": [
+    "number"
+   ],
+   "b": [
+    "number"
+   ],
+   "d": [
+    "array"
+   ],
+   "d[]": [
+    "string"
+   ],
+   "r": [
+    "array",
+    "rows"
+   ],
+   "r[][0]": [
+    "string"
+   ],
+   "r[][1]": [
+    "string"
+   ],
+   "r[][2]": [
+    "number"
+   ],
+   "r[][3]": [
+    "string"
+   ],
+   "r[][4]": [
+    "string"
+   ],
+   "r[][5]": [
+    "number"
+   ],
+   "r[][6]": [
+    "number"
+   ],
+   "r[][7]": [
+    "null",
+    "number"
+   ],
+   "r[][8]": [
+    "null",
+    "number"
+   ],
+   "r[][9]": [
+    "string"
+   ],
+   "r[][10]": [
+    "number"
+   ],
+   "r[][11]": [
+    "number"
+   ],
+   "r[][12]": [
+    "number"
+   ],
+   "r[][13]": [
+    "number"
+   ],
+   "r[][14]": [
+    "number"
+   ],
+   "r[][15]": [
+    "number"
+   ],
+   "r[][16]": [
+    "number"
+   ],
+   "r[][17]": [
+    "number"
+   ],
+   "asOf": [
     "number"
    ]
   }
