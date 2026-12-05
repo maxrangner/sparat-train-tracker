@@ -327,9 +327,28 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
     for (const f of tails) {
       const cs = f.geometry?.coordinates;
       if (!cs || cs.length < 2) continue;
-      const kind = f.properties?.late ?? 'unknown';
-      let rgb = colourOf.get(kind);
-      if (!rgb) { const n = parseInt(String(tailColour(kind)).slice(1), 16); rgb = [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; colourOf.set(kind, rgb); }
+      const rgbOf = (kind) => {
+        let c = colourOf.get(kind);
+        if (!c) { const n = parseInt(String(tailColour(kind)).slice(1), 16); c = [(n >> 16) / 255, ((n >> 8) & 255) / 255, (n & 255) / 255]; colourOf.set(kind, c); }
+        return c;
+      };
+      // (a colour a place: properties.lates, the lateness the train had there (src/frame.js; Max, 2026-12-05: a trail
+      // keeps the colours it was laid in); the colour starts where its first place is along the line, the same measure
+      // as cutInto's 'along': [distance, rgb, ...]. Without lates: the one colour, properties.late.)
+      const lates = f.properties?.lates;
+      let rgb = rgbOf(f.properties?.late ?? 'unknown');
+      if (Array.isArray(lates) && lates.length === cs.length) {
+        const breaks = [];
+        let acc = 0, px = mercX(cs[0][0]), py = mercY(cs[0][1]), prev = null;
+        for (let j = 0; j < cs.length; j++) {
+          const x = mercX(cs[j][0]), y = mercY(cs[j][1]);
+          acc += Math.hypot(x - px, y - py); px = x; py = y;
+          const k = lates[j] ?? 'unknown';
+          if (k !== prev) { breaks.push(acc, rgbOf(k)); prev = k; }
+        }
+        if (breaks.length > 2) rgb = (a) => { let c = breaks[1]; for (let b = 2; b < breaks.length && breaks[b] <= a; b += 2) c = breaks[b + 1]; return c; };
+        else rgb = breaks[1];
+      }
       // on the screen, with the distance along the line on the map (line-progress, of the whole line: the pieces in front
       // of the camera keep their shade); repeats out
       let kLon = cs[0][0], kLat = cs[0][1];
@@ -362,10 +381,11 @@ export function createDotLayer({ pictures, hidden = () => false, off = () => fal
         const ml = Math.hypot(mx, my) || 1;
         mx /= ml; my /= ml;
         const k = out / Math.max(0.5, mx * n0x + my * n0y), t = pt[o + 4] / along, w = pt[o + 3], zz = pt[o + 2] * w;
+        const c = typeof rgb === 'function' ? rgb(pt[o + 4]) : rgb;
         for (let s = -1; s <= 1; s += 2) {
           const x = x0 + mx * k * s, y = y0 + my * k * s;
           tailBuf[tailLen++] = (x / W * 2 - 1) * w; tailBuf[tailLen++] = (1 - y / H * 2) * w; tailBuf[tailLen++] = zz; tailBuf[tailLen++] = w;
-          tailBuf[tailLen++] = rgb[0]; tailBuf[tailLen++] = rgb[1]; tailBuf[tailLen++] = rgb[2]; tailBuf[tailLen++] = s * (1 + t);
+          tailBuf[tailLen++] = c[0]; tailBuf[tailLen++] = c[1]; tailBuf[tailLen++] = c[2]; tailBuf[tailLen++] = s * (1 + t);
         }
         if (i > s) { const v = first + 2 * i; idxBuf[idxLen++] = v - 2; idxBuf[idxLen++] = v - 1; idxBuf[idxLen++] = v; idxBuf[idxLen++] = v - 1; idxBuf[idxLen++] = v + 1; idxBuf[idxLen++] = v; }
       }

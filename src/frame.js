@@ -108,7 +108,8 @@ export function createFrame({ trains, lateness, map, panel, filter, settings, ro
         for (const x of drawn) {
           if (x.id === view.picked || !near(x.lon, x.lat)) continue;
           const line = view.tailOf(x.id, L, thinDeg);
-          if (line) tails.push({ type: 'Feature', properties: { late: lateClass(x.late) }, geometry: { type: 'LineString', coordinates: line } });
+          // (each place its own lateness, as the train was there: src/day-trains.js tailOf lates; 'late' the train's now)
+          if (line) tails.push({ type: 'Feature', properties: { late: lateClass(x.late), lates: line.lates?.map(lateClass) }, geometry: { type: 'LineString', coordinates: line } });
         }
         map.setTails({ type: 'FeatureCollection', features: tails });
         tailsShown = true;

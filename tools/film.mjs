@@ -157,7 +157,9 @@ const trailsWatch = async (p) => {
       if (t - t0 < 6000) { requestAnimationFrame(frame); return; }
       const gaps = ts.slice(1).map((x, i) => x - ts[i]).sort((a, b) => a - b);
       const lens = (window.__map.getSource('day-tails')?.serialize().data.features ?? []).map(f => km(f.geometry.coordinates)).sort((a, b) => a - b);
-      done(`after 6 s: ${lens.length} trails of ${(window.__day.tailMs() / 60000).toFixed(1)} min, the middle one ${(lens[lens.length >> 1] ?? 0).toFixed(1)} km, the longest ${(lens.at(-1) ?? 0).toFixed(1)} km; ` +
+      // (trails of more than one colour: each place in the lateness the train had there, 2026-12-05)
+      const many = (window.__map.getSource('day-tails')?.serialize().data.features ?? []).filter(f => new Set(f.properties.lates ?? []).size > 1).length;
+      done(`after 6 s: ${lens.length} trails (${many} of more than one colour) of ${(window.__day.tailMs() / 60000).toFixed(1)} min, the middle one ${(lens[lens.length >> 1] ?? 0).toFixed(1)} km, the longest ${(lens.at(-1) ?? 0).toFixed(1)} km; ` +
         `the page drew ${gaps.length} frames (${(gaps.length / 6).toFixed(0)} a second), the middle one ${(gaps[gaps.length >> 1] ?? 0).toFixed(0)} ms, one in ten over ${(gaps[Math.floor(gaps.length * 0.9)] ?? 0).toFixed(0)} ms`);
     };
     requestAnimationFrame(frame);
