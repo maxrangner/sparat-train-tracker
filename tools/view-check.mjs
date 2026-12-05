@@ -8,7 +8,8 @@
 // address (it landed on the older history entry, which still had it, and a reload there made the page dark again);
 // a reload: light. And the browser's back after a reload (2026-12-04, the sheet's own history entry taken over, not one
 // more pushed): Settings open, reload, Settings again: the history no longer, back closes it and stays on the page;
-// the same when the setting was taken out of the address on the sheet's own entry (its mark was written over).
+// the same when the setting was taken out of the address on the sheet's own entry (its mark was written over), and
+// when a #view was (src/map.js startView, 2026-12-05: a link's address put into the open tab, a page opened, a reload).
 // Run (with `npm run dev` going): node tools/view-check.mjs
 import puppeteer from 'puppeteer-core';
 import { BROWSER_PATH, PAGE } from './lib/browser.mjs';
@@ -120,8 +121,28 @@ try {
   notes.push(`#theme=dark, Settings, Light, loaded again, Settings again: the history ${t1.len} then ${t2.len} entries, the page ${t2.theme}; back: ${t3.top}`);
   if (t2.len !== t1.len || t2.theme !== 'light' || t3.top !== 'home') fails.push(`a setting taken out of the address on the sheet's entry, then a reload: the history ${t1.len} then ${t2.len} entries (the same wanted), the page ${t2.theme} (light), back gave ${t3.top} (home)`);
   await c4.close();
+  // a #view taken out of the address at the start while the sheet's own entry is the current one (src/map.js
+  // startView). The entry gets a #view when a link's address is put into the tab with the page already open (the page
+  // stays, the view is read only at a start) and a page of the sheet is then opened: its entry copies the address.
+  const c5 = await browser.createBrowserContext();
+  const p5 = await open(c5, '#view=11/59.33/18.06&nothing=1');
+  await p5.evaluate(() => { location.hash = 'view=12/57.71/11.97&nothing=1'; });
+  await sleep(0.5);
+  await openFromMenu(p5, 'settings');
+  const u1 = await look(p5);
+  await again(p5);
+  const u2 = await look(p5), v5 = await viewIn(p5);
+  await openFromMenu(p5, 'settings');
+  const u3 = await look(p5);
+  await goBack(p5);
+  const u4 = await look(p5);
+  notes.push(`a #view link's address put into the open tab, Settings (its entry's address ends "${u1.hash}", the sheet's: ${u1.ours}), loaded again: the map at ${v5}, the address ends "${u2.hash}", the entry still the sheet's: ${u2.ours}; Settings again: the history ${u1.len} then ${u3.len} entries; back: ${u4.top}`);
+  if (!u1.ours || !u1.hash.includes('view=')) fails.push(`the step did not put a #view on the sheet's own entry (the address "${u1.hash}", the sheet's: ${u1.ours}): it tests nothing`);
+  if (!near(v5, '12/57.71/11.97') || u2.hash !== '#nothing=1') fails.push(`a #view on the sheet's entry, loaded again: the map at ${v5} (12/57.71/11.97 wanted), the address "${u2.hash}" ("#nothing=1" wanted)`);
+  if (!u2.ours || u3.len !== u1.len || u4.top !== 'home' || u4.len !== u3.len) fails.push(`a #view taken out of the address on the sheet's entry: the entry is ${u2.ours ? 'still' : 'no longer'} marked as the sheet's, the history ${u1.len} then ${u3.len} entries (the same wanted), back gave ${u4.top} (home)`);
+  await c5.close();
 } finally { await browser.close(); }
 
 for (const n of notes) console.log(`  ${n}`);
-console.log(fails.length ? `FAIL\n  ${fails.join('\n  ')}` : 'OK: the view stays out of the address; the map always starts at the middle of Sweden (or a link\'s #view); a setting changed in Settings stays out of the address after back; back works after a reload');
+console.log(fails.length ? `FAIL\n  ${fails.join('\n  ')}` : 'OK: the view stays out of the address; the map always starts at the middle of Sweden (or a link\'s #view); a setting changed in Settings stays out of the address after back; back works after a reload, also one that took a setting or a #view out of the sheet\'s own entry');
 process.exit(fails.length ? 1 : 0);

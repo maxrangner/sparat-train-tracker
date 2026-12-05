@@ -269,7 +269,11 @@ const readView = text => {
 // Where the map opens (Max, 2026-11-18: the view is no longer shown in the address): a link's #view=..., else all of
 // Sweden zoomed out. The last place is not remembered any more (Max, 2026-11-18: "change it back ... It should start
 // with Sweden zoomed out like before"); a place an older version saved is forgotten.
-// The #view is then taken out of the address, the rest (#replay=... and the like) kept.
+// The #view is then taken out of the address, the rest (#replay=... and the like) kept, and the history entry's own
+// state: on the sheet's entry it is the back guard's mark ({ sparat: 1 }, src/stack.js adopt), which was written over
+// with null here as in src/settings.js cleanAddress, so after this reload the sheet did not know its entry and pushed
+// one more (2026-12-05; a link's address put into the tab with the page open, a page of the sheet opened, a reload:
+// tools/view-check.mjs).
 const VIEW_STORE = 'view';   // (the key the older version used)
 const startView = () => {
   const now = new URLSearchParams(location.hash.slice(1));
@@ -277,7 +281,7 @@ const startView = () => {
   if (now.has('view')) {
     now.delete('view');
     const rest = now.toString().replace(/%2F/g, '/');
-    history.replaceState(null, '', `${location.pathname}${location.search}${rest ? `#${rest}` : ''}`);
+    history.replaceState(history.state, '', `${location.pathname}${location.search}${rest ? `#${rest}` : ''}`);
   }
   try { localStorage.removeItem(VIEW_STORE); } catch { /* storage blocked: nothing kept anyway */ }
   return linked ?? { center: [16.5, 62.5], zoom: 4.3 };   // the middle of Sweden
