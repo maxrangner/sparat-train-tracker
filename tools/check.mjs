@@ -467,6 +467,12 @@ const SCREENS = [
   ['screens', 'tools/ui-check.mjs', 70],                 // start, a tap, groups, search, a setting, models, stats, the card
   ['abroad', 'tools/abroad-check.mjs', 95],              // trains to and from abroad: the card's row and the map's leg
   ['debug', 'tools/debug-check.mjs', 15],                // Settings → Debug hidden until switched on
+  // (two guard tools that nothing started, each run alone first and passed; the review before version 1, r9-9,
+  // 2026-12-05. The third, tools/back-check.mjs (the app's back button), is not here: alone it stopped at its step "the
+  // trains lit after back", "No element found for selector: #sheet .lg-p.t-ontime": it looks for the lateness colours on
+  // Home, and they are on Filter's page (src/home.js); the tool's step is to be repaired first)
+  ['about', 'tools/about-check.mjs', 29],                // About: the bug mail, the Ko-fi link; the map credit shown, clear of the buttons, fading
+  ['view', 'tools/view-check.mjs', 81],                  // #view out of the address, the start at the middle of Sweden; a setting out of the address after back; back after a reload
   ['groups', 'tools/group-check.mjs', 30],               // a tap in a "N trains" group lists the group
   ['dots moving', 'tools/dots-check.mjs', 75],           // a moving map sends its dots as a still one, none late, each within a pixel (2026-12-01)
   ['label side', 'tools/label-side-check.mjs', 40],      // the open train's label keeps its side in the map's move call (2026-12-01)
