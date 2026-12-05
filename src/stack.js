@@ -212,7 +212,10 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   // px over another ("statistics seems to have three different heights it can snap to").
   function fullOf(pg, half) {
     const f = fullOfPage(pg, half);
-    return isRoot(pg) && f - half < 60 ? half : f;
+    // (not when full is the screen's full: a page as tall as the screen or taller scrolls inside it, and a phone's page
+    // is always the screen's full tall, so a full taken as a half up to 60 px lower left the page's end under the edge
+    // for good, "More ⌄" on: Max's phone, 2026-12-05, "Statistics can never reach the bottom")
+    return isRoot(pg) && f < fullMax && f - half < 60 ? half : f;
   }
   function fullOfPage(pg, half) {
     const own = pg?.def.full?.();

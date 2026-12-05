@@ -309,6 +309,29 @@ try {
       if (h.level !== 2 || (!h.scrolls && h.room > 60)) fails.push(`5 ${k} opened at level ${h.level} (want 2, full), ${h.scrolls ? 'scrolling' : `${h.room} px under its content`}`);
       else notes.push(`5 ${k} opens at full, ${h.scrolls ? 'scrolling (taller than the screen)' : `${h.room} px under its content (the bar's room included)`}; its chip row pulls it up and down`);
     }
+    // Statistics scrolled to its end, on phones of several heights (Max's phone, 2026-12-05: "Statistics can never reach
+    // the bottom": a full within 60 px of the page's half was taken as its half, so the sheet stopped short of the
+    // screen's full while the page, as tall as the screen, scrolled under it: its end stayed under the edge, "More ⌄"
+    // for ever): its last part ends above the sheet's shown edge, and no "more below".
+    for (const height of [851, 760, 700, 640, 560]) {
+      await page.setViewport({ ...PHONE, height });
+      await sleep(600);
+      await toRest(page);
+      await openChip(page, 'stats');
+      await sleep(1500);
+      const e = await page.evaluate(async () => {
+        const pg = document.querySelector('#sheet .pg:last-child');
+        pg.scrollTop = pg.scrollHeight;
+        await new Promise(r => setTimeout(r, 900));
+        let last = 0; for (const c of pg.querySelectorAll('*')) if (c.offsetHeight && !c.closest('[data-spacer]')) last = Math.max(last, c.getBoundingClientRect().bottom);
+        const sheet = document.getElementById('sheet'), shown = Math.min(innerHeight, sheet.getBoundingClientRect().top + window.__stack.heights[window.__stack.level]);
+        return { level: window.__stack.level, h: window.__stack.heights.map(Math.round), last: Math.round(last), shown: Math.round(shown), more: sheet.classList.contains('more-below') };
+      });
+      if (e.more || e.last > e.shown + 1) fails.push(`5 statistics at ${PHONE.width}×${height}, scrolled to its end: its last part ends at ${e.last} px, the sheet shows to ${e.shown}${e.more ? ', "more below" still on' : ''} (level ${e.level}, heights ${e.h.join('/')})`);
+      else notes.push(`5 statistics at ${PHONE.width}×${height} scrolled to its end: all of it shown (to ${e.last} px of ${e.shown}, level ${e.level})`);
+    }
+    await page.setViewport(PHONE);
+    await sleep(600);
     await toRest(page);
   }
 
