@@ -86,6 +86,8 @@
   .st-day .st-hit { fill: transparent; }
   .st-day.st-sel g:not(.st-on) { opacity: .35; }
   .st-day line { stroke: var(--line); }
+  /* the count up the side: faint lines across at a round number and its half (src/stats-page.js dayGraph; Max, 2026-12-05) */
+  .st-day .st-grid { stroke-dasharray: 1.5 2.5; opacity: .7; pointer-events: none; }
   .st-day text { fill: var(--muted); font: 600 8px var(--font); }
   .st-hour { display: flex; flex-wrap: wrap; gap: 4px 8px; align-items: center; font-size: 13.5px; min-height: 26px; }
   .st-hour b { font-weight: 800; }
