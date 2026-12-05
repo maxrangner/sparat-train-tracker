@@ -452,6 +452,25 @@ try {
     const r2 = await page.evaluate(() => ({ top: window.__stack.top(), menu: !document.getElementById('nav').hidden }));
     ok(r2.top === 'home' && !r2.menu, `Settings from ☰, one click on the map: ${r2.top}, the menu ${r2.menu ? 'open again' : 'gone'} (want Home, gone)`);
   }
+  // 23. The keyboard's focus on a button in the sheet (Statistik's card): arrow down and up leave the map's tilt alone
+  //     (the review before version 1, r3-5: they tilted the map 10° a press instead of scrolling the list); with the
+  //     focus on nothing they tilt it as before. The tilt set to 20° first, so either key would show.
+  await toRest(page); await openChip(page, 'stats'); await sleep(900);
+  await page.evaluate(() => window.__map.jumpTo({ pitch: 20 }));
+  const pitch = () => page.evaluate(() => Math.round(window.__map.getPitch() * 10) / 10);
+  const focused = await page.evaluate(() => {
+    const el = [...document.querySelectorAll('#sheet button, #sheet a[href], #sheet [tabindex]')].find(e => e.offsetParent && !e.disabled && e.getBoundingClientRect().top > 0);
+    el?.focus();
+    return Boolean(el) && document.activeElement === el;
+  });
+  const seen = [];
+  for (const key of ['ArrowDown', 'ArrowUp']) { await page.keyboard.press(key); await sleep(450); seen.push(await pitch()); }
+  ok(focused && seen.every(p => p === 20), `the focus in the sheet, arrow down then up: the map's tilt ${seen.join('°, ')}° (want 20° both; ${focused ? 'a button there has the focus' : 'nothing in the sheet took the focus'})`);
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('ArrowUp'); await sleep(450);
+  const free = await pitch();
+  ok(free === 30, `the focus on nothing, arrow up: the map's tilt ${free}° (want 30°: the arrows still tilt)`);
+  await page.evaluate(() => window.__map.jumpTo({ pitch: 0 }));
 } finally {
   await browser.close();
 }
