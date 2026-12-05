@@ -468,6 +468,42 @@ for (const [name, entries, dirOrRe, re] of refusals) {
   check('one file refused 3 times, others arriving: not that state', one.writesRefused === null && s.fs.has(`${DIR}/stats-402.json`) && logs.some(l => /card-05-1\.json.*given up after 3 tries/.test(l)), JSON.stringify(one));
 }
 
+// 13b. The first minute of a full web space (2026-12-05, the night's review of section 13's state): before the state
+// is known, every refused file still went the old way, 3 tries 5 s apart and then given up, and nothing makes such a
+// file again (the restart that did is gone in this state): a quarter's history file refused in that minute was a hole
+// in Rewind for a day. Now a file refused while files of several names are refused in a row is not counted as a try:
+// it waits in the list and goes when writes work again. h0 is the first file refused (counted once, then kept), h1 is
+// refused second (kept at once), h2 is made later in that first minute.
+{
+  const s = space(marked());
+  const logs = [];
+  const up = createUploader(cfg(DIR), m => logs.push(m), { Client: s.Client, tryAgainMs: 20, refusedAfterMs: 300, refusedTryMs: 200 });
+  await wait(30);
+  up.add('live-500.json', live); await wait(30);
+  const slot = historySlot(Date.now()), hist = k => ({ kind: 'history', gz: Buffer.from(`h${k}`) });
+  const [h0, h1, h2] = [3, 2, 1].map(k => historyName(slot - k));
+  s.failWrites(1e9);
+  up.add(h0, hist(0)); up.add(h1, hist(1));
+  let n = 500;
+  const make = setInterval(() => { n++; up.add(`live-${n}.json`, live); up.remove(`live-${n - 2}.json`); }, 50);
+  await wait(120);
+  up.add(h2, hist(2));
+  check('web space full, its first minute: no file is given up', !logs.some(l => /given up after/.test(l)), logs.join(' | '));
+  await wait(900);
+  const st = up.stats();
+  check('web space full, its first minute: then the state, and still no file given up', st.writesRefused === 'refused' && !logs.some(l => /given up after/.test(l)) && ![h0, h1, h2].some(h => s.fs.has(`${DIR}/${h}`)),
+    JSON.stringify(st) + ' | ' + logs.join(' | '));
+  s.failWrites(0);
+  await wait(500);
+  clearInterval(make);
+  await wait(100);
+  const back = up.stats();
+  const missing = [h0, h1, h2].filter(h => !s.fs.has(`${DIR}/${h}`));
+  check('writes work again: the history files refused in the first minute are there', missing.length === 0, `missing: ${missing.join(', ')} | ${logs.filter(l => /history-/.test(l)).join(' | ')}`);
+  check('writes work again: the newest live file is there, nothing waits', back.writesRefused === null && s.fs.has(`${DIR}/live-${n}.json`) && back.waiting === 0, JSON.stringify(back));
+  await up.close();
+}
+
 // 14. A kind never made after a restart (2026-12-05, v1 review, Codex's point 4): the fetcher starts while Trafikverket's
 // station question fails. It has no stations file, so nothing called it late (no mail), and the first sweep deleted the
 // stations file the run before had left on one.com. Now a kind that should exist counts as late 20 minutes after the

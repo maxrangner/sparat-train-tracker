@@ -8,6 +8,8 @@
 // and 23 MB an hour before): a file the shelf lets go of before it was sent is simply forgotten (its upload and its
 // delete both dropped), so only what is still current waits, plus the deletes of files already on one.com. A file
 // one.com refuses is tried again, 3 times in all, 5 s apart (it was dropped at once while the live files named it).
+// Not while one.com refuses file after file (files of two names or more in a row, none through between: the start of
+// a full web space, REFUSED_MIN below): those refusals are no tries, the files wait in the list and nothing is given up.
 // The live file names only files that are on one.com (2026-11-21, TODO 40's rest; point 4's second half): names()
 // gives, per kind, the newest file uploaded and not yet let go by the shelf. A file still on its way is named by the
 // first live file made after it arrived; one refused 3 times is never named (the one before it stays named).
@@ -43,6 +45,11 @@ const REFUSED_WAIT = 10 * 60000;
 // status (writesRefused: one.com's answer; writesRefusedSince; the monitor mails it), the waiting files held as while
 // offline, and one file (the newest live file) tried every REFUSED_TRY_MS. The first write that works ends it and the
 // rest follows as after a break. uploadStuck does not restart for it.
+// Its first minute, before it is known (2026-12-05, the night's review: every file refused then still got its 3 tries
+// 5 s apart and was given up, and nothing makes such a file again: a quarter's history file was a hole in Rewind for
+// a day): from the second file refused in a row (two names or more, none through between) a refusal is not counted
+// as a try. The file stays in the list and one file (the first in order(): the newest live file) is tried every
+// TRY_AGAIN_MS until a write works or the state takes over. One file refused alone keeps its 3 tries, as before.
 const REFUSED_MIN = 5, REFUSED_AFTER_MS = 60000, REFUSED_TRY_MS = 60000;
 export const MARK = '.sparat-data';
 export const NAME = /^(live|passings|passings-add|planned|planned-add|disruptions|stats|arrivals|arrivals-add|stations|card-\d\d|board-\d\d|day-\d\d|taps-add|taps-index|messages|history|daysum)-\d+\.json$/;
@@ -165,9 +172,17 @@ export function createUploader(cfg, log, { keep = () => false, Client = ssh2.Cli
   const stats = { ok: 0, failed: 0, removed: 0, reconnects: 0, lastOkAt: null, lastMs: null, connected: false, swept: 0,
     bytes: 0, lastError: null, lastErrorAt: null, refused: null, loginRefused: false, skipped: 0, forgotten: 0,
     writesRefused: null, writesRefusedSince: null, writeRefusedAt: null };
-  // Writes one.com refused in a row with none through between, and since when; holdUntil: while every write is
-  // refused, when the next file is tried (work() does nothing before it).
-  let refusedRun = 0, refusedFrom = null, holdUntil = 0, holdTimer = null;
+  // Writes one.com refused in a row with none through between, and since when; refusedOne: the first file of that
+  // row, refusedSeveral: files of two names or more are in it (so not one odd file alone, which keeps its 3 tries);
+  // holdUntil: while write after write is refused, when the next file is tried (work() does nothing before it).
+  let refusedRun = 0, refusedFrom = null, refusedOne = null, refusedSeveral = false, holdUntil = 0, holdTimer = null;
+  // Nothing is tried for ms; then the work goes on.
+  function hold(ms) {
+    if (closing) return;
+    holdUntil = Date.now() + ms;
+    clearTimeout(holdTimer);
+    holdTimer = setTimeout(() => { holdTimer = null; holdUntil = 0; work(); }, ms);
+  }
   // busyOn: the connection a work loop runs on (until 2026-11-24 a flag that broken() cleared while the old loop still
   // waited in a call, so after the reconnect two loops sent the same files; the hang review, finding 2).
   let client = null, sftp = null, busyOn = null, closing = false, tries = 0, sweepTimer = null, retryTimer = null, sweepAgain = null;
@@ -296,7 +311,7 @@ export function createUploader(cfg, log, { keep = () => false, Client = ssh2.Cli
   async function work() {
     const s = sftp;
     if (!s || busyOn === s) return;
-    if (Date.now() < holdUntil) return;   // every write refused: the next try has its own timer (below)
+    if (Date.now() < holdUntil) return;   // write after write refused: the next try has its own timer (hold() above)
     busyOn = s;
     const q = on(s), mine = () => sftp === s;
     while (queue.length && mine()) {
@@ -330,7 +345,7 @@ export function createUploader(cfg, log, { keep = () => false, Client = ssh2.Cli
           stats.ok++; stats.lastOkAt = Date.now(); stats.lastMs = Date.now() - t; stats.bytes += job.f.gz.length;
           arrived(job.f.kind, job.name);
           if (stats.writesRefusedSince !== null) log(`upload: one.com takes writes again (refused since ${new Date(stats.writesRefusedSince).toLocaleTimeString('sv-SE')}); sending what waits`);
-          refusedRun = 0; refusedFrom = null; holdUntil = 0; stats.writesRefused = null; stats.writesRefusedSince = null;
+          refusedRun = 0; refusedFrom = null; refusedOne = null; refusedSeveral = false; holdUntil = 0; stats.writesRefused = null; stats.writesRefusedSince = null;
         } else {
           await q('unlink', `${dir}/${job.name}`).catch(e => { if (!gone(e)) throw e; });   // already gone: fine
           stats.removed++;
@@ -344,17 +359,24 @@ export function createUploader(cfg, log, { keep = () => false, Client = ssh2.Cli
           // one.com answered the write with a refusal. Every write, for a while: the state of its own (REFUSED_MIN above).
           const now = Date.now();
           refusedRun++; refusedFrom ??= now; stats.writeRefusedAt = now;
+          const first = !refusedSeveral;
+          if (refusedRun === 1) refusedOne = job.name; else if (job.name !== refusedOne) refusedSeveral = true;
           if (stats.writesRefused === null && refusedRun >= REFUSED_MIN && now - refusedFrom >= refusedAfterMs && !closing) {
             stats.writesRefusedSince = refusedFrom;
             log(`upload: one.com has refused every write for ${Math.round((now - refusedFrom) / 1000)} s (${refusedRun} in a row, the last: ${e.message}): its web space may be full. ` +
-              `Nothing is given up and the fetcher does not restart for it: one file is tried every ${refusedTryMs / 1000} s until writes work again.`);
+              `The files that wait are kept, none is given up for it, and the fetcher does not restart: one file is tried every ${refusedTryMs / 1000} s until writes work again.`);
           }
           if (stats.writesRefusedSince !== null) {
             stats.writesRefused = String(e.message || 'no reason given').slice(0, 200);
             // The file stays in the list (the shelf forgets it when it lets go of it); the next try in a while.
-            holdUntil = now + refusedTryMs;
-            clearTimeout(holdTimer);
-            holdTimer = setTimeout(() => { holdTimer = null; work(); }, refusedTryMs);
+            hold(refusedTryMs);
+            break;
+          }
+          // Not that state yet, but file after file is refused (its first minute): this refusal is no try and the file
+          // stays in the list, so nothing is given up before the state is known. One file at a time meanwhile.
+          if (refusedSeveral && !closing) {
+            if (first) log(`upload: put ${job.name}: ${e.message}; the second file refused in a row, none through between: these wait (not counted as tries, not given up), one file is tried every ${tryAgainMs / 1000} s`);
+            hold(tryAgainMs);
             break;
           }
         }
