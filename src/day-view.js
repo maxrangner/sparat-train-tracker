@@ -206,11 +206,21 @@ export function createDayView({ history, overview = async () => null, stationNam
     if (settings.dayTrails) for (let k = s - 2; k >= historySlot(at - TAIL_MAX_MS); k--) want(k);
   }
   const ready = at => { const st = slots.get(historySlot(at))?.state; return st === 'ok' || st === 'gap'; };
-  // Each second while open: the overview's newest; with none, the whole day as before.
+  // Each second while open: the overview's newest (with none, the whole day as before), and the slots that failed.
   // (no whole day fetched when there is no overview yet: every fetcher makes one since 0.9.0, and right after a page's
   // start or a fetcher's restart three misses fetched ~3 MB; the code review of 2026-11-28. Without one the bars come as
   // their slots are fetched.)
-  function keepUp() { takeOverview(); }
+  // A slot whose file could not be read is asked again by itself once its wait is over (errWait), the moment's own
+  // first, and the picture fills in when it comes: until 2026-12-05 only a seek there asked again, so one failed
+  // request (a phone in a tunnel for ten seconds) left a striped hole with no trains for the rest of the visit (the
+  // review before version 1, r1-4). Only those: a slot with no file (the server said so) stays a gap, asked again
+  // only by retryable's rule for a slot just finished.
+  function askFailedAgain() {
+    const here = T === null ? null : historySlot(T);
+    const due = [...slots].filter(([slot, s]) => s.state === 'gap' && s.err && retryable(s, slot)).map(([slot]) => slot);
+    for (const slot of due) want(slot, slot === here);
+  }
+  function keepUp() { takeOverview(); askFailedAgain(); }
 
   // ---------- the moment ----------
   let wasPast = false, closing = false;

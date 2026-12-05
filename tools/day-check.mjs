@@ -1,6 +1,7 @@
 // The map side of the build plan's parts 2, 4 and 5 in the test browser (2026-11-23): The day's ribbon, the scale
 // slider and the sun's line. Run by tools/check.mjs; or alone: node tools/day-check.mjs (PAGE=<the dev page>).
 // Needs the dev page running (npm run dev). Exit code 0: all good; 1: something failed (it says what); 2: no page.
+//   --again: only the step of a history file whose request fails once, about a minute.
 // How: the rush-hour recording's history files (tools/history-files.mjs --end-now: its last slot ends where the slot
 // running now begins), one of them taken away (a gap); a fetcher replaying the same recording for the live files
 // (fetcher/main.mjs --replay --serve); a tiny server here hands out the history files from the folder (each a moment
@@ -21,6 +22,9 @@
 //   in real time; pause; Live; × closes it; Esc steps back; ☰ → Rewind puts the bar in its place at once (the chips
 //   back with it, nothing pushes it after); ☰'s menu shows over the ribbon. Without files (a replay): ☰ → The day says
 //   it needs the server's files.
+//   On a page of its own, after the rest: a history file whose request fails once (the connection cut) is a gap at first and,
+//   with nothing touched, is asked again by itself after its wait (31 s) and its trains come; the file that is not
+//   there is not asked again meanwhile.
 //   The slider: its three names (Sweden all of Sweden flat, Town zoom 11 flat, Trackside zoom 16.2 tilted 60°), the
 //   compass only while turned or tilted, the thumb following a zoom by other means; a followed train stays where it
 //   is held while the slider zooms.
@@ -39,6 +43,7 @@ import { historyOf, historyCounts, HISTORY_MS } from '../src/live-file.js';
 import { buildDaySum } from '../fetcher/files.mjs';
 
 try { await fetch(PAGE); } catch { console.log(`day-check skipped: nothing answers at ${PAGE} (start it with npm run dev)`); process.exit(2); }
+const AGAIN_ONLY = process.argv.includes('--again'), STOP = new Error('--again: only that step');
 const HOLD = process.argv.includes('--hold');   // (keep the servers going and print the address: for pictures by hand)
 const problems = [];
 const expect = (ok, what) => { if (!ok) problems.push(what); return ok; };
@@ -67,6 +72,8 @@ const daySum = JSON.stringify(buildDaySum(Date.now(), new Map(slots.filter(x => 
 const SLOW_MS = 400;   // each history file this late (the page's waiting shows meanwhile)
 const fileOf = slot => JSON.parse(readFileSync(join(dir, `history-${slot}.json`), 'utf8'));
 
+const asked = new Map();        // history file name -> how many times it was asked for
+const failOnce = new Set();     // history file names whose next answer is cut off halfway (a phone going into a tunnel)
 const live = await freePort(), port = await freePort();
 const fetcher = spawn(process.execPath, ['fetcher/main.mjs', '--env', '.env', '--replay', RUSH_HOUR, '--serve', String(live), '--minutes', HOLD ? '120' : '10'], { stdio: 'ignore' });   // (held for filming: long enough for a whole film)
 const server = createServer(async (req, res) => {
@@ -75,6 +82,10 @@ const server = createServer(async (req, res) => {
   if (name === 'daysum-test.json') { res.writeHead(200, head); return res.end(daySum); }
   if (/^history-\d+\.json$/.test(name)) {
     await sleep(SLOW_MS);
+    asked.set(name, (asked.get(name) ?? 0) + 1);
+    // (cut after the answer has begun: a connection closed before any answer the browser asks again by itself, and the
+    // page never hears of it; seen here 2026-12-05)
+    if (failOnce.delete(name)) { res.writeHead(200, head); res.write('{"t":'); return setTimeout(() => res.socket?.destroy(), 50); }
     const f = join(dir, name);
     if (!existsSync(f)) { res.writeHead(404, { ...head, 'Cache-Control': 'no-store' }); return res.end('{}'); }
     res.writeHead(200, head); return res.end(readFileSync(f));
@@ -98,6 +109,46 @@ while (Date.now() - t0 < 30000) { const s = await fetch(`http://127.0.0.1:${live
 
 const browser = await launch();
 try {
+  // ---- A history file that fails once is asked again by itself (the review before version 1, r1-4: one failed request
+  // left a striped hole with no trains for the rest of the visit, unless the person happened to seek there again). On a
+  // page of its own, so the file has never been read: its first request is cut off; the moment in it shows a gap with
+  // few trains; then nothing is touched, and after the wait (30 s, as the reader waits, and a second) the slot is
+  // there and its trains are drawn. The file that is not there (the gap) is not asked again meanwhile. Run after the
+  // rest (--again: alone), so the main page is the browser's first as before. ----
+  const failsOnce = async () => {
+    const page = await waitForMap(browser, { files, view: '5/58.2/15.2', lang: 'en', theme: 'light', slider: '1' });
+    const slot = slots[2], name = `history-${slot}.json`, gapName = `history-${GAP}.json`, at = slot * HISTORY_MS + 7 * 60000;
+    asked.clear();   // (the page's start has asked for some history files by name: its look for a stopped fetcher's last file)
+    failOnce.add(name);
+    await openFromMenu(page, 'day');
+    await until(page, () => window.__day?.isOpen && Boolean(window.__day.state().overview), 8000);
+    await page.evaluate(t => window.__day.seek(t), at);
+    const failed = await until(page, s => window.__day.state().slots[s] === 'gap' && !window.__day.state().waiting, 8000, slot);
+    await sleep(800);   // (its neighbours' files in: what is drawn now is all there is without the failed one)
+    const before = await page.evaluate(() => ({ drawn: (window.__last3d ?? []).length, T: window.__day.moment }));
+    const gapAsked = asked.get(gapName) ?? 0;
+    expect(failed && asked.get(name) === 1, `a history file whose request is cut off: its slot ${failed ? 'a gap' : 'not a gap'} after ${asked.get(name) ?? 0} request(s) (a gap after 1 wanted)`);
+    const t0 = Date.now();
+    const came = await until(page, s => window.__day.state().slots[s] === 'ok', 50000, slot);
+    const took = Math.round((Date.now() - t0) / 1000);
+    const file = fileOf(slot), inFile = file.trains.map(r => historyOf(r, file.t)).filter(h => h.from <= at && h.until + 60000 >= at).length;
+    // (waited for: paused this far out the map draws its trains again once a second; a look 0.8 s after the file came
+    // saw the old 29 trains one run in two, 2026-12-05)
+    await until(page, n => (window.__last3d ?? []).length > n, 5000, before.drawn + inFile / 2);
+    const after = await page.evaluate(() => ({ drawn: (window.__last3d ?? []).length, T: window.__day.moment, all: window.__day.at(window.__day.moment, () => true).length }));
+    expect(came,`a history file that failed once was not asked again by itself in 50 s (asked ${asked.get(name)} time(s); nothing was touched)`);
+    if (came) {
+      expect(asked.get(name) === 2 && took >= 25, `the failed file was asked ${asked.get(name)} times and came after ${took} s (2 times, after its wait of about 31 s wanted)`);
+      expect(after.T === before.T && Math.abs(after.all - inFile) <= Math.max(3, inFile * 0.02) && after.drawn > before.drawn + inFile / 2,
+        `after the failed file came: ${after.all} trains at the moment (the file has ${inFile}), ${after.drawn} drawn (${before.drawn} before it came), the moment ${after.T === before.T ? 'kept' : 'moved'}`);
+    }
+    expect((asked.get(gapName) ?? 0) === gapAsked && gapAsked <= 1, `the file that is not there was asked ${gapAsked} time(s) at first and ${(asked.get(gapName) ?? 0) - gapAsked} more while waiting (once, then never wanted)`);
+    notes.push(`a history file that failed once: asked again by itself after ${took} s; ${before.drawn} trains drawn before, ${after.drawn} after (the file has ${inFile} then)`);
+    expect(!page.errors.length, `errors on the page (the file that fails once): ${page.errors.join(' | ')}`);
+    await page.close();
+  };
+  if (AGAIN_ONLY) { await failsOnce(); throw STOP; }
+
   const page = await waitForMap(browser, { files, view: '7/58.2/15.2', lang: 'en', theme: 'light', slider: '1' });
   expect(!page.errors.length, `errors on the page: ${page.errors.join(' | ')}`);
   const day = () => page.evaluate(() => window.__day?.state());
@@ -907,6 +958,7 @@ try {
 
   expect(!page.errors.length, `errors on the page: ${page.errors.join(' | ')}`);
   await page.close();
+  await failsOnce();
 
   // ---- Without files: The day says it needs them ----
   const plain = await waitForMap(browser, { replay: true, lang: 'en' });
@@ -915,11 +967,14 @@ try {
   const note = await plain.evaluate(() => ({ note: document.querySelector('.map-note:not([hidden])')?.textContent ?? '', ribbon: Boolean(document.getElementById('day') && !document.getElementById('day').hidden) }));
   expect(/server's files/.test(note.note) && !note.ribbon, `without files, ☰ → The day: "${note.note}"${note.ribbon ? ', ribbon open' : ''}`);
   await plain.close();
+} catch (e) {
+  if (e !== STOP) throw e;
 } finally {
   await browser.close();
   stopAll();
 }
 for (const n of notes) console.log(`note ${n}`);
 if (problems.length) { for (const p of problems) console.log(`FAIL ${p}`); console.log(`day-check: ${problems.length} failed`); process.exit(1); }
+if (AGAIN_ONLY) { console.log('day-check --again: all good (a history file that fails once is asked again by itself; the rest not run)'); process.exit(0); }
 console.log(`day-check: all good (The day on ${slots.length} history files with a gap, the slider's stops and a followed train, the sun's line)`);
 process.exit(0);
