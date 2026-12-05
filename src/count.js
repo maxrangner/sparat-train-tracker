@@ -4,8 +4,8 @@
 // cookie (the day's id waits in the browser's own storage so a reload is the same person). count/i.php on one.com
 // writes it down; the fetcher counts (fetcher/viewers.mjs) and the monitor's morning mail shows the numbers.
 // Only builds made to count send anything (VITE_COUNT_URL: tools/deploy.mjs page and tools/apk.mjs --public); never
-// the dev page, test builds or a test browser (navigator.webdriver). Settings → Debug → "Don't count me" stops it on
-// this phone or browser (Max's own).
+// the dev page, test builds or a test browser (navigator.webdriver). (The Debug switch "Don't count me" is gone since
+// the settings were thinned; `off` below stays for the check, nothing in the page passes it.)
 import { swedishDay } from './clock.js';
 
 export const EVERY_MS = 5 * 60000;

@@ -283,14 +283,24 @@ try {
     const labels = await page.evaluate(b => [...document.querySelectorAll('.near-label.group')].map((e) => { const r = e.getBoundingClientRect();
       return { x: (r.left + r.right) / 2, y: (r.top + r.bottom) / 2, n: parseInt(e.textContent, 10) }; })
       .filter(q => q.x > 20 && q.x < innerWidth - 20 && q.y > 70 && q.y < b), bottom);
+    // (the group's count read at the tap and again right after it, as far out below: the labels are read once per zoom,
+    // then the page went to rest and 300 ms passed before the rows were counted, and a 5-second batch of positions in
+    // between regroups the trains: the label's old number against the new group's list, TODO 54. The label where it was
+    // read, within 30 px; none there any more: the trains moved on, not tapped.)
+    const countNear = q => page.evaluate((p) => { const f = [...document.querySelectorAll('.near-label.group')].map((e) => { const r = e.getBoundingClientRect();
+      return { n: parseInt(e.textContent, 10), d: Math.hypot((r.left + r.right) / 2 - p.x, (r.top + r.bottom) / 2 - p.y) }; }).sort((a, b) => a.d - b.d)[0];
+      return f && f.d < 30 ? f.n : null; }, { x: q.x, y: q.y });
     for (const g of labels) {
       await toRest(page);
+      const nAt = await countNear(g);
+      if (nAt === null) continue;
       await page.mouse.click(g.x, g.y);
       await sleep(300);
       const rows = await pickRows();
+      const nAfter = (await countNear(g)) ?? nAt;
       if (rows === null) continue;   // the trains moved on and the tap missed the label
       groups++;
-      expect(rows === g.n, `a "${g.n} trains" label listed ${rows} (zoom ${zoom})`);
+      expect(rows === nAt || rows === nAfter, `a "${nAt} trains" label listed ${rows} (zoom ${zoom}${nAfter !== nAt ? `; "${nAfter} trains" right after the tap` : ''})`);
     }
     await toRest(page);
   }

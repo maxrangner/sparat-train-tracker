@@ -9,6 +9,15 @@ import { swedishDay, swedishParts, addDays, midnightOf } from '../src/clock.js';
 const SLOT_MS = 5 * 60000;
 const DAYS = 8;
 export const DAY_FILE = /^(\d{4}-\d\d-\d\d)\.txt$/;
+// A day keeps at most this many different ids (2026-12-05, v1 review r7-6). count/i.php caps a day file at 2 MB, about
+// 77,000 lines of 26 bytes, and anyone can post: with a new made-up id on every line each one was kept here, in a map
+// and three sets, about 150 bytes a line: ~12 MB a day file, ~100 MB for the 8 files, in a program with a memory
+// limit. A quarter of the lines a full file holds: ~3 MB a day at worst. An id past the limit is not counted at all
+// (people, the hours, most at once), an id already known still is, and the day's counts say atLeast: true.
+export const IDS_MAX = 20000;
+// count/i.php takes no more lines for a day once its file is past this size (the cap there): what was sent after that
+// is lost, so that day's counts are "at least" too.
+const FILE_FULL = 2000000;
 
 // One day's counts, built up line by line.
 function newDay(day) {
@@ -24,7 +33,10 @@ export function addLines(d, text) {
     if (!m) continue;
     const t = Number(m[1]) * 1000, id = m[2], kind = m[3];
     if (swedishDay(t) !== d.day) continue;
-    if (!d.ids.has(id) || kind === 'a') d.ids.set(id, kind);   // an id seen in the app counts as app
+    if (!d.ids.has(id)) {
+      if (d.ids.size >= IDS_MAX) { d.more = true; continue; }   // the day's limit: not kept, the counts say "at least"
+      d.ids.set(id, kind);
+    } else if (kind === 'a') d.ids.set(id, kind);   // an id seen in the app counts as app
     const p = swedishParts(t), hourKey = t - p.minute * 60000 - (t % 60000);
     (d.hours.get(hourKey) ?? d.hours.set(hourKey, { t: hourKey, ids: new Set(), slots: new Map() }).get(hourKey)).ids.add(id);
     const slot = Math.floor(t / SLOT_MS);
@@ -37,7 +49,9 @@ const most = slots => { let n = 0, at = null; for (const [s, ids] of slots) if (
 export function dayCounts(d) {
   let app = 0; for (const k of d.ids.values()) if (k === 'a') app++;
   const peak = most(d.slots);
-  return { day: d.day, people: d.ids.size, app, site: d.ids.size - app, peak: peak.n, peakAt: peak.at };
+  // atLeast (only when true): ids were left out at IDS_MAX, or the day's file is full and later visits were lost.
+  return { day: d.day, people: d.ids.size, app, site: d.ids.size - app, peak: peak.n, peakAt: peak.at,
+    ...(d.more || d.offset > FILE_FULL ? { atLeast: true } : {}) };
 }
 export function hourCounts(d) {
   return [...d.hours.values()].sort((a, b) => a.t - b.t).map(h => ({ t: h.t, people: h.ids.size, peak: most(h.slots).n }));

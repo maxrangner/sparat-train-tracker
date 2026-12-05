@@ -251,7 +251,12 @@ export function createDayTrains({ net = null } = {}) {
     const from = T - L;
     let i = Math.max(0, lastAtOrBefore(pts, from, 'time'));
     for (let k = end - 1; k >= i; k--) if (pts[k + 1].time - pts[k].time > MAX_GAP_MS) { i = k + 1; break; }   // (after a gap)
-    const out = [];
+    // (each place with the lateness the train had there: the piece from point k on is coloured by point k's lateness,
+    // so a trail keeps the colours it was laid in, and its head has the train's own (Max, 2026-12-05: "the trails color
+    // represent the lateness when it passed that location. A trail can have multiple colors, and once layed down it
+    // shouldnt change"; until then the whole trail took the train's lateness of the moment): out.lates, one a place)
+    const out = [], lates = [];
+    let late = null;
     let m = 0, lastLon = NaN, lastLat = NaN, keptLon = NaN, keptLat = NaN, skipped = false;
     const thinLat = thinDeg * Math.cos(pts[end].lat * R);
     // (places as numbers: an array is made only for a place kept; at ×600 most are left out by the thinning)
@@ -262,7 +267,7 @@ export function createDayTrains({ net = null } = {}) {
       if (thinDeg && out.length && Math.abs(lon - keptLon) < thinDeg && Math.abs(lat - keptLat) < thinLat) { skipped = true; return; }
       skipped = false;
       keptLon = lon; keptLat = lat;
-      out.push([lon, lat]);
+      out.push([lon, lat]); lates.push(late);
     };
     // One piece, from f0 to f1 of the way from point k to k + 1: its places, in order, to add(lon, lat); false when its
     // way along the rails isn't worked out yet (straight meanwhile).
@@ -284,6 +289,7 @@ export function createDayTrains({ net = null } = {}) {
       }
       return known || tr.way.has(w);
     };
+    late = pts[i].late ?? null;
     piece(i, from > pts[i].time ? along(tr, i, from).f : 0, i === end ? along(tr, i, T).f : 1, put);   // (in the same order as ever: the ways worked out in the time left come in the same order)
     // (the whole pieces between its two ends, each kept per train once its way is known, as numbers (lon, lat, lon, ...):
     // only the two ends change from frame to frame, and at ×600 a trail reaches 40 minutes back over many pieces)
@@ -293,11 +299,15 @@ export function createDayTrains({ net = null } = {}) {
     for (let k = i + 1; k < end; k++) {
       let nums = kept.get(k);
       if (!nums) { const got = []; if (piece(k, 0, 1, (lon, lat) => got.push(lon, lat))) kept.set(k, got); nums = got; }
+      late = pts[k].late ?? null;
       for (let j = 0; j < nums.length; j += 2) put(nums[j], nums[j + 1]);
     }
+    late = pts[end].late ?? null;
     if (end > i) piece(end, 0, along(tr, end, T).f, put);
-    if (skipped) out.push([lastLon, lastLat]);   // (the train's own end)
-    return out.length > 1 && m >= minM ? out : null;
+    if (skipped) { out.push([lastLon, lastLat]); lates.push(late); }   // (the train's own end)
+    if (!(out.length > 1 && m >= minM)) return null;
+    out.lates = lates;
+    return out;
   }
 
   // Does a train lie wholly outside box at T ({ w, e, s, n }): its point before T, the next, and its known way between

@@ -6,7 +6,9 @@
   /* The top line: the number, its company and where it goes, ‹, "i", Share, ☆ and Follow, all one height (40 px). At
      full it stays at the top while the stops scroll under it; its band below is a shadow, not padding (padding moved
      the card 6 px down at full). */
-  #sheet[data-h="2"] .pg #panel > .panel-head { position: sticky; top: 0; z-index: 3; background: var(--bg);
+  /* (also while the card keeps its full look on the way down from full: "Fewer" scrolls the page back to its top as the
+     sheet glides down, src/pages/train.js level, and the line stays at the top the whole way; 2026-12-05) */
+  :is(#sheet[data-h="2"] .pg #panel, .pg #panel.full) > .panel-head { position: sticky; top: 0; z-index: 3; background: var(--bg);
     box-shadow: 0 -12px 0 var(--bg), 0 6px 0 var(--bg); }
   #panel .panel-head { position: relative; }
   #panel .panel-head > .sh-up { width: 40px; height: 40px; }
@@ -44,6 +46,11 @@
      and "More" at full strength meanwhile (same weight, later), a .2 s fade on the phone's collapse. */
   #panel > .busy:not(.cd), #panel > .cd.busy > * { opacity: .45; transition: opacity .15s; }
   #panel:not(.full) :is(.cd-trip, .panel-more) { opacity: 1; transition: opacity .2s; }
+  /* Down from full, at the end of the sheet's glide (src/pages/train.js level, 2026-12-05): the full look's own parts fade
+     out, then the compact look's fade in, so the swap under the sheet's edge is no jump. */
+  #panel.leaving-full :is(.tv-box, .panel-table, .panel-info, .panel-more) { opacity: 0; transition: opacity .12s; }
+  #panel.unfull :is(.cd-trip, .panel-more) { animation: cd-in .2s ease-out; }
+  @keyframes cd-in { from { opacity: 0; } }
 
   /* Under the tiles: why it stands, Share, Add my change ("Add a change" only on the full card). */
   .tr-extras { display: grid; gap: 8px; margin: 4px 0 2px; }
@@ -128,8 +135,11 @@
   .cd-first { left: 0; background: var(--accent); }
   .cd-end { left: 100%; background: var(--bg); border: 3px solid var(--line); }
   .cd-end.goal, .cd-goal { border: 3px solid var(--ink); background: var(--bg); }
-  .cd-bar .cd-train { top: 0; width: 18px; height: 18px; margin-left: -9px; background: var(--bg); border: 3.5px solid var(--accent); }
-  .cd-done.moving, .cd-train.moving { transition: width .7s var(--ez-pop), left .7s var(--ez-pop); }
+  /* the train a filled dot with the card's colour round it (over the line and the rings it passes); its next stop a
+     small ring in the text's colour (Max's pick A, 2026-12-05; the train was a ring with the next stop's name under it) */
+  .cd-bar .cd-train { top: 1px; width: 16px; height: 16px; margin-left: -8px; background: var(--accent); box-shadow: 0 0 0 3px var(--card); }
+  .cd-bar .cd-next { top: 3px; width: 12px; height: 12px; margin-left: -6px; background: var(--bg); border: 3px solid var(--ink); }
+  .cd-done.moving, .cd-train.moving, .cd-next.moving { transition: width .7s var(--ez-pop), left .7s var(--ez-pop); }
   .cd-names { display: block; position: static; height: 0; margin: 0; font-size: 13px; font-weight: 600; color: var(--muted); }
   .cd-names > * { position: absolute; min-width: 0; overflow: visible; text-overflow: ellipsis; white-space: nowrap; }
   .cd-names b { text-align: center; color: var(--ink); font-weight: 700; } .cd-names span:last-child { text-align: right; }
@@ -388,7 +398,7 @@
   /* A phone, collapsed (h 0): only the number, its company and where it goes, and Follow as its arrow (share, ☆ and ‹
      come back raised; a long company name gives way before the destination); the rest fades back in as soon as it is
      pulled up (.cd is display: contents: its own parts fade). */
-  @media (max-width: 599px) {
+  @media (max-width: 599.98px) {
     #sheet[data-page="train"][data-h="0"]:not(.dragging) .ph-to { display: inline-flex; }
     /* (the number and the destination on one line, centred on each other; the company under them, where it was) */
     #sheet[data-page="train"][data-h="0"]:not(.dragging) #panel .panel-title { flex-direction: row; flex-wrap: wrap; align-items: center; column-gap: 12px; row-gap: 3px; }
@@ -403,9 +413,12 @@
     #sheet[data-page="train"][data-h="0"]:not(.dragging) :is(#panel > :not(.panel-head):not(.cd), #panel .cd > *) { opacity: 0; pointer-events: none; }
   }
 
-  /* A computer: "More ⌄" and "Fewer ⌃" (the card grows down); a phone: both ⌄ (Max's iPhone, 2026-12-03: "Should point down on phones until at the very end"; it was ⌃, the card growing up) */
+  /* "More ⌄" and "Fewer ⌃" on every size (Max's iPhone, 2026-12-03: "Should point down on phones until at the very end":
+     down while there is more, up once at the end; 2026-12-03 to 05 a phone's "Fewer" pointed down too, his phone,
+     2026-12-05: "The 'More v' and 'less ^' arrows are still bugged") */
+  .panel-more .less svg { transform: rotate(180deg); }
   @media (min-width: 600px) {
-    :is(.panel-more .less, .panel-more .more-sign) svg { transform: rotate(180deg); }
+    .panel-more .more-sign svg { transform: rotate(180deg); }
     /* At full the stops (or "i"'s numbers) scroll in a box of their own, filling the rest of the card: what is above them
        stays, "Fewer" under them always in sight (src/panel.js fitList; Max's PC, 2026-11-30). Its scrollbar in the page's
        side room. */

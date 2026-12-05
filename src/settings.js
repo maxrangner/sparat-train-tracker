@@ -106,6 +106,11 @@ const STORE = 'settings';
 const V = 1;
 let saved = {};
 try { saved = JSON.parse(localStorage.getItem(STORE) ?? '{}') ?? {}; } catch { /* storage blocked or broken: defaults */ }
+// Only a plain object is settings. Anything else that is JSON (a number, true, a text, a list) is nothing stored, and is
+// replaced at the next change, as an empty store would be: on a number, true or a text every change threw at
+// saved[key] below, and on a list every change was lost when saved (the review before version 1, TODO 114;
+// tools/store-check.mjs).
+if (saved === null || typeof saved !== 'object' || Array.isArray(saved)) saved = {};
 // (the card's own switch until 2026-11-22: taken over once)
 try { if (saved.allPlaces === undefined && localStorage.getItem('allPlaces') === 'true') saved.allPlaces = true; } catch { /* storage blocked */ }
 const hash = new URLSearchParams(location.hash.slice(1));
@@ -147,6 +152,8 @@ export const onSettingChange = fn => listeners.push(fn);
 const changed = key => { for (const fn of listeners) fn(key); };
 
 // Dark or light now, as chosen (Auto: as the phone is set now). The page's colours follow <html data-theme>.
+// KEEP IN STEP with index.html's first script, which says the same before the program has loaded (the start screen's
+// colours: the address's theme=, else the stored one, read as `saved` is above, checked as valid.theme does).
 const phoneDark = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null;
 export const isDark = () => settings.theme === 'dark' || (settings.theme === 'auto' && Boolean(phoneDark?.matches));
 // The page's colours (src/colours.js) as CSS variables on <html>, for the theme, accent and colour-blind mode now.
@@ -159,6 +166,30 @@ const showTheme = () => {
 showTheme();
 phoneDark?.addEventListener('change', () => { if (settings.theme === 'auto') { showTheme(); changed('theme'); } });
 
+// The settings changed from the menu in this visit (their names in the address), and the address without them, the
+// rest kept (#replay and the like). Also called when the browser steps to another entry of its history (src/stack.js,
+// popstate): the sheet's back guard pushes entries with the address as it is then, so back could land on an older one
+// that still had the setting, and a reload there used it over what was chosen since (TODO 68; the code review of
+// 2026-11-24). The entry's own state is kept: on the sheet's entry it is the guard's mark ({ sparat: 1 }, src/stack.js
+// adopt); it was written over with null, so after a reload the sheet did not know its entry and pushed one more, and
+// back then did nothing once before it left (found 2026-12-05).
+// A name is taken out only when its value is one of that setting's (valid, above): the train style's name, "train", is
+// also a shared link's (#train=531, src/share.js). After one change of the train style a link pasted into the open
+// page lost its #train=<number> here, at the link's own popstate, before src/main.js had read it at the hashchange
+// that follows: no train opened (the night's second review, 2026-12-05). #train=toy goes as before. No other
+// setting's name is one of the page's other names in the address (replay, files, view, debug, meter, map, light).
+const dropped = new Set();   // (the settings' keys)
+export function cleanAddress() {
+  if (!dropped.size) return;
+  const now = new URLSearchParams(location.hash.slice(1));   // as it is now (other settings, #replay and the like)
+  let had = false;
+  for (const key of dropped) {
+    const param = KEYS[key].param;
+    if (now.has(param) && valid[key](now.get(param)) !== undefined) { now.delete(param); had = true; }
+  }
+  if (had) try { history.replaceState(history.state, '', `#${now.toString().replace(/%2F/g, '/')}`); } catch { /* (a sandboxed frame) */ }
+}
+
 // Change a setting from the menu: remembered, taken out of the address (which would otherwise win next time), and
 // announced. Returns true when it changed.
 export function setSetting(key, value) {
@@ -168,11 +199,8 @@ export function setSetting(key, value) {
   saved[key] = v;
   if (!(saved.v >= V)) saved.v = V;
   try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch { /* not remembered, but used now */ }
-  const now = new URLSearchParams(location.hash.slice(1));   // as it is now (other settings, #replay and the like)
-  if (now.has(KEYS[key].param)) {
-    now.delete(KEYS[key].param);
-    history.replaceState(null, '', `#${now.toString().replace(/%2F/g, '/')}`);
-  }
+  dropped.add(key);
+  cleanAddress();
   if (key === 'theme' || key === 'accent' || key === 'routeNames' || key === 'colourBlind') showTheme();
   changed(key);
   return true;

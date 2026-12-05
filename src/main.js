@@ -73,7 +73,6 @@ import { createPeek } from './peek.js';
 import { createShopWindow } from './shop-window.js';
 import { sharedNumber, dropShared } from './share.js';
 import { startCount } from './count.js';
-import { reduceMotion } from './motion.js';
 
 // ---- Where the data comes from: #replay=<name> plays a recording (data/positions-<name>.jsonl; the page's clock runs
 // from its start); the public page reads the fetcher's files (VITE_DATA_URL; the dev page also #files=<address>, only
@@ -107,7 +106,12 @@ translatePage();
 // trains gliding straight): again after 5, 15 and 30 s, then every minute. netReady (what the positions wait for)
 // settles at the first answer, or as nothing after 20 s (a slow line: the download goes on); netAny when it is in,
 // however late: the trains, the routes, the rail lines and an open card's line take it then.
-const netUrl = new URL('rail-net.json', location.href).href;
+// The public page asks for it with ?v=<a short hash of the file> (tools/build-public.mjs: VITE_NET_V; 2026-12-05,
+// v1 review r7-8): the web host lets a browser keep rail-net.json for an hour under its one name, so for an hour
+// after a release a returning visitor ran the new page on the old tracks. With the hash a changed file has a new
+// address. Without it (the developer's page, the app) the file is asked for as before.
+const netV = import.meta.env.VITE_NET_V;
+const netUrl = new URL(netV ? `rail-net.json?v=${netV}` : 'rail-net.json', location.href).href;
 const NET_RETRY_MS = [5000, 15000, 30000], NET_RETRY_LAST_MS = 60000, NET_WAIT_MS = 20000;
 let gotNet;
 const netAny = new Promise((r) => { gotNet = r; });
@@ -185,20 +189,11 @@ const stations = createStationList({ routes, map });
 const follow = id => map.follow(() => frame.placeNow(id), () => panel.setFollowing(false));   // (gone or dragged off: following stops)
 const panel = createPanel(panelEl, {
   stationName: stations.name,
-  onMore: full => {   // ("All stops" raises the sheet)
-    // "Fewer" with the card scrolled down (its glide to the train's place, src/panel.js toNext): the page glides back
-    // to its top first, then the sheet goes down. The compact look came at once and the scrolled list was gone in one
-    // frame (the round's check, 2026-11-28). Only this button: in the sheet itself the wait broke a finger's pull down.
-    const pg = full || reduceMotion() ? null : panelEl.closest('.pg'), key = stack.top();
-    if (!pg || pg.scrollTop <= 1) return stack.setLevel(full ? 2 : 1);
-    pg.scrollTo({ top: 0, behavior: 'smooth' });
-    const t0 = performance.now();
-    const wait = () => {
-      if (stack.top() !== key || stack.level !== 2) return;   // (the page went or the sheet moved meanwhile)
-      if (pg.scrollTop <= 1 || performance.now() - t0 > 900) stack.setLevel(1); else requestAnimationFrame(wait);
-    };
-    requestAnimationFrame(wait);
-  },
+  // ("All stops" raises the sheet; "Fewer" lowers it in one glide: the page scrolls back to its top while the sheet goes
+  // down (src/stack.js setIndex), the stops staying until the sheet's edge has covered them (src/pages/train.js level).
+  // Until 2026-12-05 the page first scrolled to its top, then the list went in one frame, then the sheet slid: Max's
+  // phone, "first closing the stops list, then sliding down the card. Should be one smooth motion".)
+  onMore: full => stack.setLevel(full ? 2 : 1),
   settled: () => stack?.whenSettled() ?? Promise.resolve(),   // (the sheet has stopped gliding)
   onFold: (open, box) => (open ? stack.reveal(box) : stack.unreveal()),   // (its messages shown at once)
   onStop: sig => stationPages.open(sig),
@@ -285,7 +280,7 @@ const pageData = {
 const start = createStart(pageData);
 let chips = null;
 const line = createLine(document.getElementById('line'));
-window.__line = line;   // (for the tools: set(id, { html, onTap, onClose, priority }), clear(id))
+if (import.meta.env.DEV) window.__line = line;   // (for the tools: set(id, { html, onTap, onClose, priority }), clear(id); not in a build)
 const pills = createFilterPills({ get stack() { return stack; }, filter, line, home: start, frame });
 map.showRail('trv');
 
@@ -387,7 +382,8 @@ document.getElementById('sheet').addEventListener('click', (e) => {
   else if (b.dataset.id && b.classList.contains('dis-row')) stack.open(`dis:${b.dataset.id}`);
 });
 // For the tools (tools/lib/screen.mjs): the stack's keys, its top, the sheet's height; opening and going back.
-window.__stack = {
+// Only on the developer's page, as the other tool hooks (v1 review r8-9: these two were set in every build).
+if (import.meta.env.DEV) window.__stack = {
   keys: () => stack.keys(), top: () => stack.top(), names: () => stack.names(), get level() { return stack.level; },
   get heights() { return stack.heights; }, get searching() { return stack.searching; }, get target() { return stack.target; },
   whenSettled: () => stack.whenSettled(), onSettled: fn => stack.onSettled(fn),
@@ -401,6 +397,7 @@ const followOnly = id => map.follow(() => frame.placeNow(id), () => {});
 // My trains: saved trips, pinned changes, the line above the bar (src/my-trains.js).
 myTrains = createMyTrains({ stack, line, stationName: stations.name, findStations: text => stationsMatching(stations.all, text), openTrain: openTrainRow,
   trainInfo: id => trainPages.trainInfo(id),
+  lateOf: key => (trains.get(key) ? lateOf(key) : null),   // (a change's first train with no expected time: its lateness on the map)
   showStation: (sig) => { const st = stations.get(sig); if (!st) return; map.unfollow(); map.goTo(stations.shownAt(st), Math.max(12, map.camera().z)); },
   redrawHome: () => { start.redraw(); chips.draw(); },
   // A saved trip on the map: all its stations in view with their names, only its next train(s) lit while on the map.
@@ -434,13 +431,44 @@ shop = createShopWindow({ map, enabled: () => settings.shopWindow,
   disruptions: () => (live && disruptions.loaded ? disruptions.list.filter(d => !isWork(d)).map(d => ({ id: d.id, header: d.header, place: disruptions.placeOf(d) })) : []),
   follow: followOnly, unfollow: () => map.unfollow() });
 // A shared link: today's run of that number once the trains are in (on the map: there; otherwise as a starred train).
-if (sharedAt) {
-  (async () => {
-    await map.shown;
-    const t0 = Date.now();
-    while (!trains.count && Date.now() - t0 < 15000) await new Promise(r => setTimeout(r, 300));
-    await new Promise(r => setTimeout(r, 1200));
-    trainPages.pickFavourite(sharedAt);
-  })();
+// (settle: the start's short wait after the first trains; a link in a page already running needs none)
+async function openShared(number, settle) {
+  await map.shown;
+  const t0 = Date.now();
+  if (!trains.count) settle = true;
+  while (!trains.count && Date.now() - t0 < 15000) await new Promise(r => setTimeout(r, 300));
+  if (settle) await new Promise(r => setTimeout(r, 1200));
+  trainPages.pickFavourite(number);
 }
+if (sharedAt) openShared(sharedAt, true);
+// A train link opened in a tab where the page is already open (pasted into the address, or followed there): only the
+// address changed and nothing happened, the link was read once at the start (v1 review r5-6 B, 2026-12-05). The same
+// as at the start: out of the address, the train opened (no run today: the search on its number). Only #train=<number>:
+// the other keys (#view, #debug, #replay) are read at the start as before, a change of them does nothing.
+// The link made a history entry of its own (the browser's, for the changed address): stepped back off it first, then the
+// train opened. Opened on it, the sheet's back guard (src/stack.js) went on top of that entry: after the card and the
+// pages under it were closed with the browser's back, two more presses did nothing before the page was left (one with
+// nothing open before the link; the code review of 2026-12-05, seen in the test browser). Back on the entry from before
+// the link the address is without #train= again. Should that step not come (nothing to step back to), as before: the
+// link out of the address, the train opened where it is.
+addEventListener('hashchange', () => {
+  const number = sharedNumber();
+  if (!number) return;
+  let done = false;
+  const go = () => {
+    if (done) return;
+    done = true;
+    removeEventListener('popstate', go);
+    if (sharedNumber()) dropShared();
+    openShared(number, false);
+  };
+  addEventListener('popstate', go);
+  setTimeout(go, 700);
+  // (the link's entry stays behind as a forward entry: cleaned of its #train and marked spent, so the browser's Forward
+  // onto it is stepped straight back off by src/stack.js and closes nothing; until 2026-12-05 Forward was taken for a
+  // back press, closed the card and the link opened it again: the night's second review, Max: "fix")
+  dropShared();
+  try { history.replaceState({ spent: 1 }, ''); } catch { /* (a sandboxed frame) */ }
+  history.back();
+});
 if (import.meta.env.DEV) window.__ideas = { myTrains, ride, peek, shop, why: id => trainPages.why(id), stoodFor: id => trainPages.stoodFor(id), favourites };

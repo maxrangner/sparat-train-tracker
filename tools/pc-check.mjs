@@ -8,8 +8,8 @@
 // its own page (Statistik, Sparade, Filter), opened as a person does (a chip, ☰).
 // Not checkable here: the browser's own drag-and-drop of a selection (this test browser makes none), a real mouse.
 // Run: PAGE=http://localhost:5181/ node tools/pc-check.mjs
-import { launch, CARD_HOUR, sleep } from './lib/browser.mjs';
-import { waitForMap, setLevel, openChip, openMenu, toRest, openFromMenu } from './lib/screen.mjs';
+import { launch, CARD_HOUR, sleep, address } from './lib/browser.mjs';
+import { waitForMap, setLevel, openChip, openMenu, toRest, openFromMenu, openTrainByNumber } from './lib/screen.mjs';
 
 let failed = 0;
 const ok = (good, what) => { console.log(`${good ? 'ok  ' : 'FAIL'} ${what}`); if (!good) failed++; };
@@ -452,6 +452,72 @@ try {
     const r2 = await page.evaluate(() => ({ top: window.__stack.top(), menu: !document.getElementById('nav').hidden }));
     ok(r2.top === 'home' && !r2.menu, `Settings from ☰, one click on the map: ${r2.top}, the menu ${r2.menu ? 'open again' : 'gone'} (want Home, gone)`);
   }
+  // 23. The keyboard's focus on a button in the sheet (Statistik's card): arrow down and up leave the map's tilt alone
+  //     (the review before version 1, r3-5: they tilted the map 10° a press instead of scrolling the list); with the
+  //     focus on nothing they tilt it as before. The tilt set to 20° first, so either key would show.
+  await toRest(page); await openChip(page, 'stats'); await sleep(900);
+  await page.evaluate(() => window.__map.jumpTo({ pitch: 20 }));
+  const pitch = () => page.evaluate(() => Math.round(window.__map.getPitch() * 10) / 10);
+  const focused = await page.evaluate(() => {
+    const el = [...document.querySelectorAll('#sheet button, #sheet a[href], #sheet [tabindex]')].find(e => e.offsetParent && !e.disabled && e.getBoundingClientRect().top > 0);
+    el?.focus();
+    return Boolean(el) && document.activeElement === el;
+  });
+  const seen = [];
+  for (const key of ['ArrowDown', 'ArrowUp']) { await page.keyboard.press(key); await sleep(450); seen.push(await pitch()); }
+  ok(focused && seen.every(p => p === 20), `the focus in the sheet, arrow down then up: the map's tilt ${seen.join('°, ')}° (want 20° both; ${focused ? 'a button there has the focus' : 'nothing in the sheet took the focus'})`);
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('ArrowUp'); await sleep(450);
+  const free = await pitch();
+  ok(free === 30, `the focus on nothing, arrow up: the map's tilt ${free}° (want 30°: the arrows still tilt)`);
+  await page.evaluate(() => window.__map.jumpTo({ pitch: 0 }));
+  // 23b. Arrow left and right still turn the map with the focus in the sheet (the night's second review, 2026-12-05,
+  //      after 0dc2107: all four arrow keys were left alone there, but left and right scroll nothing, and after a click
+  //      on a card's Follow button the focus stays on it, so the followed train's view no longer turned). A train's card
+  //      (531), its Follow button clicked until it follows with the focus on the button: arrow right turns the map 15°,
+  //      arrow left back; arrow up leaves the tilt; then the focus on nothing: arrow right turns it 15° as well.
+  await toRest(page); await openTrainByNumber(page, 531); await sleep(2500);
+  const fol = () => page.evaluate(() => ({ on: Boolean(window.__followFocus?.()), inSheet: Boolean(document.activeElement?.closest('#sheet')), what: document.activeElement?.className ?? '' }));
+  let st = await fol();
+  for (let i = 0; i < 2 && !(st.on && st.inSheet); i++) { await page.click('#sheet .sh-follow'); await sleep(1500); st = await fol(); }
+  const bearing = () => page.evaluate(() => Math.round(window.__map.getBearing() * 10) / 10);
+  const turned = (a, b) => Math.round((((b - a + 540) % 360) - 180) * 10) / 10;
+  const b0 = await bearing(), p0 = await pitch();
+  await page.keyboard.press('ArrowRight'); await sleep(450);
+  const b1 = await bearing();
+  await page.keyboard.press('ArrowLeft'); await sleep(450);
+  const b2 = await bearing();
+  await page.keyboard.press('ArrowUp'); await sleep(450);
+  const p1 = await pitch();
+  ok(st.on && st.inSheet && turned(b0, b1) === 15 && turned(b1, b2) === -15 && p1 === p0,
+    `a train followed, the focus on its card's Follow button (${st.on ? 'following' : 'NOT following'}, the focus ${st.inSheet ? `in the sheet, on "${st.what}"` : 'not in the sheet'}): arrow right turned the map ${turned(b0, b1)}°, arrow left ${turned(b1, b2)}° (want 15°, -15°); arrow up: the tilt ${p0}° → ${p1}° (want the same)`);
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('ArrowRight'); await sleep(450);
+  const b3 = await bearing();
+  ok(turned(b2, b3) === 15, `the focus on nothing, arrow right: the map turned ${turned(b2, b3)}° (want 15°, as with the focus in the sheet)`);
+  await page.evaluate(() => window.__map.jumpTo({ bearing: 0 }));
+  await toRest(page);
+  // 24. A width between 599 and 600 px (a browser's page zoom gives such widths; the code review of 2026-11-28): the
+  //     phone's look, by the stylesheet and by the program alike. The stylesheet's phone rules said max-width: 599px
+  //     beside the computer's min-width: 600px, so at 599.5 px neither held. The page in a frame 599.5 px wide, the
+  //     frame zoomed to twice the size (1199 of the screen's pixels: the half px is real; a frame at plain size is
+  //     snapped to 600). Asked there: is the width between 599.4 and 599.6;
+  //     does a phone-only rule hold (src/css/map.css: .sheet-high #status goes, opacity 0); what the program asks
+  //     (src/layout.js WIDE, min-width: 600px).
+  const frac = await browser.newPage();
+  await frac.setViewport({ width: 1400, height: 1000, deviceScaleFactor: 1 });
+  await frac.setContent(`<body style="margin:0"><iframe src="${address({ replay: CARD_HOUR, lang: 'en' })}" style="zoom:2;width:599.5px;height:480px;border:0"></iframe>`);
+  const inner = frac.frames().find(f => f !== frac.mainFrame());
+  for (let t0 = Date.now(); Date.now() - t0 < 30000 && !(await inner.evaluate(() => Boolean(window.__stack?.top())).catch(() => false));) await sleep(200);
+  await sleep(1500);
+  const before = await inner.evaluate(() => getComputedStyle(document.getElementById('status')).opacity);
+  await inner.evaluate(() => document.documentElement.classList.add('sheet-high'));
+  await sleep(700);
+  const half = await inner.evaluate(() => ({ between: matchMedia('(min-width: 599.4px) and (max-width: 599.6px)').matches, width: document.documentElement.getBoundingClientRect().width,
+    status: getComputedStyle(document.getElementById('status')).opacity, wide: matchMedia('(min-width: 600px)').matches, old: matchMedia('(max-width: 599px)').matches }));
+  await frac.close();
+  if (!half.between) console.log(`note a width between 599 and 600 px: this browser gave ${half.width} px, not 599.5; not checked`);
+  else ok(before === '1' && half.status === '0' && !half.wide, `at ${half.width} px wide: the stylesheet's phone rule ${half.status === '0' ? 'holds' : 'does not hold'} (the live mark's opacity ${before} -> ${half.status} with the sheet high, want 1 -> 0), the program says ${half.wide ? 'a computer' : 'a phone'} (want a phone); the old rule (max-width: 599px) ${half.old ? 'holds' : 'does not hold'} there`);
 } finally {
   await browser.close();
 }

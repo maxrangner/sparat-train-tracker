@@ -90,6 +90,7 @@ import { isWide, onWideChange, isNative, sheetGeometry } from './layout.js';
 import { icon } from './icons.js';
 import { esc } from './html.js';
 import { t } from './i18n.js';
+import { cleanAddress } from './settings.js';
 
 const MAX_PAGES = 12;          // pages over Home at most (the oldest go)
 // The sheet's sizes are src/css/tokens.css's (:root --grab-h, --head-h ...), read in measure() into geo (src/layout.js
@@ -211,7 +212,10 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   // px over another ("statistics seems to have three different heights it can snap to").
   function fullOf(pg, half) {
     const f = fullOfPage(pg, half);
-    return isRoot(pg) && f - half < 60 ? half : f;
+    // (not when full is the screen's full: a page as tall as the screen or taller scrolls inside it, and a phone's page
+    // is always the screen's full tall, so a full taken as a half up to 60 px lower left the page's end under the edge
+    // for good, "More ⌄" on: Max's phone, 2026-12-05, "Statistics can never reach the bottom")
+    return isRoot(pg) && f < fullMax && f - half < 60 ? half : f;
   }
   function fullOfPage(pg, half) {
     const own = pg?.def.full?.();
@@ -339,7 +343,9 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
         else if (idx === 1) { H[1] = heightsOf(pg)[1]; if (!keepsLow(pg)) H[0] = H[1]; }
         return;
       case 'content': {
-        if (idx !== 2 || drag) return;
+        if (drag) return;
+        // (below full the page's content changing can bring "more below" or take it away: the arrow follows, 2026-12-05)
+        if (idx !== 2) { syncNext(); return; }
         const f = fullOf(pg, H[1]);
         if (f > H[2] + 2) { H[2] = f; place(H[2]); pad(); }
         return;
@@ -428,6 +434,9 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     waiters = [];
     w.forEach(fn => fn(target));
     if (was) for (const fn of settledFns) fn(target);
+    // (the handle's arrow for the height reached: until 2026-12-05 it was worked out only as a glide began, on a scroll
+    // and on the tick, so after a glide it could point the old way for up to a second, longer while busy)
+    if (was && !drag) syncNext();
   }
   sheet.addEventListener('transitionend', (e) => { if (e.target === sheet && (e.propertyName === 'transform' || e.propertyName === 'height') && !drag) settled(); });
   // The fade at the bottom edge: the page has more below what is shown (not at low: the head and a line).
@@ -555,8 +564,17 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   const PINCH_MS = 400;
   let pinchUntil = 0;
   const pinching = () => performance.now() < pinchUntil;
-  document.addEventListener('touchstart', (e) => { if (e.touches.length >= 2) pinchUntil = Infinity; }, { capture: true, passive: true });
-  for (const type of ['touchend', 'touchcancel']) document.addEventListener(type, (e) => { if (pinchUntil === Infinity && !e.touches.length) pinchUntil = performance.now() + PINCH_MS; }, { capture: true, passive: true });
+  // The pinch ends when the last finger lifts. Each finger's end is listened for on the element it touched as well as
+  // on the document: a finger resting on the card whose part under it was drawn again meanwhile (the tiles are, as
+  // their minutes change) ends on an element that has left the page, and that end never reaches the document; the
+  // pinch then never ended, and the next tap on the map did nothing (the review before version 1, r4-6; the same for
+  // the finger's moves: touchMove below). The same listener twice on one element counts once.
+  const pinchEnd = (e) => { if (pinchUntil === Infinity && !e.touches.length) pinchUntil = performance.now() + PINCH_MS; };
+  document.addEventListener('touchstart', (e) => {
+    if (e.touches.length >= 2) pinchUntil = Infinity;
+    for (const type of ['touchend', 'touchcancel']) e.target?.addEventListener?.(type, pinchEnd, { passive: true });
+  }, { capture: true, passive: true });
+  for (const type of ['touchend', 'touchcancel']) document.addEventListener(type, pinchEnd, { capture: true, passive: true });
   function dragEnd() {
     const d = drag;
     drag = null; touching = false;
@@ -668,6 +686,17 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   // second), and a touch whose element left the page no longer reaches the sheet, so the pull stopped where it was and
   // the sheet stayed there (2026-11-23, screens-check).
   let tch = null;
+  // A box that scrolls by itself inside the page, between the touched element and the page, and is not at its top (a
+  // station's messages .board-msg-list, the card's "to …" chooser .cd-list, from 600 px wide the stops' own box,
+  // src/own-list.js): a pull down there is that box's scroll back up, not the sheet's. The page itself is at its top
+  // then, so the pull moved the sheet and such a list could be scrolled down but never back up (the review before
+  // version 1, r4-3).
+  function innerScrolled(from, page) {
+    for (let el = from; el && el !== page && el !== sheet; el = el.parentElement) {
+      if (el.scrollTop > 0 && el.scrollHeight > el.clientHeight && /auto|scroll/.test(getComputedStyle(el).overflowY)) return true;
+    }
+    return false;
+  }
   function touchMove(e) {
     if (!tch || e.sheetSeen) return;
     e.sheetSeen = true;   // (heard on the element and again on the sheet)
@@ -707,7 +736,7 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   }, true);
   sheet.addEventListener('touchstart', (e) => {
     tch = !frozen && idx === 2 && e.touches.length === 1 && !e.target.closest(HEAD) && !(e.target.closest('input, textarea') && e.target === document.activeElement)
-      ? { x: e.touches[0].clientX, y: e.touches[0].clientY, top: (scroller()?.scrollTop ?? 0) <= 0, on: false, target: e.target, held: false, dx: 0, dy: 0 } : null;
+      ? { x: e.touches[0].clientX, y: e.touches[0].clientY, top: (scroller()?.scrollTop ?? 0) <= 0 && !innerScrolled(e.target, scroller()), on: false, target: e.target, held: false, dx: 0, dy: 0 } : null;
     touching = true;
     e.target.addEventListener('touchmove', touchMove, { passive: false });
     e.target.addEventListener('touchend', touchEnd);
@@ -729,7 +758,11 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   sheet.addEventListener('click', (e) => {
     // (a drag's own click: the first one only)
     if (performance.now() < eatUntil) { eatUntil = 0; e.preventDefault(); e.stopPropagation(); return; }
-    if (performance.now() < eatGrabUntil && e.target.closest('.sh-grab, #sheet-grip')) { eatGrabUntil = 0; e.preventDefault(); e.stopPropagation(); return; }
+    // (the handle is also a page's head, its plain parts: a tap on a card's number at half lowered the card, then this
+    // same click, landing on the page now at low, raised it again (the "page at low" rule below): the card jumped down
+    // and back. isGrab is the handle tap's own rule, so only that click is eaten; a row's or a button's still works.
+    // Max: "Fix", 2026-12-05; found by sheet-check step 4, there since 0863b28)
+    if (performance.now() < eatGrabUntil && isGrab(e.target)) { eatGrabUntil = 0; e.preventDefault(); e.stopPropagation(); return; }
     // (Rewind's bar in a computer's sheet: its buttons work, the menu closes; its × did nothing with the menu open: Max,
     // 2026-11-28, "When rewind is activated and menu is open, the x to close rewind doesnt work")
     if (frozen && e.target.closest('#day')) { dismissFrozen?.({ now: true }); return; }
@@ -1114,7 +1147,11 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     const glides = el?.getAnimations?.({ subtree: true }).filter(a => a.playState === 'running' && Number.isFinite(a.effect?.getComputedTiming().endTime)) ?? [];
     const was = glides.map(a => a.currentTime);
     for (const a of glides) a.currentTime = a.effect.getComputedTiming().endTime - 0.01;
-    try { return measure(); } finally { glides.forEach((a, i) => { a.currentTime = was[i]; }); }
+    // (put back only on a glide still under way: one that measure() itself ended (a page's look for full, atFull, hides a
+    // part whose fade was running) became a paused animation once its time was set, holding the part half faded for
+    // good: a train card's trip line stayed invisible after the card was raised from its smallest; Max's phone,
+    // 2026-12-05, "can be stuck in a dimmed mode")
+    try { return measure(); } finally { glides.forEach((a, i) => { if (a.playState !== 'idle') a.currentTime = was[i]; }); }
   }
   // Take a page off the stack wherever it is (its train is gone, its × was pressed).
   function close(key) {
@@ -1251,9 +1288,20 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
     if (stack.length > 1 || idx > 0 || srch || held()) { try { history.pushState({ sparat: 1 }, ''); guarded = true; guardLen = history.length; } catch { /* (a sandboxed frame) */ } }
   }
   addEventListener('popstate', (e) => {
-    if (NATIVE || !guarded) return;
+    // (the entry landed on may still have a setting in its address that the menu has changed since: taken out, so a
+    // reload does not bring the old value back; TODO 68, src/settings.js cleanAddress. It keeps the entry's state and
+    // the history's length, which the lines below read.)
+    cleanAddress();
+    if (NATIVE) return;
+    // (Forward onto a pasted link's spent entry (src/main.js): straight back to ours, nothing closed; 2026-12-05)
+    if (e.state?.spent) { history.back(); return; }
+    // (back on an entry of ours from a link's or an address's entry above it: armed again while there is something to
+    // step back from, so the next back closes a page and is not a dead press; nothing is closed now. Until 2026-12-05
+    // landing here disarmed the guard: a pasted #train link to a card already open left one dead back press)
+    if (e.state?.sparat) { guarded = stack.length > 1 || idx > 0 || srch || held(); guardLen = history.length; return; }
+    if (!guarded) return;
     guarded = false;
-    if (e.state?.sparat || history.length !== guardLen) return;   // (not a step back off our entry)
+    if (history.length !== guardLen) return;   // (not a step back off our entry)
     if ((onBack ?? back)()) guard();
     else history.back();   // (nothing left to step back from, the pages closed in the app meanwhile: the user meant to leave)
   });

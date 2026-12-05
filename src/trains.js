@@ -70,6 +70,15 @@ const MAX_PACE = 250 / 3.6;          // m/s: the fastest a train is moved by its
 const STOOD_M = 30, STOOD_MS = 60000; // positions this close over this long before a silence: it stood still
 const PASSING_MAX_M = 80000;         // a reported passing is used when its station is this close ahead on the tracks...
 const PASSING_QUIET_MS = 60 * 1000;  // ...and the train's GPS had been quiet this long (passing times are whole minutes)
+// A report further than this, straight, from the train's last one gets no search for the way between them (append):
+// it is taken in over a straight line, as when no way is found. Such a report comes after a long gap in the data (the
+// phone back from another app after an hour, the files back after a break), for every train still on its trip at
+// once, and the search had no limit but 3 times that distance: Stockholm C to Norrköping (135 km) looked through
+// everything within 405 km of track, to Göteborg within 1190 km (the review before version 1, r2-3). The way is hardly
+// used there: back from the background the train is put straight at its new place (step, resume). Up to this distance
+// nothing is changed. In the 15 recordings the replays use (830,877 pairs of a train's consecutive reports, 2026-12-05)
+// no pair is this far apart: the furthest is 53.2 km.
+const ROUTE_FAR_M = 80000;
 const GPS_OVER_PASSING_MS = 120 * 1000;   // a position replaces passings used up to this long before it
 export const STAND_SPEED = 0.5;      // m/s: slower than this counts as standing (also on the stats page)
 
@@ -433,13 +442,14 @@ export function createTrains(options = {}) {
     if (last) {
       const straight = metres(last, e);
       if (!given && e.snap && last.snap && straight > 0.01) {
-        e.route = NET.route(last.snap, e.snap, 3 * straight + 500);
+        // (not for a report further than ROUTE_FAR_M from the last one: taken in as when no way is found, below)
+        if (straight <= ROUTE_FAR_M) e.route = NET.route(last.snap, e.snap, 3 * straight + 500);
         // No way under the trains' turn rule (60°): the track data often has a sharp corner where trains really run
         // straight through (Sandared, Nässjö C, Göteborg C, Norrköping C: 8 of 26 wrong branches in seven recordings,
         // docs/movement-findings-1121.md G1; about 0.6 % of all report pairs). Before drawing a straight chord, a way
         // with turns up to SHARP_TURN_DEG, at most a little longer than the straight distance (not a reversal round a
         // yard).
-        if (!e.route) { e.route = NET.route(last.snap, e.snap, 1.2 * straight + 200, 0, SHARP_TURN_DEG); if (e.route) counts.routedSharp++; }
+        if (!e.route && straight <= ROUTE_FAR_M) { e.route = NET.route(last.snap, e.snap, 1.2 * straight + 200, 0, SHARP_TURN_DEG); if (e.route) counts.routedSharp++; }
         counts[e.route ? 'routed' : 'unrouted']++;
       }
       e.s = last.s + (e.route ? e.route.cum[e.route.cum.length - 1] : straight);

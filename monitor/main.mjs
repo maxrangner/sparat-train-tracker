@@ -10,11 +10,13 @@
 //
 // What it keeps, in the service's own folder (STATE_DIRECTORY, or DAY_DIR): a row a minute for 25 hours in rows.jsonl
 // and the mail rules' memory in state.json (since 2026-11-23: an update or a restart kept nothing, and the next summary
-// covered only the hours since), and one line per day in days.jsonl. Nothing else is written.
+// covered only the hours since), one line per day in days.jsonl, and the mails still waiting to be sent in
+// mail-queue.json (since 2026-12-05; monitor/mail.mjs). Nothing else is written.
 import { createServer, get as httpGet } from 'node:http';
 import { readFileSync, existsSync, appendFileSync, mkdirSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRules, dayNumbers, isOffline } from './rules.mjs';
+import { readNewest } from './site-read.mjs';
 import { swedishParts } from '../src/clock.js';
 import { createMailer } from './mail.mjs';
 
@@ -83,7 +85,8 @@ const startT = Date.now();
 const testOffline = () => offlineSpans.some(([a, b]) => Date.now() - startT >= a && Date.now() - startT < b);
 
 const rules = createRules({ summaryAt, context: () => summaryContext() });
-const mailer = createMailer(cfg, log, { offline: testOffline, version: versionText });
+// (the waiting mails are kept in mail-queue.json beside the rows and the state, so a restart loses none: monitor/mail.mjs)
+const mailer = createMailer(cfg, log, { offline: testOffline, version: versionText, file: join(DAY_DIR, 'mail-queue.json') });
 
 // ---------- watching the fetcher (every 15 s) ----------
 let cur = null;               // the newest status from the fetcher
@@ -101,16 +104,24 @@ function cleanStatus(s) {
     feeds: { positions: feed(F.positions), passings: feed(F.passings), lastRecordAt: num(F.lastRecordAt), newestReport: num(F.newestReport) },
     state: Object.fromEntries(Object.entries(obj(s.state)).filter(([k]) => /^[a-zA-Z]{1,20}$/.test(k)).map(([k, v]) => [k, num(v)])),
     load: pick(obj(s.load), ['asks', 'streams', 'since', 'askBytes', 'refused', 'failed', 'streamBytes']),
-    upload: U && { ...pick(U, ['ok', 'failed', 'removed', 'reconnects', 'lastOkAt', 'lastMs', 'swept', 'bytes', 'lastErrorAt', 'waiting']),
-      connected: U.connected === true, lastError: text(U.lastError), refused: text(U.refused) },
+    upload: U && { ...pick(U, ['ok', 'failed', 'removed', 'reconnects', 'lastOkAt', 'lastMs', 'swept', 'bytes', 'lastErrorAt', 'waiting', 'writesRefusedSince']),
+      connected: U.connected === true, lastError: text(U.lastError), refused: text(U.refused),
+      writesRefused: text(U.writesRefused) },   // one.com refusing every write: its answer (fetcher/upload.mjs; 2026-12-05, v1 review r7-9)
     sizes: Object.fromEntries(Object.entries(obj(s.sizes)).filter(([k]) => /^[a-z-]{1,20}$/.test(k))
       .map(([k, v]) => [k, { name: /^[a-z0-9.-]{1,60}$/.test(obj(v).name ?? '') ? v.name : null, bytes: num(obj(v).bytes), gz: num(obj(v).gz) }])),
     cpu: pick(obj(s.cpu), ['user', 'system']),
     viewers: cleanViewers(s.viewers),
+    // Rewind: the last day's quarters and how many of them have no history file (fetcher/history.mjs status;
+    // 2026-12-05, v1 review r7-10: a restart longer than a quarter leaves a hole in the day; the daily mail says it)
+    history: pick(obj(s.history), ['quarters', 'missing']),
+    // The timetable (fetcher/timetable.mjs stats): goodAgo, s since it was last known good. Until 2026-12-05 this part
+    // of the status was dropped here, so a timetable stuck while positions still came was mailed by nothing (v1
+    // review, Codex's point 3).
+    taps: pick(obj(s.taps), ['rows', 'changes', 'lastChangeAgo', 'goodAgo', 'messagesAgo']),
     // the kinds whose newest file is late (fetcher/files.mjs lateKinds; until 2026-11-28 left out here, so the
     // "data stopped updating" mail never went: the code review of 2026-11-28, finding 1)
     late: (Array.isArray(s.late) ? s.late : []).slice(0, 40).filter(k => /^[a-z0-9-]{1,20}$/.test(obj(k).kind ?? ''))
-      .map(k => ({ kind: k.kind, age: num(k.age) ?? 0, every: num(k.every) ?? 0 })),
+      .map(k => ({ kind: k.kind, age: num(k.age) ?? 0, every: num(k.every) ?? 0, ...(k.never === true ? { never: true } : {}) })),   // (never: none made since the fetcher started; 2026-12-05)
   };
 }
 // The viewer count (fetcher/viewers.mjs; 2026-11-23): days and hours, numbers only.
@@ -119,7 +130,8 @@ function cleanViewers(v) {
   const list = (a, n) => (Array.isArray(a) ? a.slice(-n) : []);
   return {
     at: num(v.at), error: text(v.error),
-    days: list(v.days, 10).filter(d => /^\d{4}-\d\d-\d\d$/.test(obj(d).day ?? '')).map(d => ({ day: d.day, ...pick(d, ['people', 'app', 'site', 'peak', 'peakAt']) })),
+    days: list(v.days, 10).filter(d => /^\d{4}-\d\d-\d\d$/.test(obj(d).day ?? '')).map(d => ({ day: d.day, ...pick(d, ['people', 'app', 'site', 'peak', 'peakAt']),
+      ...(obj(d).atLeast === true ? { atLeast: true } : {}) })),   // (a day not counted to its end: the id limit or a full file, fetcher/viewers.mjs; 2026-12-05)
     hours: list(v.hours, 30).map(h => pick(obj(h), ['t', 'people', 'peak'])).filter(h => h.t !== null),
   };
 }
@@ -134,26 +146,13 @@ async function poll() {
 }
 
 // ---------- reading the newest file on one.com, as a viewer (once a minute) ----------
-const LIVE_MS = 5000;
+// The read itself: monitor/site-read.mjs (shared with the self-check since 2026-12-05). The file is read, not only asked
+// for; bad: why what came is not the live file of that name, mailed by its own rule (monitor/rules.mjs).
 async function readOne() {
   if (!DATA_URL) return { status: 'off', age: null };
   if (testOffline()) return { status: 'error', age: null };
-  const now = Date.now();
-  let status = 404, clockOff = null;
-  // The Linux PC's clock against one.com's (the answer's Date header, whole seconds): the files are named by this
-  // clock, and every viewer's page sets its own by them (TODO 62, 2026-11-22: nothing checked it).
-  const clockOf = (res) => { const d = Date.parse(res.headers.get('date') ?? ''); if (clockOff === null && Number.isFinite(d)) clockOff = Math.round((Date.now() - (d + 500)) / 1000); };
-  for (let back = 1; back <= 4; back++) {   // the newest finished 5-s file, then older ones (as the page will)
-    const slot = Math.floor(now / LIVE_MS) - back;
-    try {
-      const res = await fetch(`${DATA_URL}live-${slot}.json`, { method: 'HEAD', signal: AbortSignal.timeout(10000), headers: { 'Accept-Encoding': 'gzip' }, redirect: 'error' });
-      status = res.status;
-      clockOf(res);
-      if (res.status === 200) return { status: 200, age: Math.round((now - slot * LIVE_MS) / 1000), clockOff };
-      if (res.status !== 404) return { status: res.status, age: null, clockOff };
-    } catch { return { status: 'error', age: null, clockOff }; }
-  }
-  return { status, age: null, clockOff };
+  const { why, ...one } = await readNewest(DATA_URL);   // (why: an error's short name, for the self-check only)
+  return one;
 }
 
 // ---------- the minute row ----------
@@ -184,9 +183,12 @@ async function minuteRow() {
     uploads: Boolean(U), upOk: diff(U?.ok, BU.ok), upFailed: diff(U?.failed, BU.failed), reconnects: diff(U?.reconnects, BU.reconnects),
     bytesOut: diff(U?.bytes, BU.bytes), upAgo: U?.lastOkAt ? Math.round((fresh.now - U.lastOkAt) / 1000) : null,
     upError: U?.lastError ?? null, upErrorAt: U?.lastErrorAt ?? null,
-    late: (fresh?.late ?? []).filter(k => typeof k?.kind === 'string').map(k => ({ kind: k.kind, age: Number(k.age) || 0, every: Number(k.every) || 0 })),
+    writesRefused: U?.writesRefused ?? null, writesRefusedSince: U?.writesRefusedSince ?? null,
+    late: (fresh?.late ?? []).filter(k => typeof k?.kind === 'string').map(k => ({ kind: k.kind, age: Number(k.age) || 0, every: Number(k.every) || 0, ...(k.never === true ? { never: true } : {}) })),
     reportAge: fresh?.feeds.newestReport ? Math.max(0, Math.round((fresh.now - fresh.feeds.newestReport) / 1000)) : null,
     trains: fresh?.state.trains ?? null,
+    historyMissing: fresh?.history.missing ?? null, historyQuarters: fresh?.history.quarters ?? null,
+    tapsAgo: fresh?.taps.goodAgo ?? null,
     one,
     sizes: fresh ? Object.fromEntries(Object.entries(fresh.sizes ?? {}).map(([k, s]) => [k, s.gz])) : {},
     memMB: fresh?.memoryMB ?? null, cpuPct: elapsed > 0 ? Math.round(1000 * cpuMs / elapsed) / 10 : null,
@@ -207,7 +209,7 @@ function writeDay(dayRows, partial = false) {
     mkdirSync(DAY_DIR, { recursive: true });
     const v = cur?.viewers?.days?.find(d => d.day === day) ?? null;
     appendFileSync(join(DAY_DIR, 'days.jsonl'), JSON.stringify({ day, partial: partial || dayRows.length < 1380, ...dayNumbers(dayRows), problems, ver: dayRows.at(-1).ver ?? null,
-      viewers: v && { people: v.people, app: v.app, site: v.site, peak: v.peak } }) + '\n');
+      viewers: v && { people: v.people, app: v.app, site: v.site, peak: v.peak, ...(v.atLeast ? { atLeast: true } : {}) } }) + '\n');
   } catch (e) { log(`day file: ${e.message}`); }
 }
 function readDays() {

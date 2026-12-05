@@ -22,7 +22,7 @@ import { createServer } from 'node:net';
 import { RUSH_HOUR, CARD_HOUR, PAGE, launch } from './lib/browser.mjs';
 import { depsOf, filesIn, stampOf } from './lib/deps.mjs';
 import { capSelf, oneCheckAtATime } from './lib/cpu-cap.mjs';
-import { CHECKS, MARGINS, ALWAYS, FOLLOW_MIN, FOLLOW_ON, FOLLOW_FLIPS } from './check-limits.mjs';
+import { MARGINS, judge, FOLLOW_MIN, FOLLOW_ON, FOLLOW_FLIPS } from './check-limits.mjs';
 
 // The PC stays usable: one check at a time on this PC, the whole run at most 90 % of the CPU at below-normal priority
 // (Max, 2026-11-23; tools/lib/cpu-cap.mjs).
@@ -60,14 +60,18 @@ if (process.argv.includes('--failed') && !RELEASE) {
   if (FAILED_ONLY.includes(PLAIN_RUN)) { console.log('the last run here had a recording or page problem: the plain check runs'); FAILED_ONLY = null; }
 }
 if (FAILED_ONLY) {
-  if (!FAILED_ONLY.length) { console.log(`the last check here passed (${lastRuns[process.cwd()].when}): nothing to rerun`); process.exit(0); }
+  // (said as it is, v1 review r9-8: "the last check here passed" was also said after a --failed rerun, which runs only
+  // what failed, and nothing here looks at what has changed since; exit 0 as before)
+  if (!FAILED_ONLY.length) { console.log(`nothing failed in the last run here (${lastRuns[process.cwd()].when}): nothing to rerun. What has changed since its checks passed is not looked at by --failed: the plain node tools/check.mjs runs that`); process.exit(0); }
   console.log(`rerunning only what failed in the last run here (${lastRuns[process.cwd()].when}): ${FAILED_ONLY.join(', ')}`);
 }
 const unchecked = [];   // names whose tool had nothing to check with (exit 3): not stamped; a release fails them
-const held = [];        // [name, why]: not run this time though their inputs changed (--round, --failed)
-const wanted = (name, beforeMain) => {
-  if (FAILED_ONLY && !FAILED_ONLY.includes(name)) { held.push([name, 'did not fail']); return false; }
-  if (ROUND && beforeMain) { held.push([name, 'before main only']); return false; }
+// [name, why, changed]: not run this time (--round, --failed); changed: a file it reads has changed since it last
+// passed (or it never passed), the others are the ones that run every time (they have no stamp)
+const held = [];
+const wanted = (name, beforeMain, changed = false) => {
+  if (FAILED_ONLY && !FAILED_ONLY.includes(name)) { held.push([name, 'did not fail', changed]); return false; }
+  if (ROUND && beforeMain) { held.push([name, 'before main only', changed]); return false; }
   return true;
 };
 
@@ -106,9 +110,13 @@ const recordings = (MODE === 'all' ? inData.filter(f => statSync(`data/${f}`).si
 // The replay: the train code the replaying tools use (found from their imports), the limits, the accepted numbers,
 // the rail network, the stations and the replayed recordings' contents. Not this file and not the list's other
 // entries (since 2026-11-21: an edit to either started a 7-minute replay for nothing).
+// Also the stopping places (public/stop-places.json: motion-check and route-follow-check read it with readFileSync,
+// so the imports don't find it) and each recording's saved routes (data/routes-<name>.jsonl, read by route-follow-check
+// when it is there): a new stop-places file from tools/stop-places.mjs left the replay "skipped", its numbers (past
+// stop, a must-be-0 rule; the stand without GPS; the line-follow share) not measured again (v1 review r9-6).
 const REPLAY_FILES = [...depsOf('tools/motion-check.mjs', 'tools/path-check.mjs', 'tools/route-follow-check.mjs'),
-  'src/clock.js', 'tools/check-limits.mjs', 'tools/baseline.json', 'public/rail-net.json', 'data/stations.json'];
-const replayExtra = MODE + recordings.flatMap(f => [f, f.replace('positions-', 'timetable-')]).filter(f => existsSync(`data/${f}`))
+  'src/clock.js', 'tools/check-limits.mjs', 'tools/baseline.json', 'public/rail-net.json', 'public/stop-places.json', 'data/stations.json'];
+const replayExtra = MODE + recordings.flatMap(f => [f, f.replace('positions-', 'timetable-'), f.replace('positions-', 'routes-')]).filter(f => existsSync(`data/${f}`))
   .map(f => `${f}:${sums.get(`data/${f}`) ?? createHash('sha256').update(readFileSync(`data/${f}`)).digest('hex')}`).join();
 // The page: all its code, its files, its build settings and libraries, and the recordings the screens replay.
 const replayData = name => ['positions', 'timetable', 'routes'].map(k => `data/${k}-${name}.jsonl`);
@@ -175,7 +183,7 @@ function check(name, files, run, { wait = false, order = 0, alone = false, befor
   const stampNow = () => (files ? stampOf(files, `${name}; ${ENV}${screen ? `; ${SCREEN_ENV}` : ''}`) : null);
   const stamp = stampNow();
   if (!ALL && stamp && stamps[name]?.stamp === stamp && !stamps[name].partial) { skipped.push([name, stamps[name].when]); return null; }
-  if (!wanted(name, beforeMain)) return null;
+  if (!wanted(name, beforeMain, Boolean(stamp) && stamps[name]?.stamp !== stamp)) return null;
   return { name, wait, order: lastTimes[name] ?? order, alone, go: async () => {
     const t = Date.now();
     let ok = false;
@@ -240,7 +248,16 @@ add(check('monitor-check', depsOf('tools/monitor-check.mjs', 'monitor/main.mjs')
 // The viewer count (2026-11-23): the page's sending, the fetcher's counting, count/i.php on the portable PHP (data/php).
 add(check('viewers-check', [...depsOf('tools/viewers-check.mjs'), 'count/i.php', '.env'], plain(['tools/viewers-check.mjs'], { short: true })));
 // My trains: direct trains and changes from two whole-day boards, on the saved day of 17 Nov (offline, ~10 s; 2026-11-22).
-add(check('trips-check', [...depsOf('tools/trips-check.mjs'), 'data/measure/day-2026-11-17.json'], plain(['tools/trips-check.mjs'], { short: true })));
+// It also reads every code file under src/ (no look-behind anywhere: Safari 16.2-16.3 cannot read one), which the
+// imports don't show: named here, so a change in any of them runs it again (2026-12-05).
+add(check('trips-check', [...depsOf('tools/trips-check.mjs'), ...filesIn('src').filter(f => /\.m?js$/.test(f)), 'data/measure/day-2026-11-17.json'],
+  plain(['tools/trips-check.mjs'], { short: true })));
+// What the page keeps in the browser's storage (the settings, the stars, saved trips and pinned changes): stored text
+// of the wrong shape, a newer version's store, two tabs, a full storage, a phone with a wrong date (offline, Node only,
+// 49 cases in seconds; in the check since 2026-12-05). src/settings.js and src/favourites.js are named here: the tool
+// loads them by a path it builds (`../src/${file}`), which the imports don't show; today they are found only by way
+// of src/my-trains.js.
+add(check('store-check', depsOf('tools/store-check.mjs', 'src/settings.js', 'src/favourites.js'), plain(['tools/store-check.mjs'], { short: true })));
 // "You seem to be on 231": a phone riding recorded trains is offered the right one; standing, a car, poor fixes not (~5 s).
 add(check('seem-on-check', [...depsOf('tools/seem-on-check.mjs'), 'data/positions-2026-11-19T22-28-02-750Z.jsonl'], plain(['tools/seem-on-check.mjs'], { short: true })));
 // The shop window's tour: the fastest, a real meeting, when it starts (the rush of 17 Nov; ~20 s; 2026-11-22).
@@ -264,6 +281,32 @@ add(check('history-check', [...depsOf('tools/history-check.mjs'), 'data/position
 // A full round of tap files stays quick (the saved day of 17 Nov; ~5 s; 2026-11-22).
 add(check('tap-round-check', [...depsOf('tools/tap-round-check.mjs'), 'data/measure/day-2026-11-17.json'],
   plain(['tools/tap-round-check.mjs'], { short: true })));
+// Guard tools that nothing started (v1 review r9-9; in the check since 2026-12-05, each run alone first: all passed,
+// 7 s at most). Offline, no browser, each skipped until a file it reads changes.
+// What a page reads back from the fetcher's files is what Trafikverket sent: every train, every passing, nearly every
+// position report, the rows unchanged (the core recordings through fetcher/state.mjs and fetcher/files.mjs; ~7 s).
+const CORE_NAMES = LIST.slots.map(s => s.core).filter(Boolean);   // (as fetcher-check picks them)
+add(check('fetcher-check', [...depsOf('tools/fetcher-check.mjs'), 'tools/recordings.json', ...CORE_NAMES.flatMap(n => [`data/positions-${n}.jsonl`, `data/timetable-${n}.jsonl`])],
+  plain(['tools/fetcher-check.mjs'], { short: true })));
+// The stops taken out of trains' plans (TODO 77), on the recording of 28 Nov (VR 2021 and 2023, Skövde taken out):
+// kept, saved and written to the card file (deleted-check), and the way not known minute by minute as a passenger
+// could have known it (way-check). Seconds. That recording is not in tools/recordings.json: without it way-check
+// checks nothing (not run then) and deleted-check skips its third part, both said here.
+const DETOUR = k => `data/${k}-2026-11-28T08-16-23-004Z.jsonl`;
+add(check('deleted-check', [...depsOf('tools/deleted-check.mjs'), DETOUR('routes')], plain(['tools/deleted-check.mjs'], { short: true })));
+if (existsSync(DETOUR('timetable'))) add(check('way-check', [...depsOf('tools/way-check.mjs'), DETOUR('timetable'), DETOUR('routes')], plain(['tools/way-check.mjs'], { short: true })));
+else console.log(`note way-check not run: ${DETOUR('timetable')} is not here`);
+if (!existsSync(DETOUR('routes'))) console.log(`note deleted-check runs without its third part (the card file of VR 2023): ${DETOUR('routes')} is not here`);
+// The rule texts tools/deploy.mjs puts on the web host (the safety headers, https, the paused page, the count's
+// folders), read with `deploy.mjs rules`: no settings file, no connection (v1 review r8-6; a second).
+add(check('deploy-rules-check', depsOf('tools/deploy-rules-check.mjs'), plain(['tools/deploy-rules-check.mjs'], { short: true })));
+// The route worker gives the same path as the page's own search (TODO 77 c; 50 searches from the first core
+// recording's timetable; ~6 s). src/path-worker.js is named here: src/path-async.js starts it by a URL, which the
+// imports don't show.
+const WORKER_TT = LIST.recordings.filter(x => x.role === 'core' && x.timetable).map(x => `data/timetable-${x.name}.jsonl`).find(f => existsSync(f));   // (as path-worker-check picks it)
+add(check('path-worker-check', [...depsOf('tools/path-worker-check.mjs', 'src/path-worker.js'), 'tools/recordings.json', 'public/rail-net.json', 'public/stop-places.json', 'data/stations.json', ...(WORKER_TT ? [WORKER_TT] : [])],
+  plain(['tools/path-worker-check.mjs'], { short: true })));
+// Not in the check: tools/resume-check.mjs (back from the background) measures and prints, it has no pass or fail.
 
 // The replays: each recording through the train code, its routes (none drawn straight across: tools/path-check.mjs,
 // 0 of 73,368 pieces since 2026-11-14), and the open train's line following the train (tools/route-follow-check.mjs).
@@ -284,10 +327,11 @@ const replayDone = (ok) => {
     console.log('baseline written: tools/baseline.json');
   } else if (!replayFailed && !FAILED_ONLY) saveStamp(replayKey, replayStamp);   // (--failed: only some recordings ran)
 };
-const replayJob = (name, run, order) => { if (!wanted(name)) return null; replayLeft++; return { name, order: lastTimes[name] ?? order, go: async () => { const t = Date.now(); let ok = false; try { ok = await run(); } catch (e) { console.log(`FAIL ${name}: ${e.message}`); } times.push([name, secs(Date.now() - t)]); if (!ok) failures.push(name); replayDone(ok); return ok; } }; };
+const replayJob = (name, run, order) => { if (!wanted(name, false, stamps[replayKey]?.stamp !== replayStamp)) return null; replayLeft++; return { name, order: lastTimes[name] ?? order, go: async () => { const t = Date.now(); let ok = false; try { ok = await run(); } catch (e) { console.log(`FAIL ${name}: ${e.message}`); } times.push([name, secs(Date.now() - t)]); if (!ok) failures.push(name); replayDone(ok); return ok; } }; };
 if (replaySkip) skipped.push([`replay (${recordings.length} ${MODE} recordings, routes, line follows)`, stamps[replayKey].when]);
 else for (const f of recordings) {
   const short = f.slice(10, 29), name = f.slice('positions-'.length, -'.jsonl'.length), mb = statSync(`data/${f}`).size / 1e6;
+  const tt = `data/${f.replace('positions-', 'timetable-')}`;
   add(replayJob(`replay ${short}`, async () => {
     const out = await tool(['tools/motion-check.mjs', `data/${f}`, '--json']);
     let r;
@@ -295,17 +339,16 @@ else for (const f of recordings) {
     r.extraTurnBacks = r.turnBacks - r.truthTurnBacks;
     const b = base.recordings[name];
     // Own baseline: the must-be-0 rules and the track limit, then each number against its own accepted value.
-    const bad = b
-      ? [...CHECKS.filter(([k, ok]) => ALWAYS.has(k) && !ok(r[k])),
-         ...Object.entries(MARGINS).filter(([k, [lim]]) => r[k] !== null && b[k] !== null && b[k] !== undefined && r[k] > lim(b[k]))
-           .map(([k, [lim, what]]) => [k, null, `${what}: ${r[k]}, accepted ${b[k]} (limit ${Number(lim(b[k]).toFixed(2))})`])]
-      : CHECKS.filter(([k, ok]) => !ok(r[k]));
+    // A number that came back empty fails as "no measurement" unless it is one named as allowed to be empty for this
+    // recording (tools/check-limits.mjs judge and MAY_BE_EMPTY; v1 review r9-7: an empty number was skipped here, so a
+    // replay that measured nothing passed).
+    const { bad, refuse } = judge(r, b, existsSync(tt));
     console.log(`${bad.length ? 'FAIL' : 'ok  '} ${f} (${r.minutes} min${r.routes ? `, ${r.routes} routes` : ''}${b ? ', own baseline' : ''}): ` +
       `frozen ${r.frozenPct} %, ${r.stopsPerMin} stops/min, 90 % within ${r.lag90S} s, through stops ${r.dwellThroughPct} %, track 99 % ${r.offTrack99M} m, ` +
       `grey ${r.greyPct} %, turn-backs ${r.turnBacks} (data ${r.truthTurnBacks}, unexplained ${r.unmatchedTurnBacks}), wrong way ${r.wrongWay}, past stop ${r.pastStop}, moved after standing ${r.movedAfterStanding}`);
     for (const [k, , why] of bad) console.log(`     ${why}${b ? '' : `: ${k} = ${r[k]}`}`);
     if (REBASE) {
-      if (CHECKS.filter(([k, ok]) => ALWAYS.has(k) && !ok(r[k])).length) { console.log('     not rebaselined: a must-be-0 rule or the track limit fails'); return false; }
+      if (refuse) { console.log('     not rebaselined: a must-be-0 rule or the track limit fails, or a number came back empty'); return false; }
       const now = Object.fromEntries(Object.keys(MARGINS).map(k => [k, r[k]]));
       console.log(b ? `     baseline: ${Object.keys(MARGINS).filter(k => b[k] !== now[k]).map(k => `${k} ${b[k]} -> ${now[k]}`).join(', ') || 'unchanged'}` : '     baseline: first numbers');
       base.recordings[name] = { ...now, when: new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm' }) };
@@ -313,16 +356,19 @@ else for (const f of recordings) {
     }
     return bad.length === 0;
   }, mb));
-  const tt = `data/${f.replace('positions-', 'timetable-')}`;
   if (existsSync(tt)) add(replayJob(`routes ${short}`, async () => {
     const out = await tool(['tools/path-check.mjs', tt, '--json']);
     try {
       const p = JSON.parse(lastLine(out.out));
-      console.log(`${p.straight ? 'FAIL' : 'ok  '} routes ${short}: ${p.straight} of ${p.pieces} pieces drawn straight (must be 0)`);
-      return !p.straight;
+      // (no piece looked at is no measurement, not "0 of 0, ok": the stations or the timetable's rows not read; r9-7)
+      const none = !(p.pieces > 0) || !Number.isFinite(p.straight);
+      console.log(`${p.straight || none ? 'FAIL' : 'ok  '} routes ${short}: ${p.straight} of ${p.pieces} pieces drawn straight (must be 0)${none ? ': no measurement, no piece of any route was looked at' : ''}`);
+      return !p.straight && !none;
     } catch { console.log(`FAIL routes ${f}: ${out.out.split('\n')[0]}`); return false; }
   }, 5));
-  add(replayJob(`line follows ${short}`, async () => {
+  // (only with its timetable, as "routes": route-follow-check reads it, and a recording with positions only, the
+  // library's 2026-11-11T16-46-20, stopped --library with ENOENT; TODO 58)
+  if (existsSync(tt)) add(replayJob(`line follows ${short}`, async () => {
     const out = await tool(['tools/route-follow-check.mjs', `data/${f}`, '--minutes', String(FOLLOW_MIN), '--json']);
     try {
       const p = JSON.parse(lastLine(out.out));
@@ -335,7 +381,8 @@ else for (const f of recordings) {
 // Max's screenshots of 19 Nov 23:26 (trains beside their painted route): 2576 and 2277 stay on their line in the
 // recording made just after (on main before: 2576 17 m beside it). Seconds.
 const FOLLOW_CASE = 'data/positions-2026-11-19T22-28-02-750Z.jsonl';
-if (existsSync(FOLLOW_CASE)) add(check('case 2576/2277', [...REPLAY_FILES, FOLLOW_CASE], async () => {
+// (its timetable and saved routes in the stamp too: route-follow-check reads them beside the positions; r9-6)
+if (existsSync(FOLLOW_CASE)) add(check('case 2576/2277', [...REPLAY_FILES, ...['positions', 'timetable', 'routes'].map(k => FOLLOW_CASE.replace('positions-', `${k}-`))], async () => {
   const r = await tool(['tools/route-follow-check.mjs', FOLLOW_CASE, '--train', '2576,2277', '--min-on', '99.9', '--max-flips', '0']);
   const line = r.out.split('\n').find(l => l.includes('on its line')) ?? '';
   console.log(`${r.status === 0 ? 'ok  ' : 'FAIL'} case 2576/2277 on their line (19 Nov 23:28):${line.split(':').slice(1).join(':')}`);
@@ -420,6 +467,12 @@ const SCREENS = [
   ['screens', 'tools/ui-check.mjs', 70],                 // start, a tap, groups, search, a setting, models, stats, the card
   ['abroad', 'tools/abroad-check.mjs', 95],              // trains to and from abroad: the card's row and the map's leg
   ['debug', 'tools/debug-check.mjs', 15],                // Settings → Debug hidden until switched on
+  // (two guard tools that nothing started, each run alone first and passed; the review before version 1, r9-9,
+  // 2026-12-05. The third, tools/back-check.mjs (the app's back button), is not here: alone it stopped at its step "the
+  // trains lit after back", "No element found for selector: #sheet .lg-p.t-ontime": it looks for the lateness colours on
+  // Home, and they are on Filter's page (src/home.js); the tool's step is to be repaired first)
+  ['about', 'tools/about-check.mjs', 29],                // About: the bug mail, the Ko-fi link; the map credit shown, clear of the buttons, fading
+  ['view', 'tools/view-check.mjs', 81],                  // #view out of the address, the start at the middle of Sweden; a setting out of the address after back; back after a reload
   ['groups', 'tools/group-check.mjs', 30],               // a tap in a "N trains" group lists the group
   ['dots moving', 'tools/dots-check.mjs', 75],           // a moving map sends its dots as a still one, none late, each within a pixel (2026-12-01)
   ['label side', 'tools/label-side-check.mjs', 40],      // the open train's label keeps its side in the map's move call (2026-12-01)
@@ -502,11 +555,22 @@ if (unchecked.length) console.log(`not checked (the tool had nothing to check wi
 if (held.length) console.log(`not run this time: ${held.map(([n, w]) => `${n} (${w})`).join(', ')}; a plain node tools/check.mjs runs them`);
 const total = failures.length + failed;
 // What failed, for --failed next time (per folder; written by a plain, --round or --failed run, not by a release).
-if (!RELEASE) {
+// A release's run leaves only its partly checked list there (`release`, beside what --failed reads, which stays):
+// tools/release.mjs reads it and shows the list itself before it goes on (TODO 114: it was seen only here, far up in
+// the release's output).
+{
   const now = existsSync(LAST) ? JSON.parse(readFileSync(LAST, 'utf8')) : {};
-  now[process.cwd()] = { failed: failed ? [...failures, PLAIN_RUN] : failures, when: new Date().toLocaleString('sv-SE', { timeZone: 'Europe/Stockholm' }).slice(0, 16) };
-  writeFileSync(`${LAST}.tmp`, JSON.stringify(now, null, 1));
-  renameSync(`${LAST}.tmp`, LAST);
+  if (RELEASE) now[process.cwd()] = { ...now[process.cwd()], release: { at: new Date().toISOString(), partial } };
+  else now[process.cwd()] = { failed: failed ? [...failures, PLAIN_RUN] : failures, when: new Date().toLocaleString('sv-SE', { timeZone: 'Europe/Stockholm' }).slice(0, 16) };
+  // (the temporary file named per run, as the stamps': two working folders share data/, TODO 56)
+  writeFileSync(`${LAST}.${process.pid}.tmp`, JSON.stringify(now, null, 1));
+  renameSync(`${LAST}.${process.pid}.tmp`, LAST);
 }
-console.log(total ? `check FAILED: ${[...failures, ...(failed ? [`${failed} recording or page problem(s) above`] : [])].join(', ')} (${secs(Date.now() - T0)} s)` : `check ok (${secs(Date.now() - T0)} s)`);
+// (the last line says what it stands for, v1 review r9-8: after --failed it was a plain "check ok" while every other
+// check whose files the fix had changed was held back, one line up; the branch was then merged as checked. The exit
+// code stays 0: --failed reruns only what failed, the plain check before main runs the rest)
+const heldChanged = held.filter(([, , changed]) => changed).length;
+console.log(total ? `check FAILED: ${[...failures, ...(failed ? [`${failed} recording or page problem(s) above`] : [])].join(', ')} (${secs(Date.now() - T0)} s)`
+  : held.length ? `check ok ONLY for what ran (${secs(Date.now() - T0)} s): ${held.length} check(s) were not run${heldChanged ? `, ${heldChanged} of them read files changed since they last passed` : ''}: they wait for the plain node tools/check.mjs`
+  : `check ok (${secs(Date.now() - T0)} s)`);
 process.exit(total ? 1 : 0);

@@ -142,14 +142,24 @@ try {
     const n = await page.evaluate(() => document.querySelectorAll('#search-results .arrive').length);
     check(n >= 3, `6: search rows arrive (${n} arriving)`);
   });
-  await sleep(800);
-  // (only rows shown before count: the replay runs on, and a train that came onto the map meanwhile is a new row)
-  const shownBefore = await page.evaluate(() => [...document.querySelectorAll('#search-results [data-go]')].map(e => e.dataset.go));
-  await page.evaluate(() => document.getElementById('search').dispatchEvent(new Event('input')));
-  await sleep(60);
-  const againRows = await page.evaluate(() => [...document.querySelectorAll('#search-results .arrive')].map(e => e.dataset.go ?? e.textContent.trim().slice(0, 30)));
-  const again = againRows.filter(k => shownBefore.includes(k)).length;
-  check(again === 0, `6: the same results again move nothing (${again} arriving${again ? `: ${againRows.slice(0, 3).join(', ')}` : ''}${againRows.length > again ? `; ${againRows.length - again} new since` : ''})`);
+  // (the first search's rows waited out, not a fixed 800 ms: a row is marked .arrive until its animation ends,
+  // src/motion.js arrive, and on a busy PC that was later than 800 ms: rows of the first run counted as arriving again,
+  // 2026-11-21 and 2026-12-02, TODO 57. A mark that never leaves is a fault of its own, said as such.)
+  const arriving = () => page.evaluate(() => [...document.querySelectorAll('#search-results .arrive')].map(e => e.dataset.go ?? e.textContent.trim().slice(0, 30)));
+  const settled = await until(page, () => !document.querySelector('#search-results .arrive'), 10000);
+  if (!settled) check(false, `6: the first search's rows are still marked as arriving after 10 s (${(await arriving()).length} rows): the same results again not judged`);
+  else {
+    // (only rows shown before count: the replay runs on, and a train that came onto the map meanwhile is a new row)
+    const shownBefore = await page.evaluate(() => [...document.querySelectorAll('#search-results [data-go]')].map(e => e.dataset.go));
+    // (read in the same step as the search is made again, the page marks its rows in that very step, src/menu.js; and
+    // 60 ms later as before: the first read can't come too late on a busy PC, when a row arriving again would be done)
+    const atOnce = await page.evaluate(() => { document.getElementById('search').dispatchEvent(new Event('input'));
+      return [...document.querySelectorAll('#search-results .arrive')].map(e => e.dataset.go ?? e.textContent.trim().slice(0, 30)); });
+    await sleep(60);
+    const againRows = [...new Set([...atOnce, ...await arriving()])];
+    const again = againRows.filter(k => shownBefore.includes(k)).length;
+    check(again === 0, `6: the same results again move nothing (${again} arriving${again ? `: ${againRows.filter(k => shownBefore.includes(k)).slice(0, 3).join(', ')}` : ''}${againRows.length > again ? `; ${againRows.length - again} new since` : ''})`);
+  }
   await toRest(page);
 
   // ---- a card: no roll as it opens; the lateness rolls and pulses; the timeline's rows arrive ----

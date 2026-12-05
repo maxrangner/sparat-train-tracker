@@ -2,12 +2,14 @@
 // train's own reports, 40 m of noise) is offered that train within a few minutes; a phone standing beside the track,
 // or riding in a car beside it at another speed, is offered nothing; poor fixes are skipped. Offline, seconds.
 // Run: node tools/seem-on-check.mjs [recording]
+import { fileURLToPath } from 'node:url';
 import { createSeemOn, MATCH_MS } from '../src/seem-on.js';
 import { readPositions } from './lib/records.mjs';
 
 let failed = 0;
 const ok = (good, what) => { console.log(`${good ? 'ok  ' : 'FAIL'} ${what}`); if (!good) failed++; };
-const file = process.argv[2] ?? new URL('../data/positions-2026-11-19T22-28-02-750Z.jsonl', import.meta.url).pathname.replace(/^\/(\w:)/, '$1');
+// (fileURLToPath, not the URL's pathname: percent-encoded in a folder with a space or å, ä, ö; v1 review r9-10)
+const file = process.argv[2] ?? fileURLToPath(new URL('../data/positions-2026-11-19T22-28-02-750Z.jsonl', import.meta.url));
 const recs = readPositions(file).map(r => ({ ...r, number: r.id.split('/')[0] }));
 // Each train's reports in time order.
 const byTrain = new Map();

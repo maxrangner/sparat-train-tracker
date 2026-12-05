@@ -37,7 +37,9 @@ export function createAbout({ map, panel, trains, lateness, mode, debugAsked, ke
       `${t('bugDevice')}: ${navigator.userAgent}`].join('\r\n');
     return `mailto:${bugAddress()}?subject=${encodeURIComponent(t('bugSubject', v))}&body=${encodeURIComponent(body)}`;
   }
-  window.__bugMail = bugMail;   // (tools: the mail a tap would open)
+  // (tools: the mail a tap would open; only on the developer's page, as the other tool hooks: it was set in every
+  // build, v1 review r8-9)
+  if (import.meta.env.DEV) window.__bugMail = bugMail;
   document.getElementById('bug-button').onclick = () => { window.location.href = bugMail(); };
   el.querySelector('.about-soon').hidden = true;
   document.getElementById('bug-address').textContent = bugAddress();

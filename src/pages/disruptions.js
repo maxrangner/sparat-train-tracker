@@ -1,6 +1,6 @@
 // The disruptions' pages (live only; the data: src/disruptions.js): the list (the start's chip Störningar, a root page:
 // src/start-chips.js; the problems, then the rail work folded
-// under "Rail work (n)", ending soonest first; open or folded remembered on this device) and one disruption (its words;
+// under "Rail work (n)", ending soonest first; shut each time the list is opened: Max, 2026-12-05, "Should always start collapsed"; it was remembered on the device since 2026-11-18) and one disruption (its words;
 // opened, the map shows all of its stretches).
 //
 // createDisruptionPages({ disruptions, stationName, map, stack, now }) -> { list(), one(id), open(id), onData() };
@@ -11,13 +11,11 @@ import { icon } from '../icons.js';
 import { t } from '../i18n.js';
 import { arrive } from '../motion.js';
 
-const WORKS_KEY = 'railWorksOpen';
 const STATION_ZOOM = 9;   // a disruption at one station: the map flies there
 
 export function createDisruptionPages(ctx) {
   const { disruptions, stationName, map, now } = ctx;
   let worksOpen = false;
-  try { worksOpen = localStorage.getItem(WORKS_KEY) === 'true'; } catch { /* folded */ }
 
   function list() {
     let el = null, seen = new Set();
@@ -39,7 +37,6 @@ export function createDisruptionPages(ctx) {
       const fold = el.querySelector('.dis-fold'), box = el.querySelector('.dis-works');
       if (fold) fold.onclick = () => {
         worksOpen = !worksOpen;
-        try { localStorage.setItem(WORKS_KEY, String(worksOpen)); } catch { /* not kept */ }
         fold.setAttribute('aria-expanded', String(worksOpen));
         box.classList.toggle('open', worksOpen);
         box.inert = !worksOpen;
@@ -50,7 +47,7 @@ export function createDisruptionPages(ctx) {
         else ctx.stack.unreveal();
       };
     }
-    return { name: () => t('disruptions'), kind: 'dislist', mount(page) { el = page; }, show(page, { dir }) { if (dir > 0) seen = new Set(); draw(); }, redraw: () => draw() };
+    return { name: () => t('disruptions'), kind: 'dislist', mount(page) { el = page; }, show(page, { dir }) { if (dir > 0) { seen = new Set(); worksOpen = false; } draw(); }, redraw: () => draw() };
   }
   function one(id) {
     if (!disruptions.byId(id)) return null;

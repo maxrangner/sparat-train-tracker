@@ -2,7 +2,7 @@
 // streams (positions, passings), asks the slower lists itself (planned routes, disruptions, stats, stations) once for
 // everyone, keeps it all in memory, and every 5 s makes a small file for the pages (fetcher/files.mjs). The files go to
 // one.com (--upload, fetcher/upload.mjs) and/or are handed out on this computer (--serve). Nothing is written to disk
-// but the stops taken out of trains' plans, with --state-dir (below).
+// but, with --state-dir (below), the stops taken out of trains' plans and the quarter of the day being gathered.
 // It uses the page's own Trafikverket code (src/trafikverket.js, src/trains-source.js), so both ask the same things.
 //
 // Run (Node 22 or newer, Windows or Linux):
@@ -19,14 +19,15 @@ import { setKey, followPassings, fetchPlannedRoutes, fetchDisruptions, fetchCanc
 import { followPositions } from '../src/trains-source.js';
 import { swedishDay, swedishMidnight } from '../src/clock.js';
 import { createState } from './state.mjs';
-import { createShelf, buildLive, buildPassings, buildPlanned, buildArrivals, buildHistory, buildDaySum, lateKinds, LIVE_MS } from './files.mjs';
+import { createShelf, buildLive, buildPassings, buildPlanned, buildArrivals, lateKinds, LIVE_MS } from './files.mjs';
+import { createHistory, KEPT_NAME } from './history.mjs';
 import { serve, serveStatus } from './serve.mjs';
 import { startReplay } from './replay.mjs';
 import { createTimetable } from './timetable.mjs';
 import { createDeleted } from './deleted.mjs';
 import { askRoutes as askRoutesOnce, MAX_BACK_MS } from './ask-routes.mjs';
 import { createTapRound } from './tap-round.mjs';
-import { FORMAT, HISTORY_MS, HISTORY_EVERY_MS, historySlot, historyUntil, historyCounts } from '../src/live-file.js';
+import { FORMAT } from '../src/live-file.js';
 
 globalThis.EventSource ??= NodeEventSource;
 const MIN = 60000;
@@ -104,9 +105,14 @@ const sizes = () => Object.fromEntries(Object.entries(shelf.names()).map(([kind,
   const f = shelf.get(name);
   return [kind, { name, bytes: f?.json.length ?? 0, gz: f?.gz.length ?? 0 }];
 }));
+// The kinds this fetcher makes (as the timers below make them: those asked of Trafikverket only with a key, the tap
+// files' only with a timetable), so one never made since the start is told as late too (fetcher/files.mjs lateKinds).
+const makes = () => ['passings', 'passings-add', 'planned', 'planned-add', 'daysum',
+  ...(KEY ? ['disruptions', 'stats', 'arrivals', 'arrivals-add', 'stations'] : []), ...(timetable ? ['taps-add', 'taps-index', 'messages'] : [])];
 const status = () => ({ now: Date.now(), up: Math.round(process.uptime()), pid: process.pid, startedAt, feeds, state: state.sizes(),
-  load: { ...load, streamBytes: NodeEventSource.bytes }, files: shelf.names(), late: lateKinds(shelf.names(), Date.now()), sizes: sizes(), upload: uploader?.stats() ?? null,
-  memoryMB: Math.round(process.memoryUsage().rss / 1e6), cpu: process.cpuUsage(), taps: timetable?.stats() ?? null, viewers: viewers?.status() ?? null });
+  load: { ...load, streamBytes: NodeEventSource.bytes }, files: shelf.names(), late: lateKinds(shelf.names(), Date.now(), { since: startedAt, expect: makes() }), sizes: sizes(), upload: uploader?.stats() ?? null,
+  memoryMB: Math.round(process.memoryUsage().rss / 1e6), cpu: process.cpuUsage(), taps: timetable?.stats() ?? null, viewers: viewers?.status() ?? null,
+  history: dayHistory.status(Date.now()) });   // (the last day's quarters without a history file: the monitor's daily mail)
 const server = servePort ? serve(shelf, servePort, status) : null;
 if (server) log(`files on http://localhost:${servePort}/ (status: /status)`);
 // --status 8091: only the status, only on this computer (127.0.0.1), for the monitor (monitor/main.mjs).
@@ -152,31 +158,15 @@ function every(name, ms, first, fn) {
 }
 
 // The day (build plan part 4, 2026-11-22): with the first live file of each minute a sample of every train
-// (fetcher/state.mjs sampleHistory), and when a 15-minute slot has ended its file (history-<slot>.json). A slot this
-// run started in the middle of goes out with what it has; a replay (--replay) makes them the same way.
-let sampledAt = null, historyAt = null;   // the minute last sampled, the slot being gathered
+// (fetcher/state.mjs sampleHistory), and when a 15-minute slot has ended its file (history-<slot>.json) and the day's
+// overview (src/live-file.js daySumOf: every slot's counts for the last day). A slot this run started in the middle of
+// goes out with what it has; a replay (--replay) makes them the same way. All of it in fetcher/history.mjs since
+// 2026-12-05, which also keeps the slot being gathered and the overview's counts in --state-dir (below), so a restart
+// no longer loses them (v1 review r7-10; a replay keeps nothing: its times are not the clock's).
 let endsOf = null;   // a train's trip ends, once the timetable is there (below)
-// The day's overview (src/live-file.js daySumOf): every slot's counts for the last day, sent with each history file.
-const daySums = new Map();
-function historyTick(t) {
-  const minute = Math.floor(t / HISTORY_EVERY_MS);
-  if (minute === sampledAt) return;
-  sampledAt = minute;
-  const slot = historySlot(t);
-  if (historyAt !== null && slot !== historyAt) {
-    const trains = state.takeHistory(historyAt);
-    if (trains.length) {
-      const file = buildHistory(historyAt, trains);
-      shelf.put('history', historyAt * HISTORY_MS, file);
-      daySums.set(historyAt, historyCounts(file.trains));
-    }
-    // (the overview with every slot's end, also one without trains: it says the history goes on; lateKinds watches it)
-    for (const s of daySums.keys()) if (historyUntil(s * HISTORY_MS) < t) daySums.delete(s);
-    shelf.put('daysum', t, buildDaySum(t, daySums));
-  }
-  historyAt = slot;
-  state.sampleHistory(t, endsOf);
-}
+const stateDir = arg('--state-dir');
+const dayHistory = createHistory({ state, shelf, log, endsOf: id => endsOf?.(id) ?? null, file: stateDir && !replayName ? `${stateDir}/${KEPT_NAME}` : null });
+const historyTick = t => dayHistory.tick(t);
 
 // The live file, at the start of every 5-s slot.
 // One round that throws must not stop the live files for good (until 2026-11-24 the next round was set only at the
@@ -261,10 +251,9 @@ if (KEY) every('arrivals', 5 * MIN, 6000, async () => {
 // its recording's timetable (seeded, nothing asked; since 2026-11-19, TODO 37: the format check on this computer then
 // sees the tap files of the code about to be released; no station messages).
 let tapRound = null;
-// --state-dir <folder>: the one thing written to disk, the stops taken out of trains' plans (fetcher/deleted.mjs,
-// TODO 77; Max 2026-11-28: "Ja, på disk"), so a restart keeps those older than Trafikverket's 25 hours. The Linux
-// service: /var/lib/sparat (StateDirectory). Without it: memory only.
-const stateDir = arg('--state-dir');
+// --state-dir <folder> (read above, for the day's history): what is written to disk. Here the stops taken out of
+// trains' plans (fetcher/deleted.mjs, TODO 77; Max 2026-11-28: "Ja, på disk"), so a restart keeps those older than
+// Trafikverket's 25 hours. The Linux service: /var/lib/sparat (StateDirectory). Without it: memory only.
 const timetable = replayName
   ? createTimetable({ log, seed: { days: replayDays ?? [], rows: replayTimetable ?? [] } })
   : KEY ? createTimetable({ log, onLoaded: () => tapRound?.loaded(), deleted: createDeleted({ log, file: stateDir ? `${stateDir}/deleted.json` : null }) }) : null;

@@ -27,7 +27,7 @@ async function show() {
   L.push('');
   L.push(`${mark(f?.up ?? false)}Fetcher        ${f?.up ? `running since ${new Date(f.startedAt).toLocaleString('sv-SE', { timeZone: 'Europe/Stockholm' })}` : 'NOT RUNNING'}; ${sum('restarts')} restart(s) today`);
   const one = r.one ?? { status: 'off' };
-  const oneLine = () => L.push(`${mark(one.status === 'off' ? null : one.status === 200 && one.age <= 60)}one.com file   ${one.status === 'off' ? 'not watched (MONITOR_DATA_URL)' : one.age !== null ? `${ago(one.age)} old` : one.status === 404 ? 'none recent' : one.status === 'error' ? 'no answer' : `answer ${one.status}`}`);
+  const oneLine = () => L.push(`${mark(one.status === 'off' ? null : one.status === 200 && one.age <= 60 && !one.bad)}one.com file   ${one.status === 'off' ? 'not watched (MONITOR_DATA_URL)' : one.bad ? 'cannot be read (found, but not the map\'s data)' : one.age !== null ? `${ago(one.age)} old` : one.status === 404 ? 'none recent' : one.status === 'error' ? 'no answer' : `answer ${one.status}`}`);
   if (f?.up) {
     L.push(`${mark(f.feeds.positions.mode === 'stream' && f.feeds.passings.mode === 'stream')}Streams        positions ${f.feeds.positions.mode}, passings ${f.feeds.passings.mode}`);
     L.push(`${mark(r.reportAge === undefined ? null : r.reportAge !== null && r.reportAge <= 600)}Train reports  newest ${ago(r.reportAge)} old; ${r.trains ?? '-'} trains`);

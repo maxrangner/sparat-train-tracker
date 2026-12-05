@@ -215,10 +215,14 @@ try {
       // a tap on the head (the card's top line, its number: no bar since 2026-11-23; the gap before its buttons can be
       // a few px, a finger there lands on Share): half → low
       const gap = await page.evaluate(() => { const r = document.querySelector('#panel .panel-title strong').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+      // (the height when the tap's own click comes is said too: "height 1" alone did not tell a tap that did nothing from
+      // one that lowered the card and whose click raised it again before a frame was drawn, 2026-12-05)
+      await page.evaluate(() => { window.__tapClick = null; document.addEventListener('click', (e) => { window.__tapClick = { level: window.__stack.level, on: e.target.tagName }; }, { capture: true, once: true }); });
       await page.touchscreen.tap(gap.x, gap.y);
       await sleep(600);
-      c = await sheet();
-      if (c.level !== 0) fails.push(`4 a tap on the card's top line (its number) at half: height ${c.level}, wanted 0`);
+      c = await settle();
+      const click = await page.evaluate(() => window.__tapClick);
+      if (c.level !== 0) fails.push(`4 a tap on the card's top line (its number) at half: height ${c.level}, wanted 0 (${click ? `when the tap's click came, on ${click.on}, the height was ${click.level}` : 'no click came'})`);
       // a pull down of 110 px from the head at full, held still: lowered (it came back up to full, the nearest height)
       await setLevel(page, 2);
       await settle();
@@ -304,6 +308,86 @@ try {
     for (const [k, h] of Object.entries(heights)) {
       if (h.level !== 2 || (!h.scrolls && h.room > 60)) fails.push(`5 ${k} opened at level ${h.level} (want 2, full), ${h.scrolls ? 'scrolling' : `${h.room} px under its content`}`);
       else notes.push(`5 ${k} opens at full, ${h.scrolls ? 'scrolling (taller than the screen)' : `${h.room} px under its content (the bar's room included)`}; its chip row pulls it up and down`);
+    }
+    // Statistics scrolled to its end, on phones of several heights (Max's phone, 2026-12-05: "Statistics can never reach
+    // the bottom": a full within 60 px of the page's half was taken as its half, so the sheet stopped short of the
+    // screen's full while the page, as tall as the screen, scrolled under it: its end stayed under the edge, "More ⌄"
+    // for ever): its last part ends above the sheet's shown edge, and no "more below".
+    for (const height of [851, 760, 700, 640, 560]) {
+      await page.setViewport({ ...PHONE, height });
+      await sleep(600);
+      await toRest(page);
+      await openChip(page, 'stats');
+      await sleep(1500);
+      const e = await page.evaluate(async () => {
+        const pg = document.querySelector('#sheet .pg:last-child');
+        pg.scrollTop = pg.scrollHeight;
+        await new Promise(r => setTimeout(r, 900));
+        let last = 0; for (const c of pg.querySelectorAll('*')) if (c.offsetHeight && !c.closest('[data-spacer]')) last = Math.max(last, c.getBoundingClientRect().bottom);
+        const sheet = document.getElementById('sheet'), shown = Math.min(innerHeight, sheet.getBoundingClientRect().top + window.__stack.heights[window.__stack.level]);
+        return { level: window.__stack.level, h: window.__stack.heights.map(Math.round), last: Math.round(last), shown: Math.round(shown), more: sheet.classList.contains('more-below') };
+      });
+      if (e.more || e.last > e.shown + 1) fails.push(`5 statistics at ${PHONE.width}×${height}, scrolled to its end: its last part ends at ${e.last} px, the sheet shows to ${e.shown}${e.more ? ', "more below" still on' : ''} (level ${e.level}, heights ${e.h.join('/')})`);
+      else notes.push(`5 statistics at ${PHONE.width}×${height} scrolled to its end: all of it shown (to ${e.last} px of ${e.shown}, level ${e.level})`);
+    }
+    await page.setViewport(PHONE);
+    await sleep(600);
+    await toRest(page);
+  }
+
+  // ---- 6. A list that scrolls by itself inside the card at full (the card's "to …" chooser on a long route): scrolled
+  // down, a finger pulled down inside it scrolls the list back up and the sheet stays; at the list's top the same pull
+  // moves the sheet, as anywhere on the page (the review before version 1, r4-3: the page itself being at its top, the
+  // pull moved the sheet, so such a list could be scrolled down but never back up) ----
+  {
+    const numbers = await page.evaluate(() => [...new Set(window.__trains.reports().map(x => String(x?.number ?? '')).filter(Boolean))].slice(0, 20));
+    let room = 0, tried = 0;
+    for (const number of numbers) {
+      await toRest(page);
+      if (!(await openTrainByNumber(page, number))) continue;
+      if (!(await until(page, () => Boolean(document.querySelector('#panel button.cd-stop')), 2500))) continue;
+      tried++;
+      await setLevel(page, 2);
+      await settle();
+      await page.evaluate(() => document.querySelector('#panel button.cd-stop')?.click());
+      await until(page, () => Boolean(document.querySelector('#panel .cd-list')) && !document.querySelector('#panel .cd-pick.opening'), 2000);
+      await settle();
+      room = await page.evaluate(() => { const l = document.querySelector('#panel .cd-list'); return l ? l.scrollHeight - l.clientHeight : 0; });
+      if (room >= 150) break;
+    }
+    if (room < 150) fails.push(`6 setup: no train whose "to …" chooser scrolls by 150 px (${tried} cards tried, the last one's by ${room} px)`);
+    else {
+      // (the finger: 120 px down inside the list, held still, lifted; what the list and the sheet did)
+      const pull = async (toEnd) => {
+        const at = await page.evaluate((toEnd) => {
+          const l = document.querySelector('#panel .cd-list'), pg = l.closest('.pg');
+          pg.scrollTop = 0; l.scrollTop = toEnd ? l.scrollHeight : 0;
+          const r = l.getBoundingClientRect();
+          return { x: r.left + r.width / 2, y: r.top + 30, list: l.scrollTop, page: pg.scrollTop, shown: r.top >= 0 && r.top + 160 <= Math.min(innerHeight, r.bottom) };
+        }, toEnd);
+        await sleep(300);
+        const a = await sheet(), ts = page.touchscreen;
+        await ts.touchStart(at.x, at.y);
+        for (let i = 1; i <= 8; i++) { await ts.touchMove(at.x, at.y + i * 15); await sleep(16); }
+        await sleep(150);
+        const held = await sheet();
+        await ts.touchEnd();
+        const b = await settle();
+        const list = await page.evaluate(() => document.querySelector('#panel .cd-list')?.scrollTop ?? null);
+        return { at, a, held, b, list };
+      };
+      const p = await pull(true);
+      const said = `the list from ${Math.round(p.at.list)} to ${p.list === null ? 'gone' : Math.round(p.list)} px, the sheet ${p.a.h} px, ${p.held.h} under the finger, ${p.b.h} after (height ${p.b.level})`;
+      if (!p.at.shown || p.at.page > 0) fails.push(`6 setup: the chooser's list is not on screen with the page at its top (page at ${p.at.page} px)`);
+      else if (p.b.key !== p.a.key || p.b.level !== 2 || Math.abs(p.held.h - p.a.h) > 3 || Math.abs(p.b.h - p.a.h) > 3 || p.list === null || p.list > p.at.list - 40)
+        fails.push(`6 the chooser scrolled down, a finger pulled 120 px down in it (want the list scrolled up, the sheet still): ${said}`);
+      else notes.push(`6 the chooser scrolled down, a finger pulled 120 px down in it: ${said}`);
+      // (a guard: at the list's top the pull is the sheet's, as before)
+      if (p.b.level === 2 && p.list !== null) {
+        const q = await pull(false);
+        if (q.held.h > q.a.h - 40) fails.push(`6 the chooser at its top, a finger pulled 120 px down in it: the sheet ${q.a.h} px, ${q.held.h} under the finger (want it pulled down)`);
+        else notes.push(`6 the chooser at its top, the same pull: the sheet from ${q.a.h} to ${q.held.h} px under the finger`);
+      }
     }
     await toRest(page);
   }

@@ -139,6 +139,31 @@ let maskFailed = false;
 const maskReady = fetch(MASK_URL).then(r => r.json())
   .then((g) => { swedenShape = g.features.find(f => f.properties.kind === 'sweden')?.geometry ?? null; })
   .catch((e) => { maskFailed = true; console.warn(`only Sweden: ${e.message} (run node tools/sweden-mask.mjs)`); });
+// Is a place in Sweden: inside its shape (swedenShape, its waters too) or within NEAR_SWEDEN_M of its outline (the
+// shape is about 1 km rough: Haparanda, Strömstad and the like lie that close to the border)? The shape not there (not
+// loaded yet, or its file failed): Sweden's box. For My location (below).
+const NEAR_SWEDEN_M = 3000;
+function inSweden(lon, lat) {
+  if (!swedenShape) return lon >= SWEDEN_BOUNDS[0][0] && lon <= SWEDEN_BOUNDS[1][0] && lat >= SWEDEN_BOUNDS[0][1] && lat <= SWEDEN_BOUNDS[1][1];
+  const polys = swedenShape.type === 'Polygon' ? [swedenShape.coordinates] : swedenShape.coordinates;
+  const inRing = (ring) => {
+    let inside = false;
+    for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+      const [xi, yi] = ring[i], [xj, yj] = ring[j];
+      if ((yi > lat) !== (yj > lat) && lon < (xj - xi) * (lat - yi) / (yj - yi) + xi) inside = !inside;
+    }
+    return inside;
+  };
+  if (polys.some(rings => inRing(rings[0]) && !rings.slice(1).some(inRing))) return true;
+  // (near its outline: metres on a flat map round the place, the nearest point of each piece of the outline)
+  const kx = 111195 * Math.cos(lat * Math.PI / 180), ky = 111195;
+  for (const rings of polys) for (const ring of rings) for (let i = 1; i < ring.length; i++) {
+    const ax = (ring[i - 1][0] - lon) * kx, ay = (ring[i - 1][1] - lat) * ky, bx = (ring[i][0] - lon) * kx, by = (ring[i][1] - lat) * ky;
+    const dx = bx - ax, dy = by - ay, len = dx * dx + dy * dy, f = len ? Math.max(0, Math.min(1, -(ax * dx + ay * dy) / len)) : 0;
+    if (Math.hypot(ax + dx * f, ay + dy * f) <= NEAR_SWEDEN_M) return true;
+  }
+  return false;
+}
 // The start screen (index.html) stays until the first view shows only Sweden, or at most this long.
 const FIRST_VIEW_MAX_MS = 8000;
 
@@ -244,7 +269,11 @@ const readView = text => {
 // Where the map opens (Max, 2026-11-18: the view is no longer shown in the address): a link's #view=..., else all of
 // Sweden zoomed out. The last place is not remembered any more (Max, 2026-11-18: "change it back ... It should start
 // with Sweden zoomed out like before"); a place an older version saved is forgotten.
-// The #view is then taken out of the address, the rest (#replay=... and the like) kept.
+// The #view is then taken out of the address, the rest (#replay=... and the like) kept, and the history entry's own
+// state: on the sheet's entry it is the back guard's mark ({ sparat: 1 }, src/stack.js adopt), which was written over
+// with null here as in src/settings.js cleanAddress, so after this reload the sheet did not know its entry and pushed
+// one more (2026-12-05; a link's address put into the tab with the page open, a page of the sheet opened, a reload:
+// tools/view-check.mjs).
 const VIEW_STORE = 'view';   // (the key the older version used)
 const startView = () => {
   const now = new URLSearchParams(location.hash.slice(1));
@@ -252,7 +281,7 @@ const startView = () => {
   if (now.has('view')) {
     now.delete('view');
     const rest = now.toString().replace(/%2F/g, '/');
-    history.replaceState(null, '', `${location.pathname}${location.search}${rest ? `#${rest}` : ''}`);
+    history.replaceState(history.state, '', `${location.pathname}${location.search}${rest ? `#${rest}` : ''}`);
   }
   try { localStorage.removeItem(VIEW_STORE); } catch { /* storage blocked: nothing kept anyway */ }
   return linked ?? { center: [16.5, 62.5], zoom: 4.3 };   // the middle of Sweden
@@ -498,21 +527,59 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   note.className = 'map-note card';
   note.hidden = true;
   map.getContainer().appendChild(note);
+  // My location's own notes sit beside its button, where the eye is after the tap (Max, 2026-12-05: "notification popup
+  // should be by the button. Now its possible to miss since it s just randomly on the top of the page"): a second note
+  // in the buttons' corner, so it moves with them when the sheet does. Other notes (Rewind's) stay at the top.
+  const geoNote = document.createElement('div');
+  geoNote.className = 'map-note card at-button';
+  geoNote.hidden = true;
+  geoBox?.parentElement?.appendChild(geoNote);
   let noteTimer = null;
-  function showNote(text) {
-    note.textContent = text;
-    note.hidden = false;
+  function showNote(text, atButton = false) {
+    const el = atButton && geoBox?.parentElement ? geoNote : note;
+    (el === note ? geoNote : note).hidden = true;
+    if (el === geoNote) {
+      // (its middle at the button's middle, its right edge 10 px left of the button)
+      geoNote.style.top = `${geoBox.offsetTop + geoBox.offsetHeight / 2}px`;
+      geoNote.style.right = `${geoBox.parentElement.clientWidth - geoBox.offsetLeft + 10}px`;
+    }
+    el.textContent = text;
+    el.hidden = false;
     clearTimeout(noteTimer);
-    noteTimer = setTimeout(() => { note.hidden = true; }, 5000);
+    noteTimer = setTimeout(() => { el.hidden = true; }, 5000);
   }
   // Not on a secure address: the button greyed (round 4: a plain grey icon, not MapLibre's red slash), a tap explains.
   if (!window.isSecureContext) map.getContainer().classList.add('geo-off');
-  geoBox?.addEventListener('pointerdown', () => { if (!window.isSecureContext) showNote(t('noLocation')); }, true);
-  geolocate.on('error', () => { if (!window.isSecureContext) showNote(t('noLocation')); relabelControls(); here = null; });
+  // Location refused for this page, or switched off for it in the browser (the browser's answer 1, "permission denied"):
+  // a note says so (the review before version 1, r3-3; Max, 2026-12-05). The control switches its button off then, for
+  // as long as the page is open: a tap on the dead button says it again, and its name is that sentence, not "Show my
+  // location".
+  let geoRefused = false;
+  // (.geo-refused: the tap reaches the box, as .geo-off's does, src/css/map.css; the look is the control's own)
+  const refused = () => { geoRefused = true; map.getContainer().classList.add('geo-refused'); relabelControls(); };
+  geoBox?.addEventListener('pointerdown', () => { if (!window.isSecureContext) showNote(t('noLocation'), true); else if (geoRefused) showNote(t('locationOff'), true); }, true);
+  geolocate.on('error', (e) => {
+    if (!window.isSecureContext) showNote(t('noLocation'), true);
+    else if (e?.code === 1) { refused(); showNote(t('locationOff'), true); }
+    relabelControls(); here = null;
+  });
+  // (refused before the page opened: the control asks the browser as it starts and switches its button off without a
+  // word; asked here the same way, so the first tap says why)
+  if (window.isSecureContext) navigator.permissions?.query({ name: 'geolocation' }).then((p) => { if (p.state === 'denied') refused(); }).catch(() => {});
+  // Outside Sweden: a note, and the map stays where it is (r3-3; Max, 2026-12-05). The map flew there: everything
+  // outside Sweden is painted as the sea, so the screen was one flat colour with a blue dot, and a phone has no quick way
+  // back (case A: Helsinki, Copenhagen); a place outside the map's limits (MAX_BOUNDS; case B: New York) did nothing and
+  // said nothing: the control tells of it with 'outofmaxbounds' instead. The control moves the camera itself before it
+  // tells of the place ('geolocate' comes after its flight has begun, or with reduced motion after the jump is made;
+  // maplibre-gl 6.16.0 geolocate_control.ts _onSuccess), so its own camera step is the one held back.
+  const flyToPlace = geolocate._updateCamera;
+  if (typeof flyToPlace === 'function') geolocate._updateCamera = (position) => { if (inSweden(position.coords.longitude, position.coords.latitude)) flyToPlace(position); };
+  geolocate.on('outofmaxbounds', () => showNote(t('outsideSweden'), true));
   // Where this phone is while My location is on (Home's "Near you", src/home.js): never stored or sent.
   let here = null;
   const locationListeners = [];
   geolocate.on('geolocate', (e) => {
+    if (!inSweden(e.coords.longitude, e.coords.latitude)) showNote(t('outsideSweden'), true);
     here = { lon: e.coords.longitude, lat: e.coords.latitude, at: Date.now() };
     for (const fn of locationListeners) fn({ ...here, accuracy: e.coords.accuracy ?? 0 });
   });
@@ -520,7 +587,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   function relabelControls() {
     const b = geoBox?.querySelector('button');
     if (!b) return;
-    const text = window.isSecureContext ? t('myLocation') : t('noLocation');
+    const text = !window.isSecureContext ? t('noLocation') : geoRefused ? t('locationOff') : t('myLocation');
     b.title = text;
     b.setAttribute('aria-label', text);
   }
@@ -1069,10 +1136,16 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     // Arrow keys (Max, 2026-11-12): up and down always tilt the view; left and right turn it while a train is
     // followed (otherwise they move the map, as the map's own keys do). Not while typing or in Help, Settings or the
     // menu. Caught before the map's own key handling, which would move the map and end the following.
+    // Not with the focus in the sheet either (the review before version 1, r3-5: after a click on a row or a button in
+    // a card, arrow down tilted the map instead of scrolling the list; the cards and lists live in #sheet).
+    // That is for up and down only (the night's second review, 2026-12-05): left and right scroll nothing there, and
+    // after a click on a card's Follow button the focus stays on it, so they no longer turned the followed train's
+    // view. Where a person types, and in Help, Settings and the menu, all four are left alone as before.
     document.addEventListener('keydown', (e) => {
       if (!e.key.startsWith('Arrow') || e.altKey || e.ctrlKey || e.metaKey) return;
       if (e.target?.closest?.('input, textarea, select, #help, #settings-page, #menu, .scale, #day')) return;   // (the scale slider and The day's ribbon use their own)
       const vertical = e.key === 'ArrowUp' || e.key === 'ArrowDown';
+      if (vertical && e.target?.closest?.('#sheet')) return;
       if (!vertical && !following) return;
       e.preventDefault();
       e.stopPropagation();
@@ -1134,8 +1207,12 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     // its own. Kept on its train as it moves (re-read under the mouse every frame while it is there).
     // (the drops are the page's own since 2026-12-02: entering and leaving one is worked out here, as the map's layer
     // events did: the pointer over a drop's tap area)
+    // A real mouse's only (the review before version 1, r3-4: a finger's tap makes the browser send a pretend mouse
+    // move, so a tap on a drop inside an "N trains" label left the drop's hover label on the map, for as long as a
+    // drop was near that point: a finger sends no mouseleave). The same test as the map's .touch class (showPointer).
     let hoverAt = null, overDrop = false;
     map.on('mousemove', (e) => {
+      if (!mouse?.matches) return;
       const f = dotLayer.dotsIn([[e.point.x, e.point.y], [e.point.x, e.point.y]])[0];
       if (f) {
         if (!overDrop) { overDrop = true; map.getCanvas().style.cursor = 'pointer'; }
@@ -1147,6 +1224,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     hoverFollowNow = hoverFollow;
     function hoverFollow() {
       if (!hoverAt || !hoverEl.isConnected) return;
+      if (!mouse?.matches) { hoverAt = null; hoverLabel(null); return; }   // (the mouse unplugged meanwhile)
       const pad = 6, f = dotLayer.dotsIn([[hoverAt.x - pad, hoverAt.y - pad], [hoverAt.x + pad, hoverAt.y + pad]])[0];
       hoverLabel(f ?? null);
     }

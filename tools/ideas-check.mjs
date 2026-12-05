@@ -5,13 +5,17 @@
 // dots with a mouse and a finger, at most one change); a trip's and a change's page: pencil and bin, no star; "Save a trip from here" and the Peek tip on the first board), "Why are we standing?" on 531
 // (Växelfel), Share (the copied-link way: the browser's share sheet taken away), "Add my change" pinned, Peek (a held
 // station, then a plain tap still opens its board), "You seem to be on" (a fake location riding a recorded train:
-// offered, the ride page), a #train=531 link (opens it, leaves the address), the shop window in landscape (starts when
+// offered, the ride page; its next stop by the card's rules, on made-up stops and for a train standing at a station; the
+// GPS watch off 5 minutes after the last tap on My location, held on by the offer and the ride page; an offer ended, and the watch then off, also when no fix comes any more;
+// with the ride page open the offer kept through a time with no fixes, its line not put up over the page), a #train=531 link (opens it, leaves the address;
+// the address changed to a #train= link with the page already open: that train opens too, also after the train style
+// was changed in Settings), the shop window in landscape (starts when
 // idle, a touch ends it, off in Settings).
 // Not checkable here: a real phone's GPS, its share sheet, a charger, the Wake Lock, a real finger's hold.
 // Run: PAGE=http://localhost:5181/ node tools/ideas-check.mjs [--shots <folder>] [--theme light|dark]
-import { mkdirSync, existsSync } from 'node:fs';
+import { mkdirSync, existsSync, readFileSync } from 'node:fs';
 import { launch, CARD_HOUR, sleep, PAGE, PHONE } from './lib/browser.mjs';
-import { waitForMap, until, openTrainByNumber, openStationByName, toRest, setLevel, openChip } from './lib/screen.mjs';
+import { waitForMap, until, openTrainByNumber, openStationByName, toRest, setLevel, openChip, openFromMenu } from './lib/screen.mjs';
 import { readPositions } from './lib/records.mjs';
 
 const arg = name => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : null);
@@ -462,6 +466,18 @@ try {
     await fixAt();
     await page.click('.maplibregl-ctrl-geolocate');
     await until(page, () => Boolean(window.__ideas.ride.watching), 5000);
+    // The GPS watch stops 5 minutes after the last tap on My location (Max, 2026-12-05; v1 review r5-5: one tap kept the
+    // phone's GPS on for the whole visit), the blue dot staying; a new tap starts it again. An offer's line or the ride
+    // page holds it on while it lasts (below), and 5 minutes after. (pretendLastTap: the tap moved 6 minutes back.)
+    const watching = () => page.evaluate(() => Boolean(window.__ideas.ride.watching));
+    const sixMinutesOn = () => page.evaluate(() => window.__ideas.ride.pretendLastTap?.(6 * 60000));
+    await sixMinutesOn();
+    const wentOff = await until(page, () => !window.__ideas.ride.watching, 4000);
+    const dot = await page.evaluate(() => Boolean(document.querySelector('.maplibregl-user-location-dot')));
+    ok(wentOff && dot, `6 minutes after the tap on My location: the GPS watch ${wentOff ? 'off' : 'still on'}, the blue dot ${dot ? 'still on the map' : 'gone'}`);
+    await fixAt();
+    await page.click('.maplibregl-ctrl-geolocate');
+    ok(await until(page, () => Boolean(window.__ideas.ride.watching), 5000), 'a new tap on My location: watching again');
     let offered = false;
     const t0 = Date.now();
     while (Date.now() - t0 < 180000) {
@@ -473,6 +489,9 @@ try {
     ok(offered && seen.offer?.id === rider.id, `riding ${rider.id}: offered after ${Math.round((Date.now() - t0) / 1000)} s, "${seen.text.replace(/\n/g, ' ')}"`);
     await shot(page, '12-seem-on');
     if (offered) {
+      await sixMinutesOn();
+      for (let i = 0; i < 3; i++) { await sleep(1000); await fixAt(); }
+      ok(await watching() && await page.evaluate(() => window.__line.shown === 'seemon'), '6 minutes after the tap, the offer showing: still watching');
       const hit = await page.evaluate(() => { const b = document.querySelector('#line .line-main').getBoundingClientRect(); return document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2)?.outerHTML.slice(0, 80); });
       await page.click('#line .line-main');
       if (await top(page) === 'home') console.log(`     (the tap hit ${hit})`);
@@ -483,10 +502,111 @@ try {
       const ride = await page.evaluate(() => document.querySelector('.ride')?.innerText.replace(/\n/g, ' ') ?? '');
       ok(/next stop/i.test(ride), `the ride page: "${ride}"`);
       await shot(page, '13-ride');
+      await sixMinutesOn();
+      for (let i = 0; i < 3; i++) { await sleep(1000); await fixAt(); }
+      ok(await watching() && await top(page) === `ride:${rider.id}`, '6 minutes after the tap, the ride page open: still watching');
+      // A tunnel while riding (the night's second review, 2026-12-05, after 05ba7a6): with the ride page open and no
+      // fixes for longer than the offer's keep time (2 minutes), the offer was ended, so the first fix after the tunnel
+      // put "You seem to be on …" up again, over the ride page. Here: one last fix with poor accuracy (500 m, as at a
+      // tunnel's mouth: the match is kept on it, src/seem-on.js), then none for 47 s (the drawing delay's 25 s and 15 s
+      // more: no fix places the phone any more), the last match moved 3 minutes back (pretendOfferSeen), then fixes
+      // again for 10 s: the offer is still the ridden train's and its line never shows over the ride page.
+      const mouth = posAt(rider.list, await page.evaluate(() => window.__now()));
+      if (mouth) await page.setGeolocation({ latitude: mouth.lat, longitude: mouth.lon, accuracy: 500 });
+      await sleep(47000);
+      await page.evaluate(() => window.__ideas.ride.pretendOfferSeen?.(3 * 60000));
+      await sleep(3000);
+      const kept = await page.evaluate(() => window.__ideas.ride.offer?.id ?? null);
+      let lineOver = false, fed = 0;
+      for (let i = 0; i < 10 && !lineOver; i++) { if (await fixAt()) fed++; await sleep(1000); lineOver = await page.evaluate(() => window.__line.shown === 'seemon'); }
+      ok(Boolean(mouth) && fed > 0 && kept === rider.id && !lineOver && await top(page) === `ride:${rider.id}`,
+        `the ride page open, no fixes for 3 minutes (a tunnel), then ${fed} fixes again: the offer ${kept === rider.id ? 'kept' : `gone (${kept})`}, its line ${lineOver ? 'put up again over the ride page' : 'not shown'} (want kept, not shown; on top: ${await top(page)})`);
       // × on the offer: not offered again
       await toRest(page);
+      // (the ride page closed: 5 minutes more from then, not off at once)
+      await sleep(1500);
+      const afterClose = await watching();
+      await sixMinutesOn();
+      const offAgain = await until(page, () => !window.__ideas.ride.watching, 4000);
+      ok(afterClose && offAgain, `the ride page closed: still watching (${afterClose}), and off once 5 minutes have passed (${offAgain})`);
     }
+    // The fixes stop while an offer shows (a tunnel, indoors; the code review of 2026-12-05, after 9f9b678): the offer
+    // still ends after its keep time (2 minutes without a matching fix), and the GPS watch goes off 5 minutes after
+    // that. Before, an offer was ended only where a fix had been fed, so with no fixes its line stayed, and with it the
+    // watch, for the whole visit. Here: one tap on My location at a place of its own (Lund C), no fix after it (this
+    // browser's watch tells only of a changed place); an offer put up by the tools' hook (pretendOffer: the recorded
+    // train's good minutes are over by now). The one fix still places the phone for the trains' drawing delay (25 s)
+    // and 15 s more: waited out, 47 s (with a fix still fed, the page ended an offer before this change too). Then,
+    // with no 2-minute wait: the last match moved 3 minutes back (pretendOfferSeen), and after it the tap 6 minutes back.
+    await toRest(page);
+    await page.setGeolocation({ latitude: 55.7068, longitude: 13.187, accuracy: 20 });
+    await page.click('.maplibregl-ctrl-geolocate');
+    const onAgain = await until(page, () => Boolean(window.__ideas.ride.watching), 5000);
+    await page.evaluate(id => window.__ideas.ride.pretendOffer?.(id, id.split('/')[0]), rider.id);
+    await sleep(47000);
+    const stillUp = await page.evaluate(() => window.__line.shown === 'seemon') && await watching();
+    await page.evaluate(() => window.__ideas.ride.pretendOfferSeen?.(3 * 60000));
+    const lineGone = await until(page, () => window.__line.shown !== 'seemon' && !window.__ideas.ride.offer, 8000);
+    const onAfter = await watching();
+    await sixMinutesOn();
+    const offAfter = await until(page, () => !window.__ideas.ride.watching, 4000);
+    ok(onAgain && stillUp && lineGone && onAfter && offAfter, `no more fixes while an offer shows: watching after the tap (${onAgain}); 47 s on its line ${stillUp ? 'there, still watching' : 'gone or not watching'}; ${lineGone ? 'gone' : 'still there'} once its 2 minutes are out (want there, then gone); the GPS watch ${onAfter ? 'on' : 'off'} then, ${offAfter ? 'off' : 'still on'} 5 minutes later (want on, then off)`);
   }
+  // ---- 6b. The ride page's next stop, by the card's rules (v1 review r5-7, 2026-12-05) ----
+  // On made-up rows, the page's own rule (src/ride.js rideNext; train A → B → C, left A 12 min late): on the way to B
+  // the next stop is B; standing at B (arrived, not left) it is C ("Next stop: B" before); 12 min late with no expected
+  // time: the planned time plus 12, marked a guess, the card's "≈" ("0 min" at a time already past before); with an
+  // expected time: that, no mark; on time: the planned time; every stop cancelled: cancelled ("Arrived" before).
+  const made = await page.evaluate(async () => {
+    const { rideNext } = await import('/src/ride.js');
+    if (!rideNext) return { error: 'src/ride.js has no rideNext' };
+    const T = Date.parse('2026-11-17T16:00:00+01:00'), M = 60000;
+    const row = (station, activity, min, more = {}) => ({ station, activity, advertised: true, planned: T + min * M, estimated: null, actual: null, canceled: false, track: '', ...more });
+    const trip = (arrB = {}) => ({ stops: [row('A', 'Avgang', 0, { actual: T + 12 * M }), row('B', 'Ankomst', 10, arrB), row('B', 'Avgang', 12), row('C', 'Ankomst', 30, { track: '4' })] });
+    const every = fn => ({ stops: trip().stops.map(fn) });
+    const say = (x) => (x.state === 'next' ? `${x.station} +${(x.at - T) / M}${x.guess ? ' guess' : ''}${x.track ? ` track ${x.track}` : ''}` : x.state);
+    return { got: [rideNext(trip(), 0), rideNext(trip(), 12), rideNext(trip(), null), rideNext(trip({ estimated: T + 21 * M }), 12), rideNext(trip({ actual: T + 22 * M }), 12),
+      rideNext(every(r => ({ ...r, actual: null, canceled: true })), null), rideNext(every(r => ({ ...r, actual: r.planned })), 0)].map(say).join(' | ') };
+  }).catch(e => ({ error: String(e) }));
+  const madeWant = 'B +10 | B +22 guess | B +22 guess | B +21 | C +42 guess track 4 | cancelled | arrived';
+  ok(made.got === madeWant, `the ride page's rule on made-up stops (on time, 12 late, late by its route, expected time, standing at B, all cancelled, arrived): ${made.got ?? made.error}`);
+  // On the screen: a train of the replay standing at a station now (by the recording's saved routes: an arrival
+  // reported before the replay's clock, the same station's departure at least 20 s after it): its ride page names the
+  // stop after, not the station it stands at. (Only trips of one internal number, on the map now.)
+  const trips = new Map();
+  for (const line of readFileSync(`data/routes-${CARD_HOUR}.jsonl`, 'utf8').split('\n')) {
+    if (!line.includes('"Advertised":true')) continue;
+    const a = JSON.parse(line);
+    if (a.Deleted || !a.AdvertisedTrainIdent || !a.AdvertisedTimeAtLocation || !a.ScheduledDepartureDateTime) continue;
+    const k = `${a.AdvertisedTrainIdent}|${a.ScheduledDepartureDateTime.slice(0, 10)}`;
+    (trips.get(k) ?? trips.set(k, []).get(k)).push(a);
+  }
+  const onMap = new Map(await page.evaluate(() => window.__trains.reports().map(r => [`${r.number}|${r.date}`, r.id])));
+  const standers = () => page.evaluate(() => window.__now()).then((T) => {
+    const out = [];
+    for (const [k, rows] of trips) {
+      if (!onMap.has(k) || new Set(rows.map(a => a.OperationalTrainNumber)).size !== 1) continue;
+      rows.sort((x, y) => Date.parse(x.AdvertisedTimeAtLocation) - Date.parse(y.AdvertisedTimeAtLocation) || (x.ActivityType === 'Ankomst' ? -1 : 1));
+      const i = rows.findLastIndex(a => a.TimeAtLocation && Date.parse(a.TimeAtLocation) <= T), a = rows[i], d = rows[i + 1];
+      if (i < 0 || a.ActivityType !== 'Ankomst' || d?.ActivityType !== 'Avgang' || d.LocationSignature !== a.LocationSignature || d.Canceled) continue;
+      const after = rows.slice(i + 2).find(x => !x.Canceled && x.LocationSignature !== a.LocationSignature);
+      if (after && d.TimeAtLocation && Date.parse(d.TimeAtLocation) - T > 20000) out.push({ id: onMap.get(k), number: a.AdvertisedTrainIdent, at: a.LocationSignature, after: after.LocationSignature, leaves: Date.parse(d.TimeAtLocation) });
+    }
+    return out.sort((x, y) => y.leaves - x.leaves);   // (the one that stands longest first)
+  });
+  let stood = null, tried = 0;
+  for (const s of (await standers()).slice(0, 4)) {
+    tried++;
+    await page.evaluate(id => window.__stack.open(`ride:${id}`), s.id);
+    const up = await until(page, id => window.__stack.top() === `ride:${id}` && Boolean(document.querySelector(`.pg[data-key="ride:${id}"] .ride-next`)), 8000, s.id);
+    if (up) await sleep(1200);   // (the page draws itself each second)
+    const shown = await page.evaluate(id => { const el = document.querySelector(`.pg[data-key="ride:${id}"] .ride-next`); return { sig: el?.dataset.sig ?? null, text: el?.innerText.replace(/\n/g, ' ') ?? '', now: window.__now() }; }, s.id);
+    if (up && shown.now < s.leaves) { stood = { ...s, ...shown }; await shot(page, '13b-ride-standing'); }
+    await toRest(page);
+    if (stood) break;
+  }
+  if (stood) ok(stood.sig === stood.after, `${stood.number} standing at ${stood.at}: the ride page's next stop is ${stood.sig} (want ${stood.after}, the stop after): "${stood.text}"`);
+  else console.log(`     (no train standing at a station long enough now, ${tried} tried: the ride page of a standing train not seen on the screen)`);
   }
   await page.close();
 
@@ -495,6 +615,78 @@ try {
     const p = await waitForMap(browser, { ...hash, train: '531' });
     ok(await until(p, () => String(window.__stack.top()).startsWith('train:531/'), 20000), 'a #train=531 link opens 531');
     ok(!(await p.evaluate(() => /(^|[#&])train=531/.test(location.hash))), `the link leaves the address (now "${await p.evaluate(() => location.hash)}")`);
+    // A link opened in the tab where the page is already open (v1 review r5-6 B, 2026-12-05: only the address changed,
+    // nothing happened): the address changed without a reload, #train=<a running number> → that train's card, the
+    // address left again. Another key changed the same way (#view) opens nothing.
+    await toRest(p);
+    const setHash = (key, value) => p.evaluate((key, value) => { const h = new URLSearchParams(location.hash.slice(1)); h.set(key, value); location.hash = h.toString().replace(/%2F/g, '/'); }, key, value);
+    await setHash('view', '10/55.7/13.2');
+    await sleep(2500);
+    ok(await top(p) === 'home', `the address changed to another #view, no reload: nothing opens (on top: ${await top(p)})`);
+    const other = await p.evaluate(() => { const r = window.__trains.reports().find(x => /^\d{2,5}$/.test(String(x.number)) && String(x.number) !== '531'); return r && { id: r.id, number: String(r.number) }; });
+    await p.evaluate(() => { window.__loadedAt = performance.timeOrigin; });
+    const entry = () => p.evaluate(() => window.navigation?.currentEntry?.index ?? null);   // (where in the tab's history the page is)
+    const entryBefore = await entry();
+    await setHash('train', other.number);
+    const opened = await until(p, n => String(window.__stack.top()).startsWith('train:') && document.querySelector('#panel .panel-title strong')?.textContent === n, 8000, other.number);
+    const after = await p.evaluate(() => ({ hash: location.hash, top: window.__stack.top(), same: window.__loadedAt === performance.timeOrigin }));
+    ok(opened && after.same, `the address changed to #train=${other.number}, no reload: its card opens (on top: ${after.top})`);
+    ok(!/(^|[#&])train=\d/.test(after.hash), `the link leaves the address again (now "${after.hash}")`);
+    // The browser's back after such a link (the code review of 2026-12-05: the link's own history entry stayed under the
+    // sheet's back guard, so after the card was closed one or two back presses did nothing before the page was left):
+    // one press closes the card and the page is on the history entry it was on before the link, the same page still.
+    if (entryBefore === null) console.log('note the browser\'s back after a pasted link: this browser tells no place in its history; not checked');
+    else {
+      await sleep(600);
+      await p.evaluate(() => history.back());
+      await until(p, () => window.__stack.top() === 'home', 4000);
+      await sleep(600);
+      const back1 = await p.evaluate(() => ({ top: window.__stack.top(), same: window.__loadedAt === performance.timeOrigin }));
+      const entryAfter = await entry();
+      ok(back1.top === 'home' && back1.same && entryAfter === entryBefore, `the browser's back after the pasted link: on top ${back1.top} (want home), the history entry ${entryAfter} (want ${entryBefore}, where the page was before the link: no entry of the link's left under it)`);
+    }
+    // A train link after the train style was changed in Settings (the night's second review, 2026-12-05). The style's
+    // name in the address is "train" too (#train=toy), and a setting changed in this visit is taken out of the address
+    // at every step in the tab's history (src/settings.js cleanAddress, since 891a170): the link's #train=<number> was
+    // taken out with it before the page had read it, so nothing opened. Here: #train=toy put in the address, the style
+    // changed in Settings (the address loses train=toy, as before), back to the map, then the address changed to
+    // #train=<a running number>: its card opens.
+    await toRest(p);
+    await setHash('train', 'toy');
+    await sleep(600);
+    await openFromMenu(p, 'settings');
+    const style = await p.evaluate(() => { const b = document.querySelector('#settings .seg[data-key="trainStyle"] button[aria-pressed="false"]'); b?.click(); return b?.dataset.v ?? null; });
+    await sleep(600);
+    const styled = await p.evaluate(v => ({ set: document.querySelector(`#settings .seg[data-key="trainStyle"] button[data-v="${v}"]`)?.getAttribute('aria-pressed') === 'true', hash: location.hash }), style);
+    ok(styled.set && !/(^|[#&])train=/.test(styled.hash), `the train style changed in Settings (to ${style}: ${styled.set}) with #train=toy in the address: the style leaves the address (now "${styled.hash}")`);
+    await toRest(p);
+    await setHash('train', other.number);
+    const opened2 = await until(p, n => String(window.__stack.top()).startsWith('train:') && document.querySelector('#panel .panel-title strong')?.textContent === n, 8000, other.number);
+    const after2 = await p.evaluate(() => ({ hash: location.hash, top: window.__stack.top() }));
+    ok(opened2 && !/(^|[#&])train=\d/.test(after2.hash), `after that change of the train style, the address changed to #train=${other.number}, no reload: its card opens (on top: ${after2.top}), the link out of the address (now "${after2.hash}")`);
+    // The browser's Forward after a link pasted over an open card (the night's second review, 2026-12-05, Max: "fix"):
+    // the link's history entry stayed above as a forward entry, and Forward was taken for a back press: the card closed
+    // and the link opened it again. Now: Forward changes nothing (the card stays, the address never has #train= again),
+    // and one back press after it still closes the card (no dead press), the same page all along.
+    if (opened2) {
+      await sleep(800);
+      await setHash('train', other.number);   // (the same train, its card open: the case a back press could go dead in)
+      await sleep(2000);
+      await p.evaluate(() => {
+        window.__seen = { tops: [window.__stack.top()], link: false };
+        window.__seenT = setInterval(() => { const t = window.__stack.top(); if (window.__seen.tops.at(-1) !== t) window.__seen.tops.push(t); if (/(^|[#&])train=\d/.test(location.hash)) window.__seen.link = true; }, 15);
+      });
+      await Promise.race([p.goForward().catch(() => null), sleep(3000)]);
+      await sleep(2500);
+      const fwd = await p.evaluate(() => { clearInterval(window.__seenT); return { ...window.__seen, top: window.__stack.top(), hash: location.hash, same: window.__loadedAt === performance.timeOrigin }; });
+      ok(fwd.tops.length === 1 && fwd.top === after2.top && !fwd.link && fwd.same,
+        `the browser's Forward after a link pasted over its open card: on top ${fwd.tops.join(' → ')} (want ${after2.top} all the time), the address ${fwd.link ? 'had #train= again' : 'never had #train='}, ${fwd.same ? 'the same page' : 'the page was left or reloaded'}`);
+      await p.evaluate(() => history.back());
+      await sleep(1500);
+      const back2 = await p.evaluate(() => ({ top: window.__stack.top(), same: window.__loadedAt === performance.timeOrigin }));
+      ok(back2.top !== after2.top && back2.same, `one back press after that Forward: the card closes (on top ${back2.top}), the same page (${back2.same})`);
+    }
+    if (p.errors.length) ok(false, `page errors: ${p.errors.join(' | ')}`);
     await p.close();
   }
 

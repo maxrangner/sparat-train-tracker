@@ -14,10 +14,10 @@
 // The rows: src/trafikverket.js fetchStationDay (whole-day boards, the files' day kind), each kept a minute; the trains
 // matched by src/trips.js. Refreshed about every minute while shown (the line, a trip's page), not while the page is
 // hidden.
-import { direct, nextTwo, withChange, change, when, lateAt } from './trips.js';
+import { direct, nextTwo, withChange, change, changeLook, when, lateAt, titleSpaces, pinnedRows, changePast, answerTime, rowTime } from './trips.js';
 import { favourites, tripKey } from './favourites.js';
-import { fetchStationDay, fetchRoute, boardGone } from './trafikverket.js';
-import { now, hhmm, swedishDay } from './clock.js';
+import { fetchStationDay, fetchRoute, boardGone, trainKey } from './trafikverket.js';
+import { now, hhmm, swedishDay, addDays } from './clock.js';
 import { t } from './i18n.js';
 import { esc } from './html.js';
 import { icon } from './icons.js';
@@ -35,19 +35,29 @@ const LIST_MAX = 14;            // trains on a trip's page
 // showStation(sig): the map shows that station above the sheet (a change tapped: Max, 2026-11-23, "the map should show
 // where it is").
 // showTrip({ sigs, trains }): a trip's page shown: the map on its stations (in order), its next train(s) by their ids.
-export function createMyTrains({ stack, line, stationName, findStations, openTrain, trainInfo, redrawHome, showStation = () => {}, showTrip = () => {} }) {
+// lateOf(key): a train's minutes late now, as on the map, by its id (a row's key); null when not known or not on the
+// map. For a change whose first train has no expected time at the change station (v1 review r5-4; src/trips.js change).
+export function createMyTrains({ stack, line, stationName, findStations, openTrain, trainInfo, redrawHome, showStation = () => {}, showTrip = () => {}, lateOf = () => null }) {
+  const lateNow = r => (r?.key ? lateOf(r.key) : null);
   // ---------- the stations' days, kept a minute ----------
-  const cache = new Map();   // 'sig|act' -> { at, rows, p }
-  function day(sig, act) {
-    const k = `${sig}|${act}`, c = cache.get(k);
+  // Over midnight (v1 review r5-3, 2026-12-05): a day here is the day plus the next day's first hours (fetchStationDay's
+  // over), so the 23:41 that arrives 00:19 is a train of today's and the 00:05 onward can be picked at 23:55; d: the
+  // day asked (today; for a pinned change the day it was pinned, so after midnight it still finds yesterday's rows).
+  const thisDay = () => swedishDay(now());
+  const cache = new Map();   // 'sig|act|day' -> { at, rows, p }
+  let sureAt = 0;   // the latest moment an answer has shown to have been (src/trips.js answerTime); 0: none yet
+  function day(sig, act, d = thisDay()) {
+    const k = `${sig}|${act}|${d}`, c = cache.get(k);
     if (c?.p) return c.p;
     if (c?.rows && Date.now() - c.at < FRESH_MS) return Promise.resolve(c.rows);
-    const p = fetchStationDay(sig, act, now()).then((rows) => { cache.set(k, { at: Date.now(), rows, p: null }); return rows; },
+    // (a new day's first question: the days before yesterday are let go)
+    if (!c) { const old = addDays(thisDay(), -1); for (const key of [...cache.keys()]) if (key.slice(key.lastIndexOf('|') + 1) < old) cache.delete(key); }
+    const p = fetchStationDay(sig, act, now(), { day: d, over: true }).then((rows) => { cache.set(k, { at: Date.now(), rows, p: null }); sureAt = Math.max(sureAt, answerTime(rows)); return rows; },
       (e) => { cache.set(k, { at: Date.now() - FRESH_MS + RETRY_MS, rows: c?.rows ?? null, p: null }); throw e; });
     cache.set(k, { at: c?.at ?? 0, rows: c?.rows ?? null, p });
     return p;
   }
-  const stale = sig => ['Avgang', 'Ankomst'].some(a => { const c = cache.get(`${sig}|${a}`); return !c || (!c.p && Date.now() - c.at >= FRESH_MS); });
+  const stale = (sig, d = thisDay()) => ['Avgang', 'Ankomst'].some(a => { const c = cache.get(`${sig}|${a}|${d}`); return !c || (!c.p && Date.now() - c.at >= FRESH_MS); });
 
   // ---------- a trip's trains ----------
   const parse = (key) => {
@@ -66,7 +76,7 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
         results.set(trip.key, { trains: direct(a, b), partial: [a, b].some(x => x.partial) });
       } else {
         const [a, c1, c2, b] = await Promise.all([day(trip.from, 'Avgang'), day(trip.via, 'Ankomst'), day(trip.via, 'Avgang'), day(trip.to, 'Ankomst')]);
-        results.set(trip.key, { pairs: withChange(a, c1, c2, b), partial: [a, c1, c2, b].some(x => x.partial) });
+        results.set(trip.key, { pairs: withChange(a, c1, c2, b, lateNow), partial: [a, c1, c2, b].some(x => x.partial) });
       }
     } catch (e) {
       console.warn('my trains:', e.message);
@@ -92,17 +102,34 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
 
   // ---------- a pinned change ----------
   const changeRows = new Map();   // change key -> { arr, dep } (the first train's arrival, the second's departure at the station)
+  // (its rows from the day it was pinned, with the hours after that midnight: until 2026-12-05 from today's, so after
+  // midnight every change of yesterday said "no answer"; v1 review r5-3)
+  const pinDay = c => c.day ?? thisDay();
   async function loadChange(c) {
     try {
-      const [arrs, deps] = await Promise.all([day(c.at, 'Ankomst'), day(c.at, 'Avgang')]);
-      const arr = arrs.find(r => String(r.number) === String(c.a.number) && r.date === c.a.date) ?? null;
-      const dep = deps.find(r => String(r.number) === String(c.b.number) && r.date === c.b.date) ?? null;
-      changeRows.set(c.key, { arr, dep });
+      const [arrs, deps] = await Promise.all([day(c.at, 'Ankomst', pinDay(c)), day(c.at, 'Avgang', pinDay(c))]);
+      changeRows.set(c.key, pinnedRows(c, arrs, deps));
     } catch (e) { console.warn('my change:', e.message); }
     return changeRows.get(c.key);
   }
   // (yesterday's too until 04:00: a train run dated yesterday can still be on its way after midnight; Max, 2026-11-28, "Fix all" on the code review's questions (TODO 78))
-  const todayChanges = () => { const t = now(); return favourites.changes(swedishDay(Number(hhmm(t).slice(0, 2)) < 4 ? t - 86400000 : t)); };
+  const keepDay = t => swedishDay(Number(hhmm(t).slice(0, 2)) < 4 ? t - 86400000 : t);
+  const todayChanges = () => favourites.changes(keepDay(now()));
+  // The older ones are forgotten for good only by a time that is known to have come (the review before version 1,
+  // Codex's point 8): the earlier of the page's clock and the latest moment an answer has shown (sureAt). Until
+  // 2026-12-05 reading them deleted by the page's clock alone, and the first read comes 3 seconds after the start,
+  // before the files have corrected a wrong clock (src/files-source.js learnClock): a phone dated three days ahead
+  // lost its changes of today. With no answer yet (no trip saved and no change of today: nothing is asked) the old
+  // ones stay stored, unseen, until one comes. Once for each day that comes.
+  let cleanedFrom = '';
+  const clean = () => {
+    if (!sureAt) return;
+    const from = keepDay(Math.min(now(), sureAt));
+    if (from > cleanedFrom) { cleanedFrom = from; favourites.dropChanges(from); }
+  };
+  // One of an earlier day whose second train has left: not in Saved any more, and not asked for again (src/trips.js
+  // changePast; it stays stored until its day is dropped, above).
+  const past = c => changePast(c, changeRows.get(c.key)?.dep ?? null, thisDay(), now());
 
   // ---------- words ----------
   const trackText = tr => (tr ? t('trackN', tr) : '');
@@ -110,9 +137,20 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
   const lateTag = r => (r?.canceled ? `<span class="tag late">${t('cancelled')}</span>` : late(r) > 0 ? tagHtml(late(r), { short: true }) : '');
   // "16:52" with the expected time under it when late.
   const timeHtml = r => `${hhmm(r.planned)}${!r.canceled && late(r) > 0 ? `<small class="m ${lateClass(late(r))}">${hhmm(when(r))}</small>` : ''}`;
+  // A train's row on a trip's page (a saved trip's, "My trip"): a train late now with no expected time gets the card's
+  // guess, the planned time plus its lateness on the map, with "≈" before it, and that lateness as its tag (src/trips.js
+  // rowTime; the rest of v1 review r5-4: until 2026-12-05 only the change answer said "≈", the train's own row showed
+  // the planned time and no lateness). With an expected time, or no known lateness: as timeHtml and lateTag above.
+  const shown = r => rowTime(r, lateNow(r));
+  const approx = r => `${shown(r).guess ? '≈ ' : ''}${hhmm(shown(r).at)}`;
+  const rowTag = r => (r?.canceled ? lateTag(r) : shown(r).late > 0 ? tagHtml(shown(r).late, { short: true }) : '');
+  const rowTimeHtml = r => `${hhmm(r.planned)}${shown(r).late > 0 ? `<small class="m ${lateClass(shown(r).late)}">${approx(r)}</small>` : ''}`;
   const tripName = trip => `${stationName(trip.from)} → ${stationName(trip.to)}`;
-  const changeClass = ch => (!ch ? '' : ch.lost ? 'lost' : ch.tight ? 'tight' : 'ok');
-  const changeWords = ch => (ch.lost ? t('changeLost') : t('changeMin', ch.minutes)) +
+  // (a guess, the first train's lateness now added where it has no expected time: "≈" before it, yellow at best; v1
+  // review r5-4)
+  const changeClass = ch => (ch ? changeLook(ch) : '');
+  const about = ch => (ch.guess ? '≈ ' : '');
+  const changeWords = ch => about(ch) + (ch.lost ? t('changeLost') : t('changeMin', ch.minutes)) +
     (ch.tracks[0] || ch.tracks[1] ? ` · ${t('trackShort')} ${ch.tracks[0] ?? '–'} → ${ch.tracks[1] ?? '–'}` : '');
   // What to say when no train is found. Only part of the day known (the site's files held only the stations' next
   // hours: a server without day files, its first minute after a start, a day file that didn't come): later trains not
@@ -134,7 +172,7 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
     if (!r) return { text: t('loading'), at: null };
     if (!r.dep) return { text: t('tripNoAnswer'), at: null };
     if (r.dep.actual && r.dep.actual < now()) return { text: t('changeDone'), at: null, done: true };
-    const ch = r.arr ? change(r.arr, r.dep) : null;
+    const ch = r.arr ? change(r.arr, r.dep, lateNow) : null;
     return { at: when(r.dep), ch, dep: r.dep, text: [t('changeAt', stationName(c.at)), ch ? changeWords(ch) : trackText(r.dep.track)].filter(Boolean).join(' · ') };
   }
 
@@ -146,7 +184,7 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
         `<span class="r-main"><b>${esc(tripName(trip))}${trip.via ? ` <i class="via">${esc(t('viaShort', stationName(trip.via)))}</i>` : ''}</b><small>${esc(s.text)}</small></span>` +
         `${s.dep ? lateTag(s.dep) : ''}${icon('chevron', 18)}</button>`;
     });
-    const changes = todayChanges().map((c) => {
+    const changes = todayChanges().filter(c => !past(c)).map((c) => {
       const s = changeSummary(c);
       return `<button type="button" class="row trip-row" data-go="change:${esc(c.key)}"><span class="r-ic trip ${changeClass(s.ch)}">${icon('change', 18)}</span>` +
         `<span class="r-main"><b>${esc(`${c.a.number} → ${c.b.number}`)}</b><small>${esc(s.text)}</small></span>${icon('chevron', 18)}</button>`;
@@ -164,8 +202,9 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
     if (busy || document.hidden) return;
     busy = true;
     try {
-      await Promise.all([...favourites.trips.filter(due).map(load), ...todayChanges().filter(c => stale(c.at) || !changeRows.has(c.key)).map(loadChange)]);
+      await Promise.all([...favourites.trips.filter(due).map(load), ...todayChanges().filter(c => !past(c) && (stale(c.at, pinDay(c)) || !changeRows.has(c.key))).map(loadChange)]);
     } finally { busy = false; }
+    clean();
     drawLine();
     redrawHome();
   }
@@ -189,9 +228,9 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
   // and kind, the lateness, the track. In the board's style.
   function legRow(leg, toSig, { dim = false } = {}) {
     const d = leg.dep, a = leg.arr, gone = leg.canceled;
-    return `<button type="button" class="bd-row${gone ? ' canceled' : ''}${dim ? ' gone' : ''}" data-train="${trainAttr(d)}"><span class="bd-time">${timeHtml(d)}</span>` +
-      `<span class="bd-name"><b>${esc(`→ ${stationName(toSig)} ${hhmm(when(a))}`)}</b><small>${esc(`${d.number} ${d.product ?? ''}`)}</small></span>` +
-      `<span class="bd-tag">${lateTag(gone ? { canceled: true } : d)}</span><span class="tl-trk">${esc(d.track || '')}</span></button>`;
+    return `<button type="button" class="bd-row${gone ? ' canceled' : ''}${dim ? ' gone' : ''}" data-train="${trainAttr(d)}"><span class="bd-time">${rowTimeHtml(d)}</span>` +
+      `<span class="bd-name"><b>${esc(`→ ${stationName(toSig)} ${approx(a)}`)}</b><small>${esc(`${d.number} ${d.product ?? ''}`)}</small></span>` +
+      `<span class="bd-tag">${rowTag(gone ? { canceled: true } : d)}</span><span class="tl-trk">${esc(d.track || '')}</span></button>`;
   }
   const chgAt = at => (at ? ` data-at="${esc(at)}" role="button" tabindex="0"` : '');
   // (partial: only part of the day known, the onward train may come later: said so, not "none today")
@@ -247,7 +286,7 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
     function draw() {
       if (!el) return;
       const r = results.get(trip.key), n = nextOf(trip);
-      const head = `<div class="g-head"><span class="r-ic trip">${icon('trip', 18)}</span><b class="ttl">${esc(tripName(trip)).replace(/ (?!→)(?<!→ )/g, " ")}</b></div>` +
+      const head = `<div class="g-head"><span class="r-ic trip">${icon('trip', 18)}</span><b class="ttl">${esc(titleSpaces(tripName(trip)))}</b></div>` +
         `<p class="sub">${esc(trip.via ? t('tripVia', stationName(trip.via)) : t('tripToday'))}</p>`;
       let body;
       if (!r) body = stateHtml('loading', t('loading'));
@@ -263,10 +302,10 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
         // most apart from the time. Maybe put train number, operator -> destination on one row and the Track number bigger
         // above to the right"): the time and the track big on one row, the train and where it goes on the next.
         const big = `<button type="button" class="trip-next" data-train="${trainAttr(d)}"><small>${esc(t('nextTrain'))}</small>` +
-          `<b class="tn-time">${hhmm(d.planned)}${late(d) > 0 ? ` <span class="m ${lateClass(late(d))}">${hhmm(when(d))}</span>` : ''}</b>` +
+          `<b class="tn-time">${hhmm(d.planned)}${shown(d).late > 0 ? ` <span class="m ${lateClass(shown(d).late)}">${approx(d)}</span>` : ''}</b>` +
           (d.track ? `<span class="tn-track"><small>${esc(t('track'))}</small><b>${esc(d.track)}</b></span>` : '') +
-          `<span class="tn-line">${esc(`${n.next.number} ${d.product ?? ''}`.trim())} <span class="tn-to">${esc(`→ ${stationName(stop)} ${hhmm(when(a))}`)}</span></span>` +
-          `${lateTag(d)}<span class="tn-go">${icon('chevron', 20)}</span></button>` +
+          `<span class="tn-line">${esc(`${n.next.number} ${d.product ?? ''}`.trim())} <span class="tn-to">${esc(`→ ${stationName(stop)} ${approx(a)}`)}</span></span>` +
+          `${rowTag(d)}<span class="tn-go">${icon('chevron', 20)}</span></button>` +
           (n.pair ? `<div class="trip-next-chg">${chgBox(n.pair.change, n.pair.second, n.pair.rescue, trip.via, r.partial)}${n.pair.second ? legRow(n.pair.second, trip.to) : ''}</div>` : '') +
           (n.after ? `<p class="trip-fails">${esc(t('ifItFails', hhmm(when(n.after.dep))))}</p>` : `<p class="trip-fails">${esc(t('lastToday'))}</p>`);
         let list;
@@ -319,11 +358,11 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
       if (!r) body = stateHtml('loading', t('loading'));
       else if (!r.arr || !r.dep) body = stateHtml('empty', t('tripNoAnswer'));
       else {
-        const ch = change(r.arr, r.dep);
-        const row = (x, words) => `<button type="button" class="bd-row${x.canceled ? ' canceled' : ''}" data-train="${trainAttr(x)}"><span class="bd-time">${timeHtml(x)}</span>` +
+        const ch = change(r.arr, r.dep, lateNow);
+        const row = (x, words) => `<button type="button" class="bd-row${x.canceled ? ' canceled' : ''}" data-train="${trainAttr(x)}"><span class="bd-time">${rowTimeHtml(x)}</span>` +
           `<span class="bd-name"><b>${esc(words)}</b><small>${esc(`${x.number} ${x.product ?? ''}`)}</small></span>` +
-          `<span class="bd-tag">${lateTag(x)}</span><span class="tl-trk">${esc(x.track || '')}</span></button>`;
-        body = `<div class="trip-next ${changeClass(ch)}"><small>${esc(t('toChangeAt', stationName(c.at)))}</small><b>${ch.lost ? esc(t('changeLost')) : esc(t('minutesN', ch.minutes))}</b>` +
+          `<span class="bd-tag">${rowTag(x)}</span><span class="tl-trk">${esc(x.track || '')}</span></button>`;
+        body = `<div class="trip-next ${changeClass(ch)}"><small>${esc(t('toChangeAt', stationName(c.at)))}</small><b>${about(ch)}${ch.lost ? esc(t('changeLost')) : esc(t('minutesN', ch.minutes))}</b>` +
           `<span>${esc(`${t('trackShort')} ${ch.tracks[0] ?? '–'} → ${ch.tracks[1] ?? '–'}`)}</span></div>` +
           (ch.tight && !ch.lost ? `<p class="trip-fails">${esc(t('changeTight'))}</p>` : '') +
           `<h4 class="lab">${esc(t('todaysTrains'))}</h4>` +
@@ -344,7 +383,7 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
         draw(); onMap();
         loadChange(c).then(() => { draw(); drawLine(); stack.refreshBar(); if (stack.top() === `change:${c.key}`) onMap(); });
       },
-      every() { if (stale(c.at)) loadChange(c).then(draw); else draw(); },
+      every() { if (stale(c.at, pinDay(c))) loadChange(c).then(draw); else draw(); },
       unmount() { ed.stop(); },
       redraw: () => { if (el) el._h = ''; draw(); },
     };
@@ -544,7 +583,7 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
       const all = info.route?.stops ?? [], last = all.findLastIndex(s => s.actual);
       return all.filter((s, i) => i > 0 && i > last && s.advertised && s.activity === 'Ankomst' && !s.canceled && !s.actual);
     };
-    const arrAt = sig => { const s = stops().find(x => x.station === sig); return s ? { ...s, number: info.number } : null; };
+    const arrAt = sig => { const s = stops().find(x => x.station === sig); return s ? { ...s, number: info.number, key: info.operational && info.date ? trainKey(info.operational, info.date) : null } : null; };
     function draw() {
       if (!el) return;
       let body;
@@ -557,10 +596,10 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
         const a = arrAt(at);
         const list = deps === null ? stateHtml('loading', t('loading'))
           : deps.filter(d => String(d.number) !== String(info.number) && !boardGone(d, now()) && when(d) >= when(a) - 5 * 60000).slice(0, 16).map((d) => {
-            const ch = change(a, d);
+            const ch = change(a, d, lateNow);
             return `<button type="button" class="bd-row${d.canceled ? ' canceled' : ''}" data-dep="${esc(d.key)}"><span class="bd-time">${timeHtml(d)}</span>` +
               `<span class="bd-name"><b>${esc(d.to ? stationName(d.to) : '')}</b><small>${esc(`${d.number} ${d.product ?? ''}`)}</small></span>` +
-              `<span class="bd-tag"><span class="chg-min ${changeClass(ch)}">${esc(ch.lost ? t('lostShort') : t('minutesN', ch.minutes))}</span></span><span class="tl-trk">${esc(d.track || '')}</span></button>`;
+              `<span class="bd-tag"><span class="chg-min ${changeClass(ch)}">${esc(about(ch) + (ch.lost ? t('lostShort') : t('minutesN', ch.minutes)))}</span></span><span class="tl-trk">${esc(d.track || '')}</span></button>`;
           }).join('') || `<p class="empty">${esc(t('noDepartures'))}</p>`;
         body = `<p class="sub">${esc(t('arrivesAtTime', stationName(at), hhmm(when(a)), a.track || '–'))}</p><h4 class="lab">${esc(t('changeTo'))}</h4><div class="bd">${list}</div>`;
       }
