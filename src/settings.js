@@ -173,12 +173,20 @@ phoneDark?.addEventListener('change', () => { if (settings.theme === 'auto') { s
 // 2026-11-24). The entry's own state is kept: on the sheet's entry it is the guard's mark ({ sparat: 1 }, src/stack.js
 // adopt); it was written over with null, so after a reload the sheet did not know its entry and pushed one more, and
 // back then did nothing once before it left (found 2026-12-05).
-const dropped = new Set();
+// A name is taken out only when its value is one of that setting's (valid, above): the train style's name, "train", is
+// also a shared link's (#train=531, src/share.js). After one change of the train style a link pasted into the open
+// page lost its #train=<number> here, at the link's own popstate, before src/main.js had read it at the hashchange
+// that follows: no train opened (the night's second review, 2026-12-05). #train=toy goes as before. No other
+// setting's name is one of the page's other names in the address (replay, files, view, debug, meter, map, light).
+const dropped = new Set();   // (the settings' keys)
 export function cleanAddress() {
   if (!dropped.size) return;
   const now = new URLSearchParams(location.hash.slice(1));   // as it is now (other settings, #replay and the like)
   let had = false;
-  for (const param of dropped) if (now.has(param)) { now.delete(param); had = true; }
+  for (const key of dropped) {
+    const param = KEYS[key].param;
+    if (now.has(param) && valid[key](now.get(param)) !== undefined) { now.delete(param); had = true; }
+  }
   if (had) try { history.replaceState(history.state, '', `#${now.toString().replace(/%2F/g, '/')}`); } catch { /* (a sandboxed frame) */ }
 }
 
@@ -191,7 +199,7 @@ export function setSetting(key, value) {
   saved[key] = v;
   if (!(saved.v >= V)) saved.v = V;
   try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch { /* not remembered, but used now */ }
-  dropped.add(KEYS[key].param);
+  dropped.add(key);
   cleanAddress();
   if (key === 'theme' || key === 'accent' || key === 'routeNames' || key === 'colourBlind') showTheme();
   changed(key);

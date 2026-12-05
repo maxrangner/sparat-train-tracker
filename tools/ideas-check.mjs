@@ -7,13 +7,14 @@
 // station, then a plain tap still opens its board), "You seem to be on" (a fake location riding a recorded train:
 // offered, the ride page; its next stop by the card's rules, on made-up stops and for a train standing at a station; the
 // GPS watch off 5 minutes after the last tap on My location, held on by the offer and the ride page; an offer ended, and the watch then off, also when no fix comes any more), a #train=531 link (opens it, leaves the address;
-// the address changed to a #train= link with the page already open: that train opens too), the shop window in landscape (starts when
+// the address changed to a #train= link with the page already open: that train opens too, also after the train style
+// was changed in Settings), the shop window in landscape (starts when
 // idle, a touch ends it, off in Settings).
 // Not checkable here: a real phone's GPS, its share sheet, a charger, the Wake Lock, a real finger's hold.
 // Run: PAGE=http://localhost:5181/ node tools/ideas-check.mjs [--shots <folder>] [--theme light|dark]
 import { mkdirSync, existsSync, readFileSync } from 'node:fs';
 import { launch, CARD_HOUR, sleep, PAGE, PHONE } from './lib/browser.mjs';
-import { waitForMap, until, openTrainByNumber, openStationByName, toRest, setLevel, openChip } from './lib/screen.mjs';
+import { waitForMap, until, openTrainByNumber, openStationByName, toRest, setLevel, openChip, openFromMenu } from './lib/screen.mjs';
 import { readPositions } from './lib/records.mjs';
 
 const arg = name => (process.argv.includes(name) ? process.argv[process.argv.indexOf(name) + 1] : null);
@@ -627,6 +628,25 @@ try {
       const entryAfter = await entry();
       ok(back1.top === 'home' && back1.same && entryAfter === entryBefore, `the browser's back after the pasted link: on top ${back1.top} (want home), the history entry ${entryAfter} (want ${entryBefore}, where the page was before the link: no entry of the link's left under it)`);
     }
+    // A train link after the train style was changed in Settings (the night's second review, 2026-12-05). The style's
+    // name in the address is "train" too (#train=toy), and a setting changed in this visit is taken out of the address
+    // at every step in the tab's history (src/settings.js cleanAddress, since 891a170): the link's #train=<number> was
+    // taken out with it before the page had read it, so nothing opened. Here: #train=toy put in the address, the style
+    // changed in Settings (the address loses train=toy, as before), back to the map, then the address changed to
+    // #train=<a running number>: its card opens.
+    await toRest(p);
+    await setHash('train', 'toy');
+    await sleep(600);
+    await openFromMenu(p, 'settings');
+    const style = await p.evaluate(() => { const b = document.querySelector('#settings .seg[data-key="trainStyle"] button[aria-pressed="false"]'); b?.click(); return b?.dataset.v ?? null; });
+    await sleep(600);
+    const styled = await p.evaluate(v => ({ set: document.querySelector(`#settings .seg[data-key="trainStyle"] button[data-v="${v}"]`)?.getAttribute('aria-pressed') === 'true', hash: location.hash }), style);
+    ok(styled.set && !/(^|[#&])train=/.test(styled.hash), `the train style changed in Settings (to ${style}: ${styled.set}) with #train=toy in the address: the style leaves the address (now "${styled.hash}")`);
+    await toRest(p);
+    await setHash('train', other.number);
+    const opened2 = await until(p, n => String(window.__stack.top()).startsWith('train:') && document.querySelector('#panel .panel-title strong')?.textContent === n, 8000, other.number);
+    const after2 = await p.evaluate(() => ({ hash: location.hash, top: window.__stack.top() }));
+    ok(opened2 && !/(^|[#&])train=\d/.test(after2.hash), `after that change of the train style, the address changed to #train=${other.number}, no reload: its card opens (on top: ${after2.top}), the link out of the address (now "${after2.hash}")`);
     if (p.errors.length) ok(false, `page errors: ${p.errors.join(' | ')}`);
     await p.close();
   }
