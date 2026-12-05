@@ -78,6 +78,11 @@
 
   /* The two tiles, the same width (the stop's name fits on one line) */
   .cd { display: contents; }
+  /* A train not on the map: why, over the tiles (src/panel.js offMap); its box's height glides when it comes or goes */
+  .cd-off-wrap { flex: none; display: flow-root; }   /* (its line's 12 px gap inside it: the glide goes to 0) */
+  .cd-off { display: flex; align-items: center; gap: 8px; margin: 12px 0 0; padding: 9px 12px; border-radius: 12px; background: var(--hover);
+    color: var(--muted); font-size: 13.5px; line-height: 1.3; }
+  .cd-off .icon, .cd-off svg { flex: none; }
   .cd-tiles { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; margin-top: 12px; flex: none; }
   /* "planned" (no expected time from Trafikverket) as a small tag beside the minutes; no room: under them */
   .cd-top { display: flex; flex-wrap: wrap; align-items: center; gap: 3px 7px; min-width: 0; }
