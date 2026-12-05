@@ -11,7 +11,13 @@
 //   - On disk (file: --state-dir's deleted.json) so a restart keeps it: written only when changed, at most every
 //     SAVE_MS, to a temporary file first and then renamed (never half written). Without a file: memory only.
 //   - At most MAX rows; past it the days furthest ahead go first, said in the log.
+//   - Only days not yet over (yesterday on: its night trains still run). Every night at about 02:38 Trafikverket marks a
+//     whole day four days back as deleted, every stop of it at once (measured 2026-12-05: 68,132 rows for 1 December,
+//     02:37-02:39 UTC; no other deleted stop in those 25 hours). Taken in, that clean-up filled the list past MAX, and
+//     the cap then dropped the days furthest ahead first: the real stops taken out of coming days, the very thing kept
+//     here. And the ask-back at a start (fetcher/timetable.mjs backfill) was too big for Trafikverket to answer.
 import { readFileSync, writeFileSync, renameSync, existsSync } from 'node:fs';
+import { swedishDay, addDays } from '../src/clock.js';
 
 const SAVE_MS = 5 * 60000, MAX = 50000;
 const dayOf = a => String(a.ScheduledDepartureDateTime ?? '').slice(0, 10);
@@ -23,10 +29,12 @@ const counts = a => Boolean(a?.Advertised && a.LocationSignature && a.Advertised
 export function createDeleted({ file = null, log = () => {}, now = () => Date.now() } = {}) {
   const rows = new Map();   // key -> { a, mod }
   let dirty = false, lastSave = 0, savedAt = null;
+  // The first day still kept: yesterday (Swedish), as fetcher/timetable.mjs calls expire() with.
+  const firstDay = () => addDays(swedishDay(now()), -1);
   if (file && existsSync(file)) {
     try {
-      const f = JSON.parse(readFileSync(file, 'utf8'));
-      for (const x of f.rows ?? []) if (counts(x.a)) rows.set(deletedKey(x.a), x);
+      const f = JSON.parse(readFileSync(file, 'utf8')), from = firstDay();
+      for (const x of f.rows ?? []) if (counts(x.a) && dayOf(x.a) >= from) rows.set(deletedKey(x.a), x);
       savedAt = f.savedAt ?? null;
       log(`deleted stops: ${rows.size} read from ${file} (saved ${savedAt ? new Date(savedAt).toISOString() : 'never'})`);
     } catch (e) { log(`deleted stops: ${file} not read (${e.message}); starting empty`); }
@@ -41,9 +49,11 @@ export function createDeleted({ file = null, log = () => {}, now = () => Date.no
     }
   }
   return {
-    // A row as it came (any day): a deleted stop kept, the same row not deleted takes a kept one away. -> true when changed.
+    firstDay,
+    // A row as it came (a day not yet over; an older one is Trafikverket's clean-up, above): a deleted stop kept, the
+    // same row not deleted takes a kept one away. -> true when changed.
     see(a, mod) {
-      if (!counts(a)) return false;
+      if (!counts(a) || dayOf(a) < firstDay()) return false;
       const k = deletedKey(a), had = rows.get(k);
       if (had && had.mod > mod) return false;
       if (a.Deleted) { rows.set(k, { a, mod }); cap(); dirty = true; return true; }

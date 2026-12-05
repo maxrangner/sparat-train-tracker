@@ -111,28 +111,41 @@ export function createTimetable({ log, onChange = () => {}, onLoaded = () => {},
   // The deleted stops changed since `since` (ms), every day: at the start (since the list was last saved, at most 25 h
   // back: Trafikverket keeps none older) and after a break in the changes stream. In slices of ModifiedTime, halved while
   // an answer is too big. (Trafikverket takes a filter on Deleted with includedeletedobjects: tried 2026-11-28.)
-  async function backfill(since) {
-    const from = Math.max(since, Date.now() - 25 * HOUR), to = Date.now();
-    let n = 0;
+  // Only trains of days not yet over (fetcher/deleted.mjs firstDay): Trafikverket's nightly clean-up marks a whole day
+  // four days back deleted at once (68,132 rows in two minutes, 2026-12-05), and asked for, that alone was too big to
+  // answer even in a quarter hour: the whole ask-back gave up ("Maximum response size is reached", the Linux PC's start
+  // with 0.12.0). A slice still too big at a minute is said in the log and passed over, the rest asked; any other failure
+  // asks again from where it stopped after a minute, at most BACKFILL_TRIES times (until 2026-12-05 one failure ended
+  // the ask-back for good).
+  const BACKFILL_TRIES = 5;
+  async function backfill(since, tries = 1) {
+    const from = Math.max(since, Date.now() - 25 * HOUR), to = Date.now(), firstDay = deletedStops.firstDay();
+    let n = 0, done = from;
     async function slice(a, b) {
       await wait(1000);
       counts.asks++;
       try {
         const r = await ask(`<QUERY objecttype="TrainAnnouncement" namespace="rail.trafficinfo" schemaversion="1.9" includedeletedobjects="true"><FILTER>` +
-          `<EQ name="Deleted" value="true"/><EQ name="Advertised" value="true"/><GT name="ModifiedTime" value="${new Date(a).toISOString()}"/>` +
-          `<LTE name="ModifiedTime" value="${new Date(b).toISOString()}"/></FILTER>${FIELDS}</QUERY>`);
+          `<EQ name="Deleted" value="true"/><EQ name="Advertised" value="true"/><GTE name="ScheduledDepartureDateTime" value="${firstDay}"/>` +
+          `<GT name="ModifiedTime" value="${new Date(a).toISOString()}"/><LTE name="ModifiedTime" value="${new Date(b).toISOString()}"/></FILTER>${FIELDS}</QUERY>`);
         for (const x of r.TrainAnnouncement ?? []) { put(x); n++; }
       } catch (e) {
-        if (!/Maximum response size/.test(e.message) || b - a <= 15 * MIN) throw e;
+        if (!/Maximum response size/.test(e.message)) throw e;
+        if (b - a <= MIN) { log(`deleted stops: ${new Date(a).toISOString()} to ${new Date(b).toISOString()} too big to ask back even as a minute; passed over`); return; }
         const mid = Math.round((a + b) / 2);
         await slice(a, mid); await slice(mid, b);
       }
+      done = b;
     }
     try {
       for (let h = from; h < to; h += 6 * HOUR) await slice(h, Math.min(h + 6 * HOUR, to));
       log(`deleted stops: ${n} asked back to ${new Date(from).toISOString()}; ${deletedStops.size} kept`);
-      if (n) onChange();
-    } catch (e) { log(`deleted stops: asking back failed: ${e.message}`); }
+    } catch (e) {
+      const more = tries < BACKFILL_TRIES && !stopped;
+      log(`deleted stops: asking back failed at ${new Date(done).toISOString()}: ${e.message}${more ? '; again from there in a minute' : ''}`);
+      if (more) setTimeout(() => { if (!stopped) backfill(done, tries + 1); }, MIN).unref?.();
+    }
+    if (n) onChange();
   }
 
   // One day's rows, in slices of planned time from 6 h before to 36 h after its start (overnight trains), halved
