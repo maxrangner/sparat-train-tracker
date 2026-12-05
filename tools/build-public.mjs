@@ -60,10 +60,17 @@ const PAGE = 'dist-public/index.html';
 let html = readFileSync(PAGE, 'utf8');
 const esc = t => t.replace(/&/g, '&amp;').replace(/"/g, '&quot;');
 const DESCRIPTION = "Sveriges tåg i realtid · A live map of Sweden's trains";
+// theme-color (the browser's own bar round the page): the page's colour in each look, by the phone's light or dark
+// (2026-12-05, after index.html's color-scheme line, v1 review r6-7: until then the light colour alone, so a dark
+// phone had a light bar over the dark start screen). The two values are the start screen's own in index.html
+// (#splash, light and dark) and src/colours.js `page`. The light one first: a browser that does not read `media`
+// here takes the first, as before. By the phone only: a look chosen in Settings against the phone's (Light on a
+// dark phone) keeps the phone's bar colour; the program sets no theme-color.
 const head = [
   `<meta name="description" content="${esc(DESCRIPTION)}">`,
   '<meta name="robots" content="noindex">',
-  '<meta name="theme-color" content="#f7f3ec">',
+  '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f3ec">',
+  '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1d2130">',
   '<link rel="apple-touch-icon" href="apple-touch-icon.png">',
   ...(site ? ['<meta property="og:type" content="website">', '<meta property="og:site_name" content="Spårat">',
     '<meta property="og:title" content="Spårat">', `<meta property="og:description" content="${esc(DESCRIPTION)}">`,
