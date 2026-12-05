@@ -1185,8 +1185,12 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     // its own. Kept on its train as it moves (re-read under the mouse every frame while it is there).
     // (the drops are the page's own since 2026-12-02: entering and leaving one is worked out here, as the map's layer
     // events did: the pointer over a drop's tap area)
+    // A real mouse's only (the review before version 1, r3-4: a finger's tap makes the browser send a pretend mouse
+    // move, so a tap on a drop inside an "N trains" label left the drop's hover label on the map, for as long as a
+    // drop was near that point: a finger sends no mouseleave). The same test as the map's .touch class (showPointer).
     let hoverAt = null, overDrop = false;
     map.on('mousemove', (e) => {
+      if (!mouse?.matches) return;
       const f = dotLayer.dotsIn([[e.point.x, e.point.y], [e.point.x, e.point.y]])[0];
       if (f) {
         if (!overDrop) { overDrop = true; map.getCanvas().style.cursor = 'pointer'; }
@@ -1198,6 +1202,7 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     hoverFollowNow = hoverFollow;
     function hoverFollow() {
       if (!hoverAt || !hoverEl.isConnected) return;
+      if (!mouse?.matches) { hoverAt = null; hoverLabel(null); return; }   // (the mouse unplugged meanwhile)
       const pad = 6, f = dotLayer.dotsIn([[hoverAt.x - pad, hoverAt.y - pad], [hoverAt.x + pad, hoverAt.y + pad]])[0];
       hoverLabel(f ?? null);
     }

@@ -34,6 +34,17 @@ const emptyMap = p => p.evaluate(() => {
   }
   return null;
 });
+// A drop that belongs to an "N trains" label, on the map's free part: its screen point and the group's size, or null
+// (the page's own labels further out, .past-label.group: the drop nearest the label's top, within 30 px)
+const groupDrop = p => p.evaluate(() => {
+  const map = window.__map, drops = window.__dots.features().map(f => map.project(f.geometry.coordinates));
+  for (const el of document.querySelectorAll('.past-label.group')) {
+    const r = el.getBoundingClientRect(), top = { x: (r.left + r.right) / 2, y: r.top };
+    const q = drops.map(d => ({ d, far: Math.hypot(d.x - top.x, d.y - top.y) })).filter(o => o.far < 30).sort((a, b) => a.far - b.far)[0]?.d;
+    if (q && q.y > 120 && q.y < innerHeight - 200 && q.x > 30 && q.x < innerWidth - 60 && document.elementFromPoint(q.x, q.y)?.tagName === 'CANVAS') return { x: q.x, y: q.y, n: el.textContent.trim() };
+  }
+  return null;
+});
 // 2021 searched, its row there to tap (the way not known's scenes: the opening alone is filmed)
 const searched2021 = async (p) => {
   await toRest(p); await openSearch(p); await typeSearch(p, '2021');
@@ -408,6 +419,16 @@ const SCENES = [
   // under its drop and none blinks)
   { name: 'labels live pan', setup: async (p) => { await p.evaluate(() => window.__map.jumpTo({ center: [17.95, 59.37], zoom: 9.5, pitch: 0, bearing: 0 })); await sleep(3000); p.__q = await emptyMap(p); },
     act: async (p) => { if (p.__q) await fingerDrag(p, p.__q, { x: p.__q.x - 80, y: p.__q.y + 60 }); }, ms: 1600, frames: 60 },
+  // (a finger's tap on a drop that belongs to an "N trains" label: the group's list opens and no mouse's hover label
+  // is left under the finger (the review before version 1, r3-4: a tap makes the browser send a pretend mouse move).
+  // What it says: the hover label 1.2 s after the tap)
+  { name: 'group drop tap', touch: true, setup: async (p) => { await toRest(p); await p.evaluate(() => window.__map.jumpTo({ center: [18.06, 59.33], zoom: 9.5, pitch: 0, bearing: 0 })); await sleep(3000); p.__q = await groupDrop(p); },
+    act: async (p) => {
+      if (!p.__q) { p.__said = 'no drop of a group in view: nothing tapped'; return; }
+      await p.touchscreen.tap(p.__q.x, p.__q.y);
+      await sleep(1200);
+      p.__said = `tapped a drop under the label "${p.__q.n}" at ${Math.round(p.__q.x)}, ${Math.round(p.__q.y)}; 1.2 s later the page: ${await p.evaluate(() => window.__stack.top())}; the hover label: ${await p.evaluate(() => { const el = document.querySelector('.near-label.hover'); return el?.isConnected ? `"${el.textContent}" (left on the map)` : 'none'; })}`;
+    }, ms: 300, frames: 60 },
   // (live, tilted and turning: the drops lying flat on the map, turned with it, the nearer ones larger)
   { name: 'drops live tilted turn', setup: async (p) => { await p.evaluate(() => window.__map.jumpTo({ center: [17.95, 59.37], zoom: 10, pitch: 55, bearing: 20 })); await sleep(2500); },
     act: p => p.evaluate(() => window.__map.easeTo({ bearing: 60, duration: 1200 })), ms: 1500, frames: 60 },
