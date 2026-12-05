@@ -62,6 +62,7 @@ const EN = {
   help: 'About',
   aboutLine: "A live map of Sweden's trains", coffee: 'Buy me a coffee', reportBug: 'Report a bug', comingSoon: 'Both buttons work soon.',
   bugSubject: v => `Spårat ${v}: bug report`, bugWhat: 'What happened? (A screenshot helps.)', bugView: 'Map view', bugTrain: 'Selected train', bugMode: 'Data, language, look', bugDevice: 'Phone or browser',
+  licences: 'Licences', licencesLine: 'Licence texts of what Spårat is built with',   // (About's last credit line: the link to licences.txt)
   credits: 'Credits', notAffiliated: "Train companies' names and liveries belong to their owners. Spårat is not affiliated with them or with Trafikverket.",
   closeHelp: 'Close',
   closeSettings: 'Close settings',
@@ -375,6 +376,7 @@ const SV = {
   help: 'Om Spårat',
   aboutLine: 'Sveriges tåg i realtid', coffee: 'Bjud mig på kaffe', reportBug: 'Rapportera fel', comingSoon: 'Knapparna fungerar snart.',
   bugSubject: v => `Spårat ${v}: felrapport`, bugWhat: 'Vad hände? (Bifoga gärna en skärmbild.)', bugView: 'Kartvy', bugTrain: 'Valt tåg', bugMode: 'Data, språk, utseende', bugDevice: 'Telefon eller webbläsare',
+  licences: 'Licenser', licencesLine: 'Licenstexter för det Spårat är byggt med',
   credits: 'Tack till', notAffiliated: 'Tågbolagens namn och färger tillhör respektive bolag. Spårat är fristående från dem och från Trafikverket.',
   closeHelp: 'Stäng',
   closeSettings: 'Stäng inställningarna',

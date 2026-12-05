@@ -208,6 +208,9 @@ const inSwedish = async (p) => {
   await until(p, () => Boolean(window.__stack?.top()) && (window.__trains?.count ?? 0) > 0, 30000);
   await sleep(3000);
 };
+// About open at full (its More tapped where there is one), and its last line glided into view
+const aboutOpen = async (p) => { await openFromMenu(p, 'about'); await p.evaluate(() => { const m = document.querySelector('#sheet button.panel-more'); if (m && m.offsetParent) m.click(); }); await sleep(1200 * SLOW); };
+const aboutEnd = p => p.evaluate(() => document.getElementById('about-version').scrollIntoView({ block: 'end', behavior: 'smooth' }));
 // The page's own copy of src/trafikverket.js as window.__tv (the dev server stamps a file edited since it started,
 // "?t=…": a plain import would be a second copy, and the page's saved answers untouched)
 const ownTimetable = p => p.evaluate(async () => {
@@ -242,7 +245,7 @@ const openKey = (p, key) => p.evaluate(key => window.__stack.open(key, { fromMap
 // name, setup (to the moment before), act (the move filmed), ms (how long after it), live (only with --live), files
 // (only with --files), handover (only on the number change's replay), frames (most kept, 40 if not given), spread (a
 // long move: that many frames evenly from all that were painted, each with its time after the move's start, not the
-// first ones numbered), whole (a computer's whole screen in each frame, not the sheet's corner), touch (a phone's only). An act may leave a line in page.__said: written under the scene's name and beside its file.
+// first ones numbered), whole (a computer's whole screen in each frame, not the sheet's corner), tall (a computer's frames: the sheet's side of the screen at full height, not only its top corner), touch (a phone's only). An act may leave a line in page.__said: written under the scene's name and beside its file.
 const SCENES = [
   { name: 'train number change', only: '-handover', frames: 150, setup: handoverSetup, act: handoverAct, ms: 2500 },
   // (the way ahead not known, TODO 77: VR 2021 at 09:17 with Skövde taken out; the line dashed straight to Alingsås, the
@@ -347,6 +350,9 @@ const SCENES = [
   { name: 'menu → about', setup: async (p) => { await toRest(p); await openMenu(p); }, act: p => p.click('#help-button'), ms: 1300 },
   { name: 'about end', setup: async (p) => { await openFromMenu(p, 'about'); await p.evaluate(() => { const m = document.querySelector('#sheet button.panel-more'); if (m && m.offsetParent) m.click(); }); await sleep(1200 * SLOW); },
     act: p => p.evaluate(() => document.getElementById('about-version').scrollIntoView({ block: 'end', behavior: 'smooth' })), ms: 1200 },
+  // (a computer's card is taller than the corner the frames above show: its end, the credits' last line with the link
+  // to the licence texts, on the sheet's side of the screen at full height; tall, 2026-12-05)
+  { name: 'about end whole card', wide: true, tall: true, spread: true, frames: 12, setup: aboutOpen, act: aboutEnd, ms: 1200 },
   // (a map tap: the page and the menu go, Home doesn't open the menu again; Max, 2026-11-28)
   { name: 'settings → map click', setup: async (p) => { await openFromMenu(p, 'settings'); await sleep(800); }, act: clickMap, ms: 1500 },
   // (a station opened from the map: on a computer it opens tall, 2026-11-28, UI review question 6)
@@ -517,6 +523,8 @@ const SCENES = [
   // ---- last, in Swedish (inSwedish loads the page again): the ride page, then the scenes that take the page's saved
   // answers away, so nothing may come after them. ----
   // (the ride page: the next stop, its minutes by the card's rule, "≈" for a late train with no expected time)
+  // (About's end in Swedish: the credits are written out once per language in index.html)
+  { name: 'about end in Swedish', tall: true, spread: true, frames: 12, setup: async (p) => { await inSwedish(p); await aboutOpen(p); }, act: aboutEnd, ms: 1200 },
   { name: 'ride page', setup: async (p) => { await inSwedish(p); p.__id = await guessedTrain(p); }, act: p => p.evaluate(id => window.__stack.open(`ride:${id}`), p.__id), ms: 1800 },
   // (a trip with every stop cancelled: "Inställt", never "Framme")
   { name: 'ride page cancelled trip', setup: async (p) => { await inSwedish(p); await ownTimetable(p); p.__id = await cancelledTrip(p); }, act: p => p.evaluate(id => window.__stack.open(`ride:${id}`), p.__id), ms: 1800 },
@@ -572,11 +580,11 @@ try {
       const part = size === 'phone' && PART ? PART : null;
       const whole = size === 'pc' && sc.whole;   // (a computer's whole screen, three a row: a scene of the map, not of the sheet's corner)
       const cols = whole ? 3 : size === 'pc' ? 4 : part ? 3 : 6, cw = whole ? 620 : size === 'pc' ? 460 : part ? 520 : 260, full = Math.round(cw * view.height / view.width);
-      const ch = whole ? full : size === 'pc' ? 300 : part ? Math.round(full * (part[1] - part[0])) : full, lift = part ? Math.round(full * part[0]) : 0;
+      const ch = whole ? full : size === 'pc' ? (sc.tall ? Math.round(920 * view.height / view.width) : 300) : part ? Math.round(full * (part[1] - part[0])) : full, lift = part ? Math.round(full * part[0]) : 0;
       const html = `<body style="margin:0;padding:10px;background:#fff;font:600 15px 'Segoe UI',sans-serif;width:${cols * (cw + 6)}px">
         <div style="font:800 26px 'Segoe UI',sans-serif;margin-bottom:6px">${size === 'pc' ? 'Computer' : 'Phone'}: ${sc.name}</div>
         ${said ? `<div style="margin-bottom:6px">${said}</div>` : ''}
-        <div style="color:#57606a;margin-bottom:8px">${sc.spread ? `${keep.length} of the ${shown.length} painted frames, evenly spread, each with its time after the move's start` : 'every painted frame, numbered (about 16 ms apart when the PC keeps up)'}; ${args.includes('--live') ? 'live' : FILES ? "the fetcher's files" : REPLAY ? `replay ${REPLAY}` : 'replay 17 Nov 15:00'}${size === 'pc' && !whole ? '; the sheet\'s corner of the screen' : ''}</div>
+        <div style="color:#57606a;margin-bottom:8px">${sc.spread ? `${keep.length} of the ${shown.length} painted frames, evenly spread, each with its time after the move's start` : 'every painted frame, numbered (about 16 ms apart when the PC keeps up)'}; ${args.includes('--live') ? 'live' : FILES ? "the fetcher's files" : REPLAY ? `replay ${REPLAY}` : 'replay 17 Nov 15:00'}${size === 'pc' && !whole ? (sc.tall ? '; the sheet\'s side of the screen' : '; the sheet\'s corner of the screen') : ''}</div>
         <div style="display:grid;grid-template-columns:repeat(${cols},${cw}px);gap:6px">${keep.map((f, i) => `<div><div>${sc.spread ? `${Math.max(0, f.t - t0).toFixed(1)} s` : i + 1}</div><div style="width:${cw}px;height:${ch}px;overflow:hidden;border:2px solid #1b1f24;border-radius:4px"><img style="display:block;width:${size === 'pc' && !whole ? 920 : cw}px;margin-top:-${lift}px" src="data:image/jpeg;base64,${f.data}"></div></div>`).join('')}</div></body>`;
       const sheet = await browser.newPage();
       await sheet.setViewport({ width: cols * (cw + 6) + 20, height: 400 });
