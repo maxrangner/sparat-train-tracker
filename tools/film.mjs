@@ -163,6 +163,45 @@ const trailsWatch = async (p) => {
     requestAnimationFrame(frame);
   }));
 };
+// Rewind's trails drawing back when play stops (the scene "rewind pause with trails"; src/day-view.js tailMs: from the
+// length grown to, or the longest trail drawn, down to nothing in 4 s of watching). act: the pause tapped, then 5 s
+// watched from the page's first frame that is paused; what it says: the trails at the pause, their length in all every
+// half second after, when none was left, and, of the page's own frames until then, in how many the length in all grew
+// or stood still, and the largest drop between two of them. The length is in km along the line: a trail's end passing
+// a stop its train stood at shortens nothing for a while, so one trail may stand still; all of them at once may not.
+const drawBackWatch = async (p) => {
+  await p.evaluate(() => {
+    window.__drawBack = new Promise((done) => {
+      const km = (line) => { let m = 0; for (let i = 1; i < line.length; i++) m += Math.hypot((line[i][0] - line[i - 1][0]) * Math.cos(line[i][1] * Math.PI / 180), line[i][1] - line[i - 1][1]) * 111.195; return m; };
+      const rows = [];
+      let t0 = null;
+      const frame = (t) => {
+        if (t0 === null && !window.__day.state().rate) t0 = t;
+        if (t0 !== null) {
+          const lens = (window.__map.getSource('day-tails')?.serialize().data.features ?? []).map(f => km(f.geometry.coordinates));
+          rows.push({ t: t - t0, n: lens.length, sum: lens.reduce((a, b) => a + b, 0), top: Math.max(0, ...lens) });
+        }
+        if (t0 === null || t - t0 < 5000) { requestAnimationFrame(frame); return; }
+        const gone = rows.find(r => r.sum < 0.001)?.t ?? null, live = rows.filter(r => gone === null || r.t <= gone);
+        let grew = 0, still = 0, stillMs = 0, run = 0, drop = 0, dropAt = 0;
+        for (let i = 1; i < live.length; i++) {
+          const d = live[i].sum - live[i - 1].sum, ms = live[i].t - live[i - 1].t;
+          if (d > 0.001) grew++;
+          if (Math.abs(d) <= 0.001) { still++; run += ms; stillMs = Math.max(stillMs, run); } else run = 0;
+          if (-d > drop) { drop = -d; dropAt = live[i].t; }
+        }
+        const at = s => rows.find(r => r.t >= s * 1000) ?? rows.at(-1), first = rows[0];
+        done(`at the pause: ${first.n} trails, ${first.sum.toFixed(0)} km in all, the longest ${first.top.toFixed(1)} km; every half second after, km in all (trails): ` +
+          `${Array.from({ length: 10 }, (_, i) => { const r = at((i + 1) / 2); return `${((i + 1) / 2).toFixed(1)} s ${r.sum.toFixed(0)} (${r.n})`; }).join(', ')}; ` +
+          `${gone === null ? 'trails still there after 5 s' : `none left from ${(gone / 1000).toFixed(2)} s`}; of the page's ${live.length} frames until then the length in all grew in ${grew} and stood still in ${still} ` +
+          `(the longest standstill ${stillMs.toFixed(0)} ms); the largest drop between two frames ${drop.toFixed(1)} km (${(100 * drop / (first.sum || 1)).toFixed(1)} % of the start, at ${(dropAt / 1000).toFixed(2)} s)`);
+      };
+      requestAnimationFrame(frame);
+    });
+  });
+  await playClick(p);
+  p.__said = await p.evaluate(() => window.__drawBack);
+};
 
 // My location for someone abroad, or with location refused (the review before version 1, r3-3; Max, 2026-12-05): the
 // browser's place faked (puppeteer's setGeolocation, the permission through the browser's context as
@@ -546,6 +585,12 @@ const SCENES = [
   { name: 'rewind trails tilted', files: true, spread: true, whole: true, frames: 12,
     setup: async (p) => { await trailsSetup(p, 4); await p.evaluate(() => window.__map.jumpTo({ center: [18.045, 59.335], zoom: 12.5, pitch: 60, bearing: 30 })); await sleep(2500); },
     act: async (p) => { await playClick(p); await sleep(5000); await playClick(p); }, ms: 300 },
+  // (the trails drawing back, whole: the same moment and view as "rewind trails at each speed", 6 s of play at ×60,
+  // then the pause and the 5 s after it: the trails shorten from the first frame and are gone at about 4 s, none
+  // standing still or jumping. "rewind pause" has the trails off, and "rewind trails pause" shows its first 60 frames
+  // only. spread: 30 frames evenly over the 5 s, each with its time)
+  { name: 'rewind pause with trails', files: true, spread: true, whole: true, frames: 30,
+    setup: async (p) => { await trailsSetup(p, 2); await playClick(p); await sleep(6000); }, act: drawBackWatch, ms: 0 },
   { name: 'rewind close', files: true, setup: async (p) => { await dayBack(p); }, act: p => fingerTap(p, '#day .day-x'), ms: 1200 },
   // (My location abroad: Helsinki, inside the map's limits, and New York, outside them: a note, "You are outside
   // Sweden.", and the map stays; in Sweden, Göteborg: the map flies there as ever; location refused, now or before
