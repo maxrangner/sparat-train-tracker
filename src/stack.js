@@ -345,7 +345,9 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
       case 'content': {
         if (drag) return;
         // (below full the page's content changing can bring "more below" or take it away: the arrow follows, 2026-12-05)
-        if (idx !== 2) { syncNext(); return; }
+        // (measured as the page will be once its own glides end: measured mid-glide, Filter's "Fewer" showed the arrow
+        // for a few frames and took it away again; the merge's check, 2026-12-05)
+        if (idx !== 2) { syncNext(atRest(pg.el, () => hiddenBelow().below)); return; }
         const f = fullOf(pg, H[1]);
         if (f > H[2] + 2) { H[2] = f; place(H[2]); pad(); }
         return;
