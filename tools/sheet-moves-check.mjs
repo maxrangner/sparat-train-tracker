@@ -10,6 +10,8 @@
 // steps are not counted: the test browser drops frames (two at once, a 300 px glide shows a 250 px step), a phone
 // doesn't. A drag here is a slow finger held still before it lifts (the test browser's touches come too slowly to be
 // a swipe): the sheet goes to the nearest height. KNOWN: bounces found and waiting for Max's word, printed as notes.
+// A live train's card opened (three steps of part 2): its content changing by itself and the sheet following it is
+// not a bounce, told apart by the card's content read each frame and printed as a note (act's live).
 //   1. the recorded weekday evening (17 Nov): a train's page and its parts, drags, a station over it and back, the
 //      search with the keyboard, a long pull down, ☰'s menu, Statistik (its chip) pulled up, a company, Settings,
 //      Connection;
@@ -44,6 +46,12 @@ try {
             if (!e || e.hidden || !e.isConnected || getComputedStyle(e).visibility === 'hidden' || Number(getComputedStyle(e).opacity) < 0.05) continue;
             const r = e.getBoundingClientRect(); if (r.height) row[name] = [Math.round(r.top), Math.round(r.height)];
           }
+          // (the train card's content, to tell it changing from a move: how far down its "More" lies from its top, what
+          // lies above it with each part's height, and the look it is in; only while the card is in, see act's live)
+          const p = document.getElementById('panel'), more = p && !p.hidden ? p.querySelector('.panel-more') : null;
+          if (more && more.offsetParent) row.content = { c: Math.round(more.getBoundingClientRect().bottom - p.getBoundingClientRect().top),
+            ctx: `${window.__stack.level}|${window.__stack.top()}|${p.className}`,
+            parts: [...p.children].filter(e => e.offsetHeight && (e.compareDocumentPosition(more) & 4)).map(e => `${(e.getAttribute('class') ?? '').trim().split(/\s+/).join('.') || e.tagName.toLowerCase()} ${e.offsetHeight}`) };
           window.__rec.push(row);
         }
         requestAnimationFrame(loop);
@@ -53,7 +61,15 @@ try {
   };
 
   // One step: what it does, then every shown element's frames looked at. Returns the frames.
-  async function act(name, fn, ms = 1400) {
+  // live: a live train's card is opened and nothing else is done (TODO 63). Its content can change by itself once it is
+  // in (a line coming or going with the live data) and the sheet follows: taller at once, shorter after two of its
+  // ticks (src/stack.js fit). That was counted as a bounce when it came as the glide ended: the card 332 → 289 px, the
+  // map's buttons 485 → 442 px. So in such a step a turn is not counted when the card's own content, read each frame,
+  // changed in the 2.6 s before it (the card in before and after, in the same look, at the same level) and the element
+  // turned back by no more than the content changed (8 px of rounding; the sheet's and the card's direction must be the
+  // content's; one turn per element and edge for each change). It is printed as a note with the parts that came or
+  // went. A turn with the content unchanged, or by more than it changed, fails as before.
+  async function act(name, fn, ms = 1400, { live = false } = {}) {
     steps++;
     // (the resting place first: the last step's glide ended, so its tail isn't read as this step's turn)
     await page.evaluate(() => new Promise((done) => { let last = null, still = 0, n = 0; const s = document.getElementById('sheet');
@@ -65,14 +81,35 @@ try {
     await sleep(ms);
     const rec = await page.evaluate(() => { const r = window.__rec; window.__rec = null; return r; });
     if (missed) { notes.push(`${name}: the tap missed a moving train, the next one tapped (its moves not judged)`); return rec; }
-    const keys = new Set(rec.flatMap(r => Object.keys(r).filter(k => k !== 't')));
+    // the card's content changing by itself (live): from one frame to the next, a change over several frames as one
+    const changes = [];
+    if (live) {
+      let prev = null, run = null;
+      for (const r of rec) {
+        const c = r.content ?? null, dc = c && prev && c.ctx === prev.ctx ? c.c - prev.c : 0;
+        if (dc && run && Math.sign(dc) === Math.sign(run.dc)) { run.dc += dc; run.to = c.c; run.after = c.parts; }
+        else if (dc) changes.push(run = { t: r.t, dc, from: prev.c, to: c.c, before: prev.parts, after: c.parts, used: new Set(), followed: [] });
+        else run = null;
+        prev = c;
+      }
+    }
+    const keys = new Set(rec.flatMap(r => Object.keys(r).filter(k => k !== 't' && k !== 'content')));
     for (const k of keys) {
       const s = rec.filter(r => r[k]).map(r => ({ t: r.t, top: r[k][0], h: r[k][1] }));
       for (const dim of ['top', 'h']) {
         let turns = 0, dir = 0;
         for (let i = 1; i < s.length; i++) {
           const d = s[i][dim] - s[i - 1][dim], sg = Math.sign(d);
-          if (sg && dir && sg !== dir && Math.abs(d) > 2) turns++;
+          if (sg && dir && sg !== dir && Math.abs(d) > 2) {
+            // (how far it went after turning, to where it turns again or the frames end; taller content: the sheet's
+            // and the card's height up, the sheet's top edge up the screen)
+            let j = i; while (j + 1 < s.length && Math.sign(s[j + 1][dim] - s[j][dim]) !== -sg) j++;
+            const went = s[j][dim] - s[i - 1][dim];
+            const way = k === 'the sheet' ? (dim === 'h' ? 1 : -1) : k === 'the card' && dim === 'h' ? 1 : 0;
+            const ch = changes.find(c => !c.used.has(k + dim) && s[i].t >= c.t && s[i].t - c.t <= 2600 && Math.abs(went) <= Math.abs(c.dc) + 8 && (!way || Math.sign(went) === way * Math.sign(c.dc)));
+            if (ch) { ch.used.add(k + dim); ch.followed.push(`${k} ${dim === 'top' ? 'top edge' : 'height'} ${went > 0 ? '+' : '−'}${Math.abs(went)} px`); }
+            else turns++;
+          }
           if (sg) dir = sg;
         }
         if (!turns) continue;
@@ -82,6 +119,11 @@ try {
         if (known) notes.push(`known (waiting for Max): ${what}, ${known[2]}`);
         else fails.push(`bounce ${what} turned ${turns} times (${path.slice(0, 40).join(' ')})`);
       }
+    }
+    for (const c of changes) {
+      if (!c.followed.length) continue;
+      const came = c.after.filter(x => !c.before.includes(x)), gone = c.before.filter(x => !c.after.includes(x));
+      notes.push(`${name}: the live card's content changed by itself once it was in, ${c.dc > 0 ? '+' : '−'}${Math.abs(c.dc)} px (to "More" ${c.from} → ${c.to} px; came: ${came.join(', ') || '-'}; went: ${gone.join(', ') || '-'}), and what followed it is not counted as a bounce: ${c.followed.join(', ')}`);
     }
     return rec;
   }
@@ -261,14 +303,14 @@ try {
     state((await level()) === 1, `board: at half, message, search, closed: left at ${await level()}`);
   }
   // a train picked from the board's rows: a page over it; back
-  await act('board: a train from its rows', ev(() => document.querySelector('#board .bd-row')?.click()), 3000);
+  await act('board: a train from its rows', ev(() => document.querySelector('#board .bd-row')?.click()), 3000, { live: true });
   state((await top()).startsWith('train:'), `a train from the board's rows: ${await top()} on top`);
   await act('that train: back', ev(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))), 1500);
   state((await top()).startsWith('station:'), `back from the train: ${await top()} on top`);
   // a train picked from the board's search
   await act('board: the search again', find, 2500);
   await act('board: Ankomster while searching', ev(() => document.querySelector('#board [data-act="Ankomst"]').click()), 2500);
-  await act('board: a train from the search', ev(() => document.querySelector('#board .board-found .bd-row:not(.gone)')?.click()), 3000);
+  await act('board: a train from the search', ev(() => document.querySelector('#board .board-found .bd-row:not(.gone)')?.click()), 3000, { live: true });
   await act('that train: back', ev(() => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))), 1500);
   await act('board: a long pull down', async () => { await page.evaluate(() => window.__stack.setLevel(0)); await sleep(500); await drag(200)(); }, 1500);
   state((await top()) === 'home', `board: a long pull down left ${await top()} on top`);
@@ -292,7 +334,7 @@ try {
     await page.evaluate(zz => window.__map.jumpTo({ center: zz > 6 ? [16.5, 59.3] : [16, 61], zoom: zz }), z);   // (deep at night: all of Sweden)
     await sleep(1500);
   }
-  await act('a station over a train: a train', () => tapTrain(1), 3000);
+  await act('a station over a train: a train', () => tapTrain(1), 3000, { live: true });
   await act('a station over a train: a station from its stops', async () => {
     for (let t0 = Date.now(); Date.now() - t0 < 8000; await sleep(300)) if (await has('#panel .tl-row[data-sig]')) break;
     await page.evaluate(() => [...document.querySelectorAll('#panel .tl-row[data-sig]')].at(-1)?.click());
