@@ -585,16 +585,21 @@ try {
     const on = await trailsNow();
     const fit = on.tails.every(f => f.geometry.coordinates.length > 1 && ['ontime', 'some', 'late', 'unknown'].includes(f.properties.late));
     expect(on.pressed === 'true' && on.tails.length >= 3 && fit, `trails on and playing (${k + 1}): button ${on.pressed}, ${on.tails.length} trails for ${on.moving} moving trains`);
-    // paused they draw back into their trains (Max, 2026-11-29: "Rewind trails should fade with time. Now they seem to
-    // stay when stopped"): shorter after 2 s, gone after 4.5
+    // laid behind the trains as they drive (Max, 2026-12-05: "They should be LEFT by the train, not fly out"): after a
+    // jump and 1.5 s at ×60 a trail is the way of the trains' time played (a minute or two), not 40 minutes at once, and
+    // it is longer after 1.5 s more
+    const g0 = tailLen(on), m0 = await page.evaluate(() => window.__day.tailMs() / 60000);
+    await playFor(1500);
+    const g1 = tailLen(await trailsNow()), m1 = await page.evaluate(() => window.__day.tailMs() / 60000);
+    expect(g0 > 0 && m0 < 10 && m1 > m0 && g1 > g0, `playing, the trails are laid as the trains drive: ${m0.toFixed(1)} then ${m1.toFixed(1)} min of the trains' time (want under 10, then more), on the map ${g0.toFixed(3)} then ${g1.toFixed(3)} (want longer)`);
+    // paused they stay as they are (Max, 2026-12-05: "a pause should do just that - pause"; until then they drew back
+    // into their trains in 4 s): the same length and count after 4.5 s
     await pause();
     await sleep(300);
-    const p0 = tailLen(await trailsNow());
-    await sleep(1900);
-    const p1 = tailLen(await trailsNow());
-    await sleep(2500);
-    const p2 = await trailsNow();
-    expect(p0 > 0 && p1 < p0 * 0.75 && p2.tails.length === 0, `paused, the trails draw back: ${p0.toFixed(3)} then ${p1.toFixed(3)} after 2 s (want under 3/4), ${p2.tails.length} trails after 4.5 s (want none)`);
+    const s0 = await trailsNow(), p0 = tailLen(s0);
+    await sleep(4500);
+    const s2 = await trailsNow(), p2 = tailLen(s2);
+    expect(p0 > 0 && Math.abs(p2 - p0) <= p0 * 0.01 && s2.tails.length === s0.tails.length, `paused, the trails stay: ${p0.toFixed(3)} then ${p2.toFixed(3)} after 4.5 s, ${s0.tails.length} then ${s2.tails.length} trails (want the same)`);
     await fingerTap(page, '#day .day-trails');
     await sleep(700);
     const off = await trailsNow();

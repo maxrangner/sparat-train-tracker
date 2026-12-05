@@ -163,8 +163,8 @@ const trailsWatch = async (p) => {
     requestAnimationFrame(frame);
   }));
 };
-// Rewind's trails drawing back when play stops (the scene "rewind pause with trails"; src/day-view.js tailMs: from the
-// length grown to, or the longest trail drawn, down to nothing in 4 s of watching). act: the pause tapped, then 5 s
+// Rewind's trails when play stops (the scene "rewind pause with trails"; since 2026-12-05 they stay as they are, Max: "a
+// pause should do just that - pause"; until then they drew back into their trains in 4 s). act: the pause tapped, then 5 s
 // watched from the page's first frame that is paused; what it says: the trails at the pause, their length in all every
 // half second after, when none was left, and, of the page's own frames until then, in how many the length in all grew
 // or stood still, and the largest drop between two of them. The length is in km along the line: a trail's end passing
@@ -574,8 +574,8 @@ const SCENES = [
     p.__groups = pair;
     if (pair) { await p.mouse.click(pair[0].x, pair[0].y); await sleep(800); } },
     act: async (p) => { if (p.__groups) await p.mouse.click(p.__groups[1].x, p.__groups[1].y); }, ms: 1000 },
-  // (trails on, playing, then paused: they draw back into their trains in 4 s; Max, 2026-11-29: "Rewind trails should fade
-  // with time. Now they seem to stay when stopped")
+  // (trails on, playing, then paused: they stay as they are; Max, 2026-12-05: "a pause should do just that - pause";
+  // 2026-11-29 to 12-05 they drew back into their trains in 4 s)
   { name: 'rewind trails pause', files: true, setup: async (p) => { await dayBack(p); await p.evaluate(() => { window.__map.jumpTo({ zoom: 10 }); }); await speedTo(p, 3);
     if (await p.evaluate(() => document.querySelector('#day .day-trails').getAttribute('aria-pressed') !== 'true')) await fingerTap(p, '#day .day-trails');
     await playClick(p); await sleep(2500); }, act: p => playClick(p), ms: 4800, frames: 60 },
