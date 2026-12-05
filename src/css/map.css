@@ -101,6 +101,11 @@
     max-width: min(280px, calc(100% - 90px)); padding: 10px 12px; border-radius: 16px; box-shadow: var(--shadow-s); background: var(--card); color: var(--ink);
     font: 500 13.5px/1.4 var(--font); animation: note-in .2s ease-out; }
   @keyframes note-in { from { opacity: 0; transform: translateX(8px); } }
+  /* My location's notes beside its button (src/map.js geoNote: top and right set from the button; Max, 2026-12-05),
+     in the buttons' corner so they move with them; the tap goes to the button, never to the note. */
+  #map .map-note.at-button { top: 0; right: 0; width: max-content; max-width: min(240px, calc(100vw - 100px)); transform: translateY(-50%);
+    pointer-events: none; animation-name: note-in-at; }
+  @keyframes note-in-at { from { opacity: 0; transform: translate(8px, -50%); } }
   /* The map credit: one small see-through line at the bottom left, above the sheet, shown at start and faded on the
      first touch of the map or after 5 s (src/main.js; OpenStreetMap's attribution guidelines allow both; the full
      credits are in About). */

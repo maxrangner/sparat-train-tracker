@@ -527,12 +527,26 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   note.className = 'map-note card';
   note.hidden = true;
   map.getContainer().appendChild(note);
+  // My location's own notes sit beside its button, where the eye is after the tap (Max, 2026-12-05: "notification popup
+  // should be by the button. Now its possible to miss since it s just randomly on the top of the page"): a second note
+  // in the buttons' corner, so it moves with them when the sheet does. Other notes (Rewind's) stay at the top.
+  const geoNote = document.createElement('div');
+  geoNote.className = 'map-note card at-button';
+  geoNote.hidden = true;
+  geoBox?.parentElement?.appendChild(geoNote);
   let noteTimer = null;
-  function showNote(text) {
-    note.textContent = text;
-    note.hidden = false;
+  function showNote(text, atButton = false) {
+    const el = atButton && geoBox?.parentElement ? geoNote : note;
+    (el === note ? geoNote : note).hidden = true;
+    if (el === geoNote) {
+      // (its middle at the button's middle, its right edge 10 px left of the button)
+      geoNote.style.top = `${geoBox.offsetTop + geoBox.offsetHeight / 2}px`;
+      geoNote.style.right = `${geoBox.parentElement.clientWidth - geoBox.offsetLeft + 10}px`;
+    }
+    el.textContent = text;
+    el.hidden = false;
     clearTimeout(noteTimer);
-    noteTimer = setTimeout(() => { note.hidden = true; }, 5000);
+    noteTimer = setTimeout(() => { el.hidden = true; }, 5000);
   }
   // Not on a secure address: the button greyed (round 4: a plain grey icon, not MapLibre's red slash), a tap explains.
   if (!window.isSecureContext) map.getContainer().classList.add('geo-off');
@@ -543,10 +557,10 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   let geoRefused = false;
   // (.geo-refused: the tap reaches the box, as .geo-off's does, src/css/map.css; the look is the control's own)
   const refused = () => { geoRefused = true; map.getContainer().classList.add('geo-refused'); relabelControls(); };
-  geoBox?.addEventListener('pointerdown', () => { if (!window.isSecureContext) showNote(t('noLocation')); else if (geoRefused) showNote(t('locationOff')); }, true);
+  geoBox?.addEventListener('pointerdown', () => { if (!window.isSecureContext) showNote(t('noLocation'), true); else if (geoRefused) showNote(t('locationOff'), true); }, true);
   geolocate.on('error', (e) => {
-    if (!window.isSecureContext) showNote(t('noLocation'));
-    else if (e?.code === 1) { refused(); showNote(t('locationOff')); }
+    if (!window.isSecureContext) showNote(t('noLocation'), true);
+    else if (e?.code === 1) { refused(); showNote(t('locationOff'), true); }
     relabelControls(); here = null;
   });
   // (refused before the page opened: the control asks the browser as it starts and switches its button off without a
@@ -560,12 +574,12 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
   // maplibre-gl 6.16.0 geolocate_control.ts _onSuccess), so its own camera step is the one held back.
   const flyToPlace = geolocate._updateCamera;
   if (typeof flyToPlace === 'function') geolocate._updateCamera = (position) => { if (inSweden(position.coords.longitude, position.coords.latitude)) flyToPlace(position); };
-  geolocate.on('outofmaxbounds', () => showNote(t('outsideSweden')));
+  geolocate.on('outofmaxbounds', () => showNote(t('outsideSweden'), true));
   // Where this phone is while My location is on (Home's "Near you", src/home.js): never stored or sent.
   let here = null;
   const locationListeners = [];
   geolocate.on('geolocate', (e) => {
-    if (!inSweden(e.coords.longitude, e.coords.latitude)) showNote(t('outsideSweden'));
+    if (!inSweden(e.coords.longitude, e.coords.latitude)) showNote(t('outsideSweden'), true);
     here = { lon: e.coords.longitude, lat: e.coords.latitude, at: Date.now() };
     for (const fn of locationListeners) fn({ ...here, accuracy: e.coords.accuracy ?? 0 });
   });
