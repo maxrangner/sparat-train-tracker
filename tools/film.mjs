@@ -242,7 +242,7 @@ const openKey = (p, key) => p.evaluate(key => window.__stack.open(key, { fromMap
 // name, setup (to the moment before), act (the move filmed), ms (how long after it), live (only with --live), files
 // (only with --files), handover (only on the number change's replay), frames (most kept, 40 if not given), spread (a
 // long move: that many frames evenly from all that were painted, each with its time after the move's start, not the
-// first ones numbered), whole (a computer's whole screen in each frame, not the sheet's corner). An act may leave a line in page.__said: written under the scene's name and beside its file.
+// first ones numbered), whole (a computer's whole screen in each frame, not the sheet's corner), touch (a phone's only). An act may leave a line in page.__said: written under the scene's name and beside its file.
 const SCENES = [
   { name: 'train number change', only: '-handover', frames: 150, setup: handoverSetup, act: handoverAct, ms: 2500 },
   // (the way ahead not known, TODO 77: VR 2021 at 09:17 with Skövde taken out; the line dashed straight to Alingsås, the
@@ -279,6 +279,37 @@ const SCENES = [
       for (let i = 1; i <= 12; i++) { await t('touchMove', [[q.x - 20 - 2 * i + 3 * i, q.y + i, 1], [q.x + 20 + 2 * i + 3 * i, q.y + i, 2]]); await sleep(30); }
       await t('touchEnd', []);
     }, ms: 1800, frames: 70 },
+  // (a pinch whose last finger lifts from the card, the part of the card under that finger drawn again meanwhile (a
+  // card's tiles are, as their minutes change; here that part is swapped for its copy): the finger's end went to the
+  // part that had left the page and never reached the document, the sheet went on holding "a pinch", and the next tap
+  // on the map did nothing; the review before version 1, r4-6. Then, 0.6 s after the fingers, a tap on the map: the
+  // card closes, as in 'train half map tap' and 'train compact map tap'; and a second tap. A phone's only)
+  { name: 'train half map pinch, then a map tap', setup: async (p) => { await trainMidTrip(p); await sleep(1200 * SLOW); p.__q = await emptyMap(p); },
+    act: async (p) => {
+      if (!p.__q) return;
+      const cdp = await p.createCDPSession(), q = p.__q, t = (type, pts) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: pts.map(([x, y, id]) => ({ x, y, id })) });
+      // (the second finger's place, and the part of the card it will touch: the one that is swapped)
+      const c = await p.evaluate(() => { const r = document.querySelector('#panel .cd-late, #panel .cd-tiles > *').getBoundingClientRect(), at = { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        window.__touched = document.elementFromPoint(at.x, at.y); return at; });
+      await t('touchStart', [[q.x, q.y, 1]]);
+      await t('touchStart', [[q.x, q.y, 1], [c.x, c.y, 2]]);
+      for (let i = 1; i <= 8; i++) { await t('touchMove', [[q.x - 3 * i, q.y - 2 * i, 1], [c.x, c.y, 2]]); await sleep(30); }
+      const swapped = await p.evaluate(() => { const el = window.__touched; if (!el?.closest('#panel')) return null; el.replaceWith(el.cloneNode(true)); return `${el.tagName.toLowerCase()}${el.className ? `.${el.className}` : ''}`; });
+      // (the map's finger lifts first: a move that no longer names it; an end names no fingers and lifts all that are left)
+      await t('touchMove', [[c.x, c.y, 2]]);
+      await sleep(60);
+      await t('touchEnd', []);                 // (then the card's)
+      await sleep(600);
+      const now = () => p.evaluate(() => `${window.__stack.top()} at height ${window.__stack.level}`);
+      const mid = await now();
+      await p.touchscreen.tap(q.x, q.y);
+      await sleep(1200);
+      const one = await now();
+      // (a second tap, said too: with the fault the first did nothing and the one after it closed the card)
+      await p.touchscreen.tap(q.x, q.y);
+      await sleep(1200);
+      p.__said = `the part of the card under the second finger swapped: ${swapped ?? 'none found'}; 0.6 s after the fingers lifted: ${mid}; after a tap on the map: ${one}; after a second tap: ${await now()}`;
+    }, ms: 0, spread: true, frames: 18, touch: true },
   { name: 'train full map drag', setup: async (p) => { await trainMidTrip(p); await p.evaluate(() => window.__stack.setLevel(2)); await sleep(1200 * SLOW);
     // (a phone at full: only the strip of map at the top is left, above the sheet's grip)
     p.__q = (await emptyMap(p)) ?? await p.evaluate(() => ({ x: innerWidth / 2 + 60, y: Math.max(8, (document.getElementById('sheet').getBoundingClientRect().top - 24) / 2) })); },
@@ -516,6 +547,7 @@ try {
       if (sc.live && !args.includes('--live') && !FILES) continue;   // (Störningar: only with today's trains)
       if (sc.files && !FILES) continue;   // (Rewind: only with the fetcher's files)
       if (sc.wide && size !== 'pc') continue;   // (a computer's only)
+      if (sc.touch && size !== 'phone') continue;   // (a phone's only: fingers)
       if ((sc.only ?? null) !== FIXTURE) continue;   // (a fixture's scenes: only on it, and only they there)
       await sc.setup(page);
       page.__said = null;

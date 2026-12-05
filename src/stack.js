@@ -555,8 +555,17 @@ export function createStack({ sheet, define, roots = [], onPad = () => {}, onCha
   const PINCH_MS = 400;
   let pinchUntil = 0;
   const pinching = () => performance.now() < pinchUntil;
-  document.addEventListener('touchstart', (e) => { if (e.touches.length >= 2) pinchUntil = Infinity; }, { capture: true, passive: true });
-  for (const type of ['touchend', 'touchcancel']) document.addEventListener(type, (e) => { if (pinchUntil === Infinity && !e.touches.length) pinchUntil = performance.now() + PINCH_MS; }, { capture: true, passive: true });
+  // The pinch ends when the last finger lifts. Each finger's end is listened for on the element it touched as well as
+  // on the document: a finger resting on the card whose part under it was drawn again meanwhile (the tiles are, as
+  // their minutes change) ends on an element that has left the page, and that end never reaches the document; the
+  // pinch then never ended, and the next tap on the map did nothing (the review before version 1, r4-6; the same for
+  // the finger's moves: touchMove below). The same listener twice on one element counts once.
+  const pinchEnd = (e) => { if (pinchUntil === Infinity && !e.touches.length) pinchUntil = performance.now() + PINCH_MS; };
+  document.addEventListener('touchstart', (e) => {
+    if (e.touches.length >= 2) pinchUntil = Infinity;
+    for (const type of ['touchend', 'touchcancel']) e.target?.addEventListener?.(type, pinchEnd, { passive: true });
+  }, { capture: true, passive: true });
+  for (const type of ['touchend', 'touchcancel']) document.addEventListener(type, pinchEnd, { capture: true, passive: true });
   function dragEnd() {
     const d = drag;
     drag = null; touching = false;
