@@ -1124,10 +1124,14 @@ export function createMap(container, { onTrainTap, onStationTap, onGroupTap, onD
     // menu. Caught before the map's own key handling, which would move the map and end the following.
     // Not with the focus in the sheet either (the review before version 1, r3-5: after a click on a row or a button in
     // a card, arrow down tilted the map instead of scrolling the list; the cards and lists live in #sheet).
+    // That is for up and down only (the night's second review, 2026-12-05): left and right scroll nothing there, and
+    // after a click on a card's Follow button the focus stays on it, so they no longer turned the followed train's
+    // view. Where a person types, and in Help, Settings and the menu, all four are left alone as before.
     document.addEventListener('keydown', (e) => {
       if (!e.key.startsWith('Arrow') || e.altKey || e.ctrlKey || e.metaKey) return;
-      if (e.target?.closest?.('input, textarea, select, #help, #settings-page, #menu, #sheet, .scale, #day')) return;   // (the scale slider and The day's ribbon use their own)
+      if (e.target?.closest?.('input, textarea, select, #help, #settings-page, #menu, .scale, #day')) return;   // (the scale slider and The day's ribbon use their own)
       const vertical = e.key === 'ArrowUp' || e.key === 'ArrowDown';
+      if (vertical && e.target?.closest?.('#sheet')) return;
       if (!vertical && !following) return;
       e.preventDefault();
       e.stopPropagation();

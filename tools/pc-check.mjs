@@ -9,7 +9,7 @@
 // Not checkable here: the browser's own drag-and-drop of a selection (this test browser makes none), a real mouse.
 // Run: PAGE=http://localhost:5181/ node tools/pc-check.mjs
 import { launch, CARD_HOUR, sleep, address } from './lib/browser.mjs';
-import { waitForMap, setLevel, openChip, openMenu, toRest, openFromMenu } from './lib/screen.mjs';
+import { waitForMap, setLevel, openChip, openMenu, toRest, openFromMenu, openTrainByNumber } from './lib/screen.mjs';
 
 let failed = 0;
 const ok = (good, what) => { console.log(`${good ? 'ok  ' : 'FAIL'} ${what}`); if (!good) failed++; };
@@ -471,6 +471,32 @@ try {
   const free = await pitch();
   ok(free === 30, `the focus on nothing, arrow up: the map's tilt ${free}° (want 30°: the arrows still tilt)`);
   await page.evaluate(() => window.__map.jumpTo({ pitch: 0 }));
+  // 23b. Arrow left and right still turn the map with the focus in the sheet (the night's second review, 2026-12-05,
+  //      after 0dc2107: all four arrow keys were left alone there, but left and right scroll nothing, and after a click
+  //      on a card's Follow button the focus stays on it, so the followed train's view no longer turned). A train's card
+  //      (531), its Follow button clicked until it follows with the focus on the button: arrow right turns the map 15°,
+  //      arrow left back; arrow up leaves the tilt; then the focus on nothing: arrow right turns it 15° as well.
+  await toRest(page); await openTrainByNumber(page, 531); await sleep(2500);
+  const fol = () => page.evaluate(() => ({ on: Boolean(window.__followFocus?.()), inSheet: Boolean(document.activeElement?.closest('#sheet')), what: document.activeElement?.className ?? '' }));
+  let st = await fol();
+  for (let i = 0; i < 2 && !(st.on && st.inSheet); i++) { await page.click('#sheet .sh-follow'); await sleep(1500); st = await fol(); }
+  const bearing = () => page.evaluate(() => Math.round(window.__map.getBearing() * 10) / 10);
+  const turned = (a, b) => Math.round((((b - a + 540) % 360) - 180) * 10) / 10;
+  const b0 = await bearing(), p0 = await pitch();
+  await page.keyboard.press('ArrowRight'); await sleep(450);
+  const b1 = await bearing();
+  await page.keyboard.press('ArrowLeft'); await sleep(450);
+  const b2 = await bearing();
+  await page.keyboard.press('ArrowUp'); await sleep(450);
+  const p1 = await pitch();
+  ok(st.on && st.inSheet && turned(b0, b1) === 15 && turned(b1, b2) === -15 && p1 === p0,
+    `a train followed, the focus on its card's Follow button (${st.on ? 'following' : 'NOT following'}, the focus ${st.inSheet ? `in the sheet, on "${st.what}"` : 'not in the sheet'}): arrow right turned the map ${turned(b0, b1)}°, arrow left ${turned(b1, b2)}° (want 15°, -15°); arrow up: the tilt ${p0}° → ${p1}° (want the same)`);
+  await page.evaluate(() => document.activeElement?.blur());
+  await page.keyboard.press('ArrowRight'); await sleep(450);
+  const b3 = await bearing();
+  ok(turned(b2, b3) === 15, `the focus on nothing, arrow right: the map turned ${turned(b2, b3)}° (want 15°, as with the focus in the sheet)`);
+  await page.evaluate(() => window.__map.jumpTo({ bearing: 0 }));
+  await toRest(page);
   // 24. A width between 599 and 600 px (a browser's page zoom gives such widths; the code review of 2026-11-28): the
   //     phone's look, by the stylesheet and by the program alike. The stylesheet's phone rules said max-width: 599px
   //     beside the computer's min-width: 600px, so at 599.5 px neither held. The page in a frame 599.5 px wide, the
