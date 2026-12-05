@@ -81,6 +81,8 @@ const EN = {
   // The compact train card (2026-11-15)
   lateNow: 'late', earlyNow: 'early', rightNow: 'right now', lateUnknown: 'unknown',
   cdTo: s => `to ${s}`, cdAt: s => `At ${s}`, cdNow: 'Now', cdHere: 'Now', planned: 'planned',
+  offNotYet: (s, at) => `Not on the map yet · leaves ${s} at ${at}`, offOver: 'Not on the map · its trip is over',
+  offCancelled: 'Not on the map · cancelled today', offNoPosition: 'Not on the map right now · no position from the train',
   arrived: 'Arrived', towardsEnd: s => `To ${s}`, timeUnknown: 'time unknown', countDownTo: 'Count down to', nextStop: 'next stop', stopHere: 'here now', endStation: 'end station',
   // A trip's end abroad (src/abroad.js): the card's extra row.
   fromStart: s => `From ${s}`, abroadEnd: 'end', abroadStart: 'start', notRunning: s => `Not running: ${s}`,
@@ -393,6 +395,8 @@ const SV = {
   // The compact train card (2026-11-15)
   lateNow: 'försenat', earlyNow: 'före tid', rightNow: 'just nu', lateUnknown: 'okänt',
   cdTo: s => `till ${s}`, cdAt: s => `Vid ${s}`, cdNow: 'Nu', cdHere: 'Nu', planned: 'enl. tidtabell',
+  offNotYet: (s, at) => `Inte på kartan än · går från ${s} ${at}`, offOver: 'Inte på kartan · resan är slut',
+  offCancelled: 'Inte på kartan · inställt i dag', offNoPosition: 'Inte på kartan just nu · ingen position från tåget',
   arrived: 'Framme', towardsEnd: s => `Mot ${s}`, timeUnknown: 'tid okänd',
   fromStart: s => `Från ${s}`, abroadEnd: 'slut', abroadStart: 'start', notRunning: s => `Går inte: ${s}`,
   country: c => ({ NO: 'Norge', DK: 'Danmark', DE: 'Tyskland', AT: 'Österrike', IT: 'Italien', NL: 'Nederländerna', PT: 'Portugal' })[c] ?? c, countDownTo: 'Räkna ner till', nextStop: 'nästa', stopHere: 'står här', endStation: 'slutstation',

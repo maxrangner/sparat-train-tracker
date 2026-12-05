@@ -10,7 +10,7 @@
 import { fetchRoute } from './trafikverket.js';
 import { lateClass } from './lateness.js';
 import { minutesText } from './tag.js';
-import { roll, flash, reduceMotion, glideHeight } from './motion.js';
+import { roll, flash, reduceMotion, glideHeight, ms, easing } from './motion.js';
 import { stateHtml } from './state.js';
 import { icon } from './icons.js';
 import { t, failText } from './i18n.js';
@@ -326,6 +326,23 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
   // The minutes late now: as on the map while the train is on it, else from its route.
   const lateNow = stops => { const m = lateOf?.(openId); return m === undefined ? routeLate(stops) : m; };
 
+  // A train that isn't on the map (a shared or starred link, a search pick): one line over the tiles that says so and why
+  // (Max, 2026-12-05: a shared train not on the map "just opens cold ... Should display a clear message"): not left yet
+  // (where from and when), its trip over, cancelled, or on its way with no position from it. '' while it is on the map.
+  // It glides open and shut in its own box (.cd-off-wrap, over the tiles): a train leaving the map with its card open (its
+  // trip over) pushed the tiles down a row in one frame (film 'train not on map open', 2026-12-05).
+  function offMap(stops, nextIdx) {
+    // (tools/film.mjs: the line put on and off by hand on a train on the map, window.__offMap = text or ''; the developer's page only)
+    if (import.meta.env.DEV && typeof window.__offMap === 'string') return window.__offMap;
+    if (!openId || lateOf?.(openId) !== undefined) return '';
+    const first = stops.find(s => !momentOf(s).canceled), x = first && (first.dep ?? first.arr);
+    const text = wholeCancelled(stops) ? t('offCancelled')
+      : nextIdx === -1 ? t('offOver')
+        : stops.indexOf(first) >= nextIdx && x && !x.actual ? t('offNotYet', stationName(first.station), time(x.estimated ?? x.planned))
+          : t('offNoPosition');
+    return text;
+  }
+
   // The two tiles, the stop list and the trip line: everything that changes with the clock.
   function glance(stops, nextIdx) {
     const late = lateNow(stops);
@@ -469,6 +486,22 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
     if (line && g.nowLine && line.textContent !== g.nowLine) line.textContent = g.nowLine;
     // the tiles (lateness, the time to the stop, its chooser), then the page's parts (why it stands), then the trip line
     // (Max, 2026-11-23: "lateness and arrival time and disruption reason comes before the progress bar")
+    const off = offMap(stops, nextOf(stops)), wrap = el.querySelector('.cd-off-wrap');
+    if (wrap && wrap._t !== off) {
+      // (on the card's first drawing at once; later its height glides, as the messages' box does (glideHeight): a CSS
+      // transition of the box was ended at once by the sheet's measuring, the card a row lower in one frame)
+      const first = wrap._t === undefined, h0 = wrap.offsetHeight;
+      wrap._t = off;
+      if (off) wrap.innerHTML = `<p class="cd-off">${icon('info', 16)}<span>${esc(off)}</span></p>`;   // (shut: its words stay while it glides)
+      const h1 = off ? wrap.offsetHeight : 0;
+      wrap._glide?.cancel();
+      if (first || reduceMotion() || h0 === h1) { if (!off) wrap.innerHTML = ''; }
+      else {
+        wrap.style.overflow = 'clip';
+        const a = wrap._glide = wrap.animate([{ height: `${h0}px`, boxSizing: 'border-box', opacity: off ? 0 : 1 }, { height: `${h1}px`, boxSizing: 'border-box', opacity: off ? 1 : 0 }], { duration: ms('fold'), easing: easing('ui') });
+        a.finished.then(() => { wrap.style.overflow = ''; if (!wrap._t) wrap.innerHTML = ''; }, () => {});
+      }
+    }
     const html = `<div class="cd-tiles">${g.tiles}</div>${g.list}`;
     const tb = el.querySelector('.cd-tb');
     if (tb && tb._h !== g.trip) { tb.innerHTML = g.trip; tb._h = g.trip; }
@@ -652,7 +685,7 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
     el.innerHTML =
       head(train, route.product) +
       (stops.length
-        ? `<div class="cd"></div><div class="way-row-slot"></div><div class="cd cd-tb"></div>` +
+        ? `<div class="cd-off-wrap"></div><div class="cd"></div><div class="way-row-slot"></div><div class="cd cd-tb"></div>` +
           `<button class="panel-more" type="button"><span class="more"><span class="more-sign"></span>${t('allStops')}${icon('chevronDown', 16)}</span><span class="less">${t('fewerStops')}${icon('chevronDown', 16)}</span></button>` +
           '<div class="way-slot"></div><div class="tv-slot"></div>' +
           `<div class="panel-table tl"><div class="tl-head">` +
