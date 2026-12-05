@@ -149,12 +149,23 @@ export function createDayView({ history, overview = async () => null, stationNam
     if (s.err) return now() - s.at > errWait(s);
     return now() - s.at > RETRY_MS && now() - (slot + 1) * HISTORY_MS < FRESH_MS + delay;
   }
-  function want(slot, first = false) {
+  // quiet: asked again by the page itself (askFailedAgain), not by the person: the slot stays the gap it is while its
+  // file is asked for (marked retrying), so a play inside that quarter is not held and the bar keeps its stripes; it
+  // turns 'ok' when the file comes, or the gap again with its error and tries. Until this, each such retry made the slot
+  // 'loading': the clock stopped at every one (after 31 s, 61 s, 2 min …) for as long as the request took, up to its
+  // limit on a hanging line, and the bar flipped from striped to loading (the code review of 2026-12-05, after 4864923).
+  // The person's own ask (a seek, a play coming to the quarter) is as it was: loading, the clock waits; also for a slot
+  // being asked quietly just then (no second request).
+  const quietly = new Set();   // (the slots in the queue that were asked quietly)
+  function want(slot, first = false, quiet = false) {
     if (slot < firstSlot() - 1 || slot > lastDone()) return;
     const s = slots.get(slot);
+    if (s?.retrying) { if (!quiet) slots.set(slot, { state: 'loading' }); return; }
     if (s && s.state !== 'gap') return;
     if (s && !retryable(s, slot)) return;
     const i = queue.indexOf(slot);
+    if (!quiet) quietly.delete(slot);
+    else if (i < 0) quietly.add(slot);
     if (i >= 0) { if (!first) return; queue.splice(i, 1); }
     if (first) queue.unshift(slot); else queue.push(slot);
     pump();
@@ -163,8 +174,9 @@ export function createDayView({ history, overview = async () => null, stationNam
     while (active < AT_ONCE && queue.length) {
       const slot = queue.shift();
       active++;
-      const tries = slots.get(slot)?.err ? (slots.get(slot).tries ?? 1) + 1 : 1;
-      slots.set(slot, { state: 'loading' });
+      const was = slots.get(slot), quiet = quietly.delete(slot) && was?.state === 'gap';
+      const tries = was?.err ? (was.tries ?? 1) + 1 : 1;
+      slots.set(slot, quiet ? { ...was, retrying: true } : { state: 'loading' });
       history(slot * HISTORY_MS, slot * HISTORY_MS).then(({ slots: got = [] }) => {
         const x = got[0];
         if (x?.rows) { day.add(x); slots.set(slot, { state: 'ok', ...statsOf(x.rows) }); if (T !== null) draw(); }
@@ -220,8 +232,8 @@ export function createDayView({ history, overview = async () => null, stationNam
   // only by retryable's rule for a slot just finished.
   function askFailedAgain() {
     const here = T === null ? null : historySlot(T);
-    const due = [...slots].filter(([slot, s]) => s.state === 'gap' && s.err && retryable(s, slot)).map(([slot]) => slot);
-    for (const slot of due) want(slot, slot === here);
+    const due = [...slots].filter(([slot, s]) => s.state === 'gap' && s.err && !s.retrying && retryable(s, slot)).map(([slot]) => slot);
+    for (const slot of due) want(slot, slot === here, true);   // (quietly: want)
   }
   function keepUp() { takeOverview(); askFailedAgain(); }
 

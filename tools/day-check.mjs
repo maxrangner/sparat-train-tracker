@@ -24,7 +24,8 @@
 //   it needs the server's files.
 //   On a page of its own, after the rest: a history file whose request fails once (the connection cut) is a gap at first and,
 //   with nothing touched, is asked again by itself after its wait (31 s) and its trains come; the file that is not
-//   there is not asked again meanwhile.
+//   there is not asked again meanwhile. A play at ×1 inside that quarter meanwhile: its clock is not held while the
+//   file is asked again (the answer made 3 s slow), and the slot stays a gap until the file is in.
 //   The slider: its three names (Sweden all of Sweden flat, Town zoom 11 flat, Trackside zoom 16.2 tilted 60°), the
 //   compass only while turned or tilted, the thumb following a zoom by other means; a followed train stays where it
 //   is held while the slider zooms.
@@ -74,6 +75,7 @@ const fileOf = slot => JSON.parse(readFileSync(join(dir, `history-${slot}.json`)
 
 const asked = new Map();        // history file name -> how many times it was asked for
 const failOnce = new Set();     // history file names whose next answer is cut off halfway (a phone going into a tunnel)
+const slowOnce = new Set();     // history file names whose next answer comes 3 s later still
 const live = await freePort(), port = await freePort();
 const fetcher = spawn(process.execPath, ['fetcher/main.mjs', '--env', '.env', '--replay', RUSH_HOUR, '--serve', String(live), '--minutes', HOLD ? '120' : '10'], { stdio: 'ignore' });   // (held for filming: long enough for a whole film)
 const server = createServer(async (req, res) => {
@@ -86,6 +88,7 @@ const server = createServer(async (req, res) => {
     // (cut after the answer has begun: a connection closed before any answer the browser asks again by itself, and the
     // page never hears of it; seen here 2026-12-05)
     if (failOnce.delete(name)) { res.writeHead(200, head); res.write('{"t":'); return setTimeout(() => res.socket?.destroy(), 50); }
+    if (slowOnce.delete(name)) await sleep(3000);   // (a slow line: what happens on the page while the answer is awaited)
     const f = join(dir, name);
     if (!existsSync(f)) { res.writeHead(404, { ...head, 'Cache-Control': 'no-store' }); return res.end('{}'); }
     res.writeHead(200, head); return res.end(readFileSync(f));
@@ -129,9 +132,24 @@ try {
     const gapAsked = asked.get(gapName) ?? 0;
     expect(failed && asked.get(name) === 1, `a history file whose request is cut off: its slot ${failed ? 'a gap' : 'not a gap'} after ${asked.get(name) ?? 0} request(s) (a gap after 1 wanted)`);
     const t0 = Date.now();
-    const came = await until(page, s => window.__day.state().slots[s] === 'ok', 50000, slot);
+    // A play inside the failed quarter is not held by that retry, and the slot stays the gap it is meanwhile (the code
+    // review of 2026-12-05: the page's own retry made the slot 'loading', so the clock stopped for as long as the
+    // request took and the bar flipped from striped to loading). Played at ×1 from here (40 s of the quarter's 15
+    // minutes); the retry's answer is held 3 s more, and the moment is read when the request comes and 2 s later.
+    slowOnce.add(name);
+    await page.evaluate(() => { const el = document.querySelector('#day .day-speed'); el.value = '0'; el.dispatchEvent(new Event('input', { bubbles: true })); if (!window.__day.rate) window.__day.play(); });
+    const look = () => page.evaluate(s => ({ T: window.__day.moment, state: window.__day.state().slots[s], rate: window.__day.rate }), slot);
+    while (Date.now() - t0 < 50000 && asked.get(name) !== 2) await sleep(50);
+    const r1 = await look();
+    await sleep(2000);
+    const r2 = await look();
+    expect(asked.get(name) === 2 && r1.rate === 1 && r1.state === 'gap' && r2.state === 'gap' && r2.T - r1.T >= 1500,
+      `a play at ×1 inside the failed quarter, while its file is asked again: the slot ${r1.state} then ${r2.state} (want a gap both times), the clock moved ${((r2.T - r1.T) / 1000).toFixed(1)} s in 2 s (want 1.5 at least; speed ×${r1.rate})`);
+    const came = await until(page, s => window.__day.state().slots[s] === 'ok', 50000 - (Date.now() - t0), slot);
     const took = Math.round((Date.now() - t0) / 1000);
-    const file = fileOf(slot), inFile = file.trains.map(r => historyOf(r, file.t)).filter(h => h.from <= at && h.until + 60000 >= at).length;
+    await page.evaluate(() => { if (window.__day.rate) window.__day.play(); });   // (paused again: the moment still for what follows)
+    before.T = await page.evaluate(() => window.__day.moment);
+    const file = fileOf(slot), inFile = file.trains.map(r => historyOf(r, file.t)).filter(h => h.from <= before.T && h.until + 60000 >= before.T).length;
     // (waited for: paused this far out the map draws its trains again once a second; a look 0.8 s after the file came
     // saw the old 29 trains one run in two, 2026-12-05)
     await until(page, n => (window.__last3d ?? []).length > n, 5000, before.drawn + inFile / 2);
