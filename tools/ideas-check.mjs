@@ -607,11 +607,26 @@ try {
     ok(await top(p) === 'home', `the address changed to another #view, no reload: nothing opens (on top: ${await top(p)})`);
     const other = await p.evaluate(() => { const r = window.__trains.reports().find(x => /^\d{2,5}$/.test(String(x.number)) && String(x.number) !== '531'); return r && { id: r.id, number: String(r.number) }; });
     await p.evaluate(() => { window.__loadedAt = performance.timeOrigin; });
+    const entry = () => p.evaluate(() => window.navigation?.currentEntry?.index ?? null);   // (where in the tab's history the page is)
+    const entryBefore = await entry();
     await setHash('train', other.number);
     const opened = await until(p, n => String(window.__stack.top()).startsWith('train:') && document.querySelector('#panel .panel-title strong')?.textContent === n, 8000, other.number);
     const after = await p.evaluate(() => ({ hash: location.hash, top: window.__stack.top(), same: window.__loadedAt === performance.timeOrigin }));
     ok(opened && after.same, `the address changed to #train=${other.number}, no reload: its card opens (on top: ${after.top})`);
     ok(!/(^|[#&])train=\d/.test(after.hash), `the link leaves the address again (now "${after.hash}")`);
+    // The browser's back after such a link (the code review of 2026-12-05: the link's own history entry stayed under the
+    // sheet's back guard, so after the card was closed one or two back presses did nothing before the page was left):
+    // one press closes the card and the page is on the history entry it was on before the link, the same page still.
+    if (entryBefore === null) console.log('note the browser\'s back after a pasted link: this browser tells no place in its history; not checked');
+    else {
+      await sleep(600);
+      await p.evaluate(() => history.back());
+      await until(p, () => window.__stack.top() === 'home', 4000);
+      await sleep(600);
+      const back1 = await p.evaluate(() => ({ top: window.__stack.top(), same: window.__loadedAt === performance.timeOrigin }));
+      const entryAfter = await entry();
+      ok(back1.top === 'home' && back1.same && entryAfter === entryBefore, `the browser's back after the pasted link: on top ${back1.top} (want home), the history entry ${entryAfter} (want ${entryBefore}, where the page was before the link: no entry of the link's left under it)`);
+    }
     if (p.errors.length) ok(false, `page errors: ${p.errors.join(' | ')}`);
     await p.close();
   }

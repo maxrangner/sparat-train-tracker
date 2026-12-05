@@ -455,10 +455,25 @@ if (sharedAt) openShared(sharedAt, true);
 // address changed and nothing happened, the link was read once at the start (v1 review r5-6 B, 2026-12-05). The same
 // as at the start: out of the address, the train opened (no run today: the search on its number). Only #train=<number>:
 // the other keys (#view, #debug, #replay) are read at the start as before, a change of them does nothing.
+// The link made a history entry of its own (the browser's, for the changed address): stepped back off it first, then the
+// train opened. Opened on it, the sheet's back guard (src/stack.js) went on top of that entry: after the card and the
+// pages under it were closed with the browser's back, two more presses did nothing before the page was left (one with
+// nothing open before the link; the code review of 2026-12-05, seen in the test browser). Back on the entry from before
+// the link the address is without #train= again. Should that step not come (nothing to step back to), as before: the
+// link out of the address, the train opened where it is.
 addEventListener('hashchange', () => {
   const number = sharedNumber();
   if (!number) return;
-  dropShared();
-  openShared(number, false);
+  let done = false;
+  const go = () => {
+    if (done) return;
+    done = true;
+    removeEventListener('popstate', go);
+    if (sharedNumber()) dropShared();
+    openShared(number, false);
+  };
+  addEventListener('popstate', go);
+  setTimeout(go, 700);
+  history.back();
 });
 if (import.meta.env.DEV) window.__ideas = { myTrains, ride, peek, shop, why: id => trainPages.why(id), stoodFor: id => trainPages.stoodFor(id), favourites };
