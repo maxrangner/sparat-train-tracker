@@ -6,7 +6,8 @@
 // (Växelfel), Share (the copied-link way: the browser's share sheet taken away), "Add my change" pinned, Peek (a held
 // station, then a plain tap still opens its board), "You seem to be on" (a fake location riding a recorded train:
 // offered, the ride page; its next stop by the card's rules, on made-up stops and for a train standing at a station; the
-// GPS watch off 5 minutes after the last tap on My location, held on by the offer and the ride page; an offer ended, and the watch then off, also when no fix comes any more), a #train=531 link (opens it, leaves the address;
+// GPS watch off 5 minutes after the last tap on My location, held on by the offer and the ride page; an offer ended, and the watch then off, also when no fix comes any more;
+// with the ride page open the offer kept through a time with no fixes, its line not put up over the page), a #train=531 link (opens it, leaves the address;
 // the address changed to a #train= link with the page already open: that train opens too, also after the train style
 // was changed in Settings), the shop window in landscape (starts when
 // idle, a touch ends it, off in Settings).
@@ -504,6 +505,22 @@ try {
       await sixMinutesOn();
       for (let i = 0; i < 3; i++) { await sleep(1000); await fixAt(); }
       ok(await watching() && await top(page) === `ride:${rider.id}`, '6 minutes after the tap, the ride page open: still watching');
+      // A tunnel while riding (the night's second review, 2026-12-05, after 05ba7a6): with the ride page open and no
+      // fixes for longer than the offer's keep time (2 minutes), the offer was ended, so the first fix after the tunnel
+      // put "You seem to be on …" up again, over the ride page. Here: one last fix with poor accuracy (500 m, as at a
+      // tunnel's mouth: the match is kept on it, src/seem-on.js), then none for 47 s (the drawing delay's 25 s and 15 s
+      // more: no fix places the phone any more), the last match moved 3 minutes back (pretendOfferSeen), then fixes
+      // again for 10 s: the offer is still the ridden train's and its line never shows over the ride page.
+      const mouth = posAt(rider.list, await page.evaluate(() => window.__now()));
+      if (mouth) await page.setGeolocation({ latitude: mouth.lat, longitude: mouth.lon, accuracy: 500 });
+      await sleep(47000);
+      await page.evaluate(() => window.__ideas.ride.pretendOfferSeen?.(3 * 60000));
+      await sleep(3000);
+      const kept = await page.evaluate(() => window.__ideas.ride.offer?.id ?? null);
+      let lineOver = false, fed = 0;
+      for (let i = 0; i < 10 && !lineOver; i++) { if (await fixAt()) fed++; await sleep(1000); lineOver = await page.evaluate(() => window.__line.shown === 'seemon'); }
+      ok(Boolean(mouth) && fed > 0 && kept === rider.id && !lineOver && await top(page) === `ride:${rider.id}`,
+        `the ride page open, no fixes for 3 minutes (a tunnel), then ${fed} fixes again: the offer ${kept === rider.id ? 'kept' : `gone (${kept})`}, its line ${lineOver ? 'put up again over the ride page' : 'not shown'} (want kept, not shown; on top: ${await top(page)})`);
       // × on the offer: not offered again
       await toRest(page);
       // (the ride page closed: 5 minutes more from then, not off at once)

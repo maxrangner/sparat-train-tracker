@@ -109,8 +109,12 @@ export function createRide({ map, stack, line, drawDelay, frame, info, stationNa
     // An offer ends LINE_KEEP_MS after the last fix that matched, also when no fix comes any more (a tunnel, indoors;
     // the code review of 2026-12-05): it was ended only further down, where a fix had been fed, so with the fixes gone
     // its line stayed, held() stayed true and the watch above never stopped: the battery case GPS_KEEP_MS is for.
+    // Not while the ride page is open (riding; the night's second review, 2026-12-05): the page holds the watch by
+    // itself and the offer has no line then. Ended there too, after a tunnel longer than LINE_KEEP_MS the first fix
+    // that matched found no offer and put "You seem to be on …" up again, over the ride page. Once the page is closed
+    // the offer ends by its time as above.
     const T = now() - drawDelay;
-    const endOffer = () => { if (offer && T - offerSeen > LINE_KEEP_MS) { offer = null; showOffer(); } };
+    const endOffer = () => { if (riding === null && offer && T - offerSeen > LINE_KEEP_MS) { offer = null; showOffer(); } };
     if (!fixes.length) { endOffer(); return; }
     if (T - lastFed < FEED_MS - 50) return;
     const p = placeAt(T);
