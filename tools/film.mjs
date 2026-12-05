@@ -219,6 +219,11 @@ const inSwedish = async (p) => {
   await until(p, () => Boolean(window.__stack?.top()) && (window.__trains?.count ?? 0) > 0, 30000);
   await sleep(3000);
 };
+// A look chosen with Settings' own button (it waits in the page while Settings is shut), and stored by the page itself
+const lookChosen = async (p, look) => {
+  await p.evaluate(v => document.querySelector(`#settings .seg[data-key="theme"] [data-v="${v}"]`).click(), look);
+  if (!(await p.evaluate(v => JSON.parse(localStorage.getItem('settings') ?? '{}')?.theme === v, look))) throw new Error(`the look ${look} was not stored (Settings' button did not take the click)`);
+};
 // About open at full (its More tapped where there is one), and its last line glided into view
 const aboutOpen = async (p) => { await openFromMenu(p, 'about'); await p.evaluate(() => { const m = document.querySelector('#sheet button.panel-more'); if (m && m.offsetParent) m.click(); }); await sleep(1200 * SLOW); };
 const aboutEnd = p => p.evaluate(() => document.getElementById('about-version').scrollIntoView({ block: 'end', behavior: 'smooth' }));
@@ -564,6 +569,15 @@ const SCENES = [
   { name: 'cold start dark', whole: true, frames: 24,
     setup: async (p) => { await p.setJavaScriptEnabled(true); await p.reload({ waitUntil: 'domcontentloaded' }); await until(p, () => Boolean(window.__stack?.top()), 30000); await sleep(2500); },
     act: p => p.reload({ waitUntil: 'domcontentloaded' }), ms: 2500 },
+  // (Light chosen in Settings on a dark phone, the page opened anew: light from the first painted frame, no dark start
+  // screen until the program comes (index.html's first script reads the stored look as src/settings.js does; the rest
+  // of r6-7). setup: Light chosen with Settings' own button, so what is stored is the page's own; after: Auto again,
+  // for the scenes that follow and the next size. What it says: what was stored, and that the browser says dark)
+  { name: 'cold start light on a dark phone', whole: true, frames: 24,
+    setup: async (p) => { await p.setJavaScriptEnabled(true); await lookChosen(p, 'light'); await p.reload({ waitUntil: 'domcontentloaded' }); await until(p, () => Boolean(window.__stack?.top()), 30000); await sleep(2500); },
+    act: async (p) => { await p.reload({ waitUntil: 'domcontentloaded' });
+      p.__said = await p.evaluate(() => `stored: ${localStorage.getItem('settings')}; the browser says ${matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'}`); },
+    ms: 2500, after: async (p) => { await until(p, () => Boolean(window.__stack?.top()), 30000); await lookChosen(p, 'auto'); } },
   // (a card or a board that can't be loaded: one plain sentence in the page's language, no computer text after it;
   // Max, 2026-12-05. The connection cut; a server's bad answer; a station's board)
   { name: 'train card load fails', setup: async (p) => { await inSwedish(p); await ownTimetable(p); await failing(p, 'useSavedRoutes', true); p.__id = (await publicTrains(p))[0]; }, act: p => openKey(p, `train:${p.__id}`), ms: 1800 },
@@ -606,6 +620,7 @@ try {
       await sleep((sc.ms ?? 900) * SLOW);
       await cdp.send('Page.stopScreencast');
       cdp.off('Page.screencastFrame', on);
+      if (sc.after) await sc.after(page);   // (what the scene changed for good, put back: a stored setting)
       const shown = frames.filter(f => f.t >= t0 - 0.03);
       // (the frames up to the last one that differs, at most 40: the rest is the same still picture)
       let last = shown.length - 1;

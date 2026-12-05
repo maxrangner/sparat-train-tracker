@@ -52,10 +52,24 @@
     <!-- (both languages: without the program the page can't know which) -->
     <noscript><div class="splash-loading splash-noscript">Spårat behöver JavaScript.<br>Spårat needs JavaScript.</div></noscript>
     <script>
-      // The phone's light or dark on <html> at once, before the first picture (the review before version 1, r6-7), as
-      // src/settings.js says it a moment later for the look chosen. Only the phone's: a look chosen in Settings (Light
-      // on a dark phone) still comes with the program, since reading it here would be src/settings.js's rule twice.
-      document.documentElement.setAttribute('data-theme', window.matchMedia && matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+      // Light or dark on <html> at once, before the first picture (the review before version 1, r6-7), as
+      // src/settings.js says it a moment later: the look chosen (the address's theme=, else the one Settings stored),
+      // and on Auto the phone's. Until 2026-12-05 only the phone's: Light on a dark phone started dark for a moment.
+      // KEEP IN STEP with src/settings.js (its `saved`, valid.theme and isDark): the same store and name, only a
+      // plain object counts, a stored version number of any height is read, a value that is not a look is skipped.
+      (function () {
+        var look = new URLSearchParams(location.hash.slice(1)).get('theme');
+        var known = function (v) { return v === 'auto' || v === 'light' || v === 'dark'; };
+        if (!known(look)) {
+          look = 'auto';
+          try {
+            var s = JSON.parse(localStorage.getItem('settings') || '{}');
+            if (s && typeof s === 'object' && !Array.isArray(s) && known(s.theme)) look = s.theme;
+          } catch (e) { /* storage blocked or broken: Auto */ }
+        }
+        var dark = look === 'dark' || (look === 'auto' && Boolean(window.matchMedia) && matchMedia('(prefers-color-scheme: dark)').matches);
+        document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light');
+      })();
       // The word in the page's language at once (src/i18n.js takes over when the program has loaded): the address's
       // lang=, else the language chosen in Settings, else the phone's (as src/settings.js decides).
       (function () {

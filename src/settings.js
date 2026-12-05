@@ -152,6 +152,8 @@ export const onSettingChange = fn => listeners.push(fn);
 const changed = key => { for (const fn of listeners) fn(key); };
 
 // Dark or light now, as chosen (Auto: as the phone is set now). The page's colours follow <html data-theme>.
+// KEEP IN STEP with index.html's first script, which says the same before the program has loaded (the start screen's
+// colours: the address's theme=, else the stored one, read as `saved` is above, checked as valid.theme does).
 const phoneDark = typeof matchMedia === 'function' ? matchMedia('(prefers-color-scheme: dark)') : null;
 export const isDark = () => settings.theme === 'dark' || (settings.theme === 'auto' && Boolean(phoneDark?.matches));
 // The page's colours (src/colours.js) as CSS variables on <html>, for the theme, accent and colour-blind mode now.
