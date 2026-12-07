@@ -69,6 +69,16 @@ export async function selfCheck(where, cfg, args) {
     try { one = (await markerCheck(cfg)) ?? 'the bucket answers; .sparat-data is there'; } catch (e) { one = e.message; }
     row('R2 (look for the marker, nothing written)', one, one.startsWith('the bucket answers'));
   } else console.log('self-check      R2: skipped (no upload settings readable here)');
+  // 8. The viewer count: today's lines asked for (nothing written), when its settings are readable here.
+  if (cfg.COUNT_URL) {
+    let got;
+    try {
+      const { createCountReader } = await import('./count-reader.mjs');
+      const r = await createCountReader(cfg, { callMs: 10000 }).read(new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm' }), 0);
+      got = `answers (${r.lines} lines today${r.more ? ', more' : ''})`;
+    } catch (e) { got = e.cause?.code ?? e.message; }
+    row('the viewer count (read today, nothing written)', got, got.startsWith('answers'));
+  } else console.log('self-check      the viewer count: skipped (no COUNT_URL here)');
 
   const ok = rows.every(Boolean);
   console.log(`self-check ${ok ? 'done: all as expected' : 'done: NOT as expected, see FAIL above'}`);

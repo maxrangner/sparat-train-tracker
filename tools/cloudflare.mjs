@@ -10,7 +10,8 @@
 // (Cloudflare's rule, developers.cloudflare.com/r2/api/tokens: the key id is the token's id, the secret the SHA-256
 // of its value).
 // apply, in this order, so nothing is public before it is guarded:
-//   1. the D1 database "sparat" and its guard table; the guard Worker "sparat-guard" and its 5-minute timer;
+//   1. the D1 database "sparat" and its guard table; the guard Worker "sparat-guard" and its 5-minute timer; the count's
+//      tables, its key (COUNT_SECRET, COUNT_URL into the env file) and its Worker "sparat-count" at count.spårat.app;
 //   2. the zone's custom rules (the guard's block rule, off unless it is shut; the junk rules), the speed limit, the
 //      cache rule, the URL rules (index.html, paused), the header rules, Always Use HTTPS, Smart Tiered Cache;
 //   3. the buckets "sparat" and "sparat-data", then their addresses spårat.app and data.spårat.app.
@@ -19,6 +20,7 @@ import { createHash, randomBytes } from 'node:crypto';
 import { gzipSync } from 'node:zlib';
 import { settingsIn } from './key-search.mjs';
 import { createR2, SITE_BUCKET, DATA_BUCKET } from '../fetcher/r2.mjs';
+import { TABLES as COUNT_TABLES } from '../count/worker.mjs';
 
 const args = process.argv.slice(2);
 const arg = n => { const i = args.indexOf(n); return i < 0 ? null : args[i + 1]; };
@@ -170,6 +172,40 @@ async function putGuard(db) {
   say('the guard Worker is up, run every 5 minutes, at no address');
 }
 
+// ---------- the count Worker (docs/cloudflare-move.md step 6) ----------
+// count/worker.mjs as "sparat-count" at https://count.spårat.app (a Workers custom domain; if Cloudflare refuses the
+// name, a route on a proxied AAAA record 100:: instead, decided in the plan). Its tables in D1 "sparat"; its reading
+// key COUNT_SECRET made once (32 random bytes) and written into the env file with COUNT_URL. Free plan: past 100,000
+// requests a day it answers errors, it is never billed.
+const COUNT_HOST = `count.${ZONE}`;
+async function putCount(db) {
+  for (const t of COUNT_TABLES) await sql(db, t);
+  if (!cfg.COUNT_SECRET || cfg.COUNT_URL !== `https://${COUNT_HOST}/i`) {
+    setLines({ COUNT_URL: `https://${COUNT_HOST}/i`, ...(cfg.COUNT_SECRET ? {} : { COUNT_SECRET: randomBytes(32).toString('hex') }) });
+    say(`wrote COUNT_URL${cfg.COUNT_SECRET ? '' : ', COUNT_SECRET'} into ${envPath}`);
+  }
+  const form = new FormData();
+  const bindings = [{ type: 'd1', name: 'DB', database_id: db }, { type: 'secret_text', name: 'COUNT_SECRET', text: cfg.COUNT_SECRET }];
+  form.append('metadata', new Blob([JSON.stringify({ main_module: 'worker.mjs', compatibility_date: '2026-11-01', bindings })], { type: 'application/json' }));
+  form.append('worker.mjs', new Blob([readFileSync('count/worker.mjs')], { type: 'application/javascript+module' }), 'worker.mjs');
+  await api('PUT', `/accounts/${A}/workers/scripts/sparat-count`, form);
+  await api('POST', `/accounts/${A}/workers/scripts/sparat-count/subdomain`, { enabled: false, previews_enabled: false });
+  const domains = (await api('GET', `/accounts/${A}/workers/domains?hostname=${COUNT_HOST}`)).result ?? [];
+  if (!domains.some(d => d.hostname === COUNT_HOST && d.service === 'sparat-count')) {
+    try {
+      await api('PUT', `/accounts/${A}/workers/domains`, { hostname: COUNT_HOST, service: 'sparat-count', zone_id: Z, environment: 'production' });
+      say(`the count Worker: ${COUNT_HOST} asked`);
+    } catch (e) {
+      say(`the custom domain was refused (${e.message}): a route on a proxied AAAA record instead`);
+      const recs = (await api('GET', `/zones/${Z}/dns_records?name=${COUNT_HOST}`)).result ?? [];
+      if (!recs.length) await api('POST', `/zones/${Z}/dns_records`, { type: 'AAAA', name: COUNT_HOST, content: '100::', proxied: true, comment: 'Spårat: the count Worker (route)' });
+      const routes = (await api('GET', `/zones/${Z}/workers/routes`)).result ?? [];
+      if (!routes.some(r => r.pattern === `${COUNT_HOST}/*`)) await api('POST', `/zones/${Z}/workers/routes`, { pattern: `${COUNT_HOST}/*`, script: 'sparat-count' });
+    }
+  }
+  say(`the count Worker is up: https://${COUNT_HOST}/i`);
+}
+
 // ---------- apply ----------
 async function apply() {
   // The S3 keys of the setup token.
@@ -182,6 +218,8 @@ async function apply() {
   await sql(db, GUARD_TABLE);
   await sql(db, `INSERT OR IGNORE INTO guard (id, state, writes_high, why, at, test) VALUES (1, 'open', 0, '', 0, 0)`);
   await putGuard(db);
+  // 1b. the viewer count (step 6): its tables, its reading key, the Worker at count.spårat.app
+  await putCount(db);
 
   // 2. rules (each phase's set replaced whole; the guard's block keeps its state; the pause rules theirs)
   const guardOn = (await rulesOf('http_request_firewall_custom')).find(r => r.ref === 'sparat-guard')?.enabled === true;

@@ -24,7 +24,7 @@ if (arg('map')) { console.log('--map went 2026-12-07: --tiles <address template>
 if (tiles && !/^https?:\/\/\S+\/\{z\}\/\{x\}\/\{y\}\.pbf$/.test(tiles)) { console.log(`--tiles must end in /{z}/{x}/{y}.pbf (got ${tiles})`); process.exit(2); }
 const base = arg('base');
 if (base && !/^\/([a-z0-9-]+\/)+$/.test(base)) { console.log(`--base must look like /dev/ (got ${base})`); process.exit(2); }
-// --count <address of count/i.php>: the viewer count (2026-11-23, src/count.js); only the real site's build has it
+// --count <address of the viewer count, count/worker.mjs: https://count.xn--sprat-nra.app/i>: the viewer count (2026-11-23, src/count.js); only the real site's build has it
 // (tools/deploy.mjs page), so test builds never count.
 const countUrl = arg('count') ?? '';
 const site = arg('site');

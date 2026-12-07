@@ -91,9 +91,14 @@ let uploader = null;
 const shelf = createShelf({ onAdd: (name, f) => uploader?.add(name, f), onRemove: (name, f) => uploader?.remove(name, f) });
 const uploadLib = args.includes('--upload') ? await import('./upload.mjs') : null;
 if (uploadLib) uploader = uploadLib.createUploader(cfg, log, { keep: name => Boolean(shelf.get(name)) });
-// The viewer count (2026-11-23; fetcher/viewers.mjs): read from the count's Worker (docs/cloudflare-move.md step 6;
-// until then none: one.com's day files were read over SFTP).
+// The viewer count (2026-11-23; fetcher/viewers.mjs): its lines read from the count's Worker (count/worker.mjs,
+// fetcher/count-reader.mjs; since 2026-12-07, until then count/i.php's day files over SFTP), when COUNT_URL is set.
 let viewers = null;
+if (cfg.COUNT_URL) {
+  const [{ createViewers }, { createCountReader }] = await Promise.all([import('./viewers.mjs'), import('./count-reader.mjs')]);
+  const reader = createCountReader(cfg);
+  viewers = createViewers({ read: (day, from) => reader.read(day, from), log });
+}
 const feeds = { positions: { mode: 'starting', since: Date.now() }, passings: { mode: 'starting', since: Date.now() }, lastRecordAt: null,
   newestReport: null };   // the newest position report's own time
 const startedAt = Date.now();

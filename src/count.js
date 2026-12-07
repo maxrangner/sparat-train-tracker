@@ -1,8 +1,8 @@
 // The viewer count (Max, 2026-11-23: "how many are using my app and site. Doesn't have to be exact, but ballpark is
 // fine"; our own counter, no third party). While the page or app is shown it says "I'm here" at opening and every
 // 5 minutes: a random id, new each Swedish day, and 'a' (app) or 's' (site). Nothing else: no name, no address kept, no
-// cookie (the day's id waits in the browser's own storage so a reload is the same person). count/i.php on one.com
-// writes it down; the fetcher counts (fetcher/viewers.mjs) and the monitor's morning mail shows the numbers.
+// cookie (the day's id waits in the browser's own storage so a reload is the same person). The count's Worker
+// (count/worker.mjs, count.spårat.app; count/i.php on one.com until 2026-12-07) writes it down; the fetcher counts (fetcher/viewers.mjs) and the monitor's morning mail shows the numbers.
 // Only builds made to count send anything (VITE_COUNT_URL: tools/deploy.mjs page and tools/apk.mjs --public); never
 // the dev page, test builds or a test browser (navigator.webdriver). (The Debug switch "Don't count me" is gone since
 // the settings were thinned; `off` below stays for the check, nothing in the page passes it.)
