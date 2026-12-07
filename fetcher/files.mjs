@@ -2,7 +2,7 @@
 // Every update gets a NEW name made from the time (one.com, measured 2026-11-15: a file replaced under the same name
 // was sometimes served minutes old; a new name never). A page finds the newest live file from the clock: name =
 // live-<slot>.json, slot = floor(time / 5 s); the live file names the current version of every other file.
-// Each file is kept a while after a newer one exists (KEEP), then removed (from the shelf, and from one.com).
+// Each file is kept a while after a newer one exists (KEEP), then removed (from the shelf, and from the bucket).
 import { gzipSync } from 'node:zlib';
 import { FORMAT, trainRow, passingRow, plannedRow, LIVE_MS, liveName, historyRow, historyName, historySlot, historyUntil,
   HISTORY_MS, HISTORY_EVERY_MS } from '../src/live-file.js';

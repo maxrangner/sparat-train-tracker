@@ -1,11 +1,11 @@
 // Packs what runs on the Linux PC, and nothing else (plan to beta step 2, 2026-11-17; Codex's review): the fetcher, the
 // monitor, every project file they really import (followed from their start files, so none is forgotten), their
-// service files and example settings, and a package list with only their two libraries (ssh2, nodemailer) and a lock
+// service files and example settings, and a package list with only their two libraries (aws4fetch, nodemailer; ssh2 until 2026-12-07) and a lock
 // file copied from the project's own (the same exact versions and checksums; nothing is looked up anew). Then the
 // secret search runs over the package; a find stops it.
 // Left out on purpose: fetcher/trial.sh (the old trial: it skipped the checks and opened a server to the home network).
 // The libraries go inside the package (npm ci --omit=dev --ignore-scripts here: the lock file's exact versions and
-// checksums, no library's own install program run; all 9 are plain JavaScript), so the Linux PC needs Node only, not
+// checksums, no library's own install program run; both are plain JavaScript), so the Linux PC needs Node only, not
 // npm (2026-11-17: Ubuntu's npm would have pulled in hundreds of packages).
 // Since 2026-11-19 (batch 2) the package also holds `sparat` (linux/sparat: update, back, status on the Linux PC) and
 // MANIFEST.json: the version, the commit it was made from, and every file with its SHA-256 fingerprint (libraries and
@@ -24,10 +24,10 @@ const outAt = process.argv.indexOf('--out');
 const OUT = outAt > 0 ? process.argv[outAt + 1] : 'dist-linux', DIR = `${OUT}/sparat`;
 if (!/^[A-Za-z0-9._-]+$/.test(OUT ?? '')) throw new Error('--out: a plain folder name in the project');
 const STARTS = ['fetcher/main.mjs', 'fetcher/self-check.mjs', 'monitor/main.mjs', 'monitor/top.mjs'];
-const ALSO = ['fetcher/data.htaccess', 'fetcher/example.env', 'fetcher/sparat-fetcher.service',
+const ALSO = ['fetcher/example.env', 'fetcher/sparat-fetcher.service',
   'monitor/page.html', 'monitor/example.env', 'monitor/sparat-monitor.service', 'LICENSE', 'NOTICE'];
 const SCRIPT = 'linux/sparat';
-const LIBS = ['ssh2', 'nodemailer'];
+const LIBS = ['aws4fetch', 'nodemailer'];
 
 // Every project file reached by import from the start files (import/export … from '…' at a line's start, and import('…')).
 // (no ';' between the word and its from: an `export const …;` line and a comment under it saying "from 'YYYY-MM-DD'"

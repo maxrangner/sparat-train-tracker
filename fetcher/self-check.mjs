@@ -11,7 +11,7 @@
 import { readdirSync, writeFileSync, unlinkSync } from 'node:fs';
 import { lookup } from 'node:dns/promises';
 import { connect } from 'node:net';
-import { folderCheck } from './upload.mjs';
+import { markerCheck } from './upload.mjs';
 
 const TRV_HOST = 'api.trafikinfo.trafikverket.se';
 
@@ -63,12 +63,12 @@ export async function selfCheck(where, cfg, args) {
   let trv;
   try { trv = `answers (HTTP ${(await fetch(`https://${TRV_HOST}/v2/data.json`, { signal: AbortSignal.timeout(10000), redirect: 'error' })).status})`; } catch (e) { trv = e.cause?.code ?? e.message; }
   row('Trafikverket over HTTPS', trv, trv.startsWith('answers'));
-  // 7. one.com: log in and look at the folder (nothing written), when the settings are readable here.
-  if (cfg.SFTP_HOST && cfg.SFTP_DIR) {
+  // 7. R2: look for the marker in the bucket (nothing written), when the settings are readable here.
+  if (cfg.R2_ACCOUNT_ID && cfg.R2_ACCESS_KEY_ID) {
     let one;
-    try { one = (await folderCheck(cfg)) ?? 'logged in; the folder is Spårat\'s'; } catch (e) { one = e.message; }
-    row('one.com (log in, look at the folder)', one, one.startsWith('logged in'));
-  } else console.log('self-check      one.com: skipped (no upload settings readable here)');
+    try { one = (await markerCheck(cfg)) ?? 'the bucket answers; .sparat-data is there'; } catch (e) { one = e.message; }
+    row('R2 (look for the marker, nothing written)', one, one.startsWith('the bucket answers'));
+  } else console.log('self-check      R2: skipped (no upload settings readable here)');
 
   const ok = rows.every(Boolean);
   console.log(`self-check ${ok ? 'done: all as expected' : 'done: NOT as expected, see FAIL above'}`);

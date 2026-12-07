@@ -1,6 +1,6 @@
 # Spårat's fetcher as a Linux service (systemd): starts at boot, starts again 5 s after a crash, logs to the journal
 # (journalctl -u sparat-fetcher). Installed by the guide in docs/deploy.md (plan step 2, 2026-11-17).
-# Its settings file /etc/sparat/fetcher.env holds the key and the one.com password: owned by sparat, mode 600.
+# Its settings file /etc/sparat/fetcher.env holds the key and the R2 key (bucket sparat-data only): owned by sparat, mode 600.
 # Locked down (each line explained in the guide; checked at install by the self-check and systemd-analyze security):
 # its own powerless user, a read-only disk with the home folders hidden, no way to become administrator, and a fence:
 # no address on this PC or in the home network, only the internet (IPv4) and the name lookup on 127.0.0.53.
@@ -56,7 +56,7 @@ SystemCallArchitectures=native
 # The fence: IPv4 only (so no IPv6 address at home can be reached either; AF_NETLINK only lets the name lookup ask
 # the kernel which kinds of address exist), and no address on this PC (localhost), in
 # the home network or the provider's shared range, no link-local, multicast or broadcast. Allowed on top: the name
-# lookup (127.0.0.53). The internet stays open: Trafikverket and one.com.
+# lookup (127.0.0.53). The internet stays open: Trafikverket and Cloudflare R2.
 RestrictAddressFamilies=AF_INET AF_UNIX AF_NETLINK
 IPAddressDeny=localhost link-local multicast 0.0.0.0/8 10.0.0.0/8 100.64.0.0/10 172.16.0.0/12 192.168.0.0/16 255.255.255.255/32
 IPAddressAllow=127.0.0.53/32
