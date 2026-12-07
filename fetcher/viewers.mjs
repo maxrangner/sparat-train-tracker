@@ -1,23 +1,22 @@
-// Counts the viewers from count/i.php's day files on one.com (Max, 2026-11-23: "how many are using my app and site";
-// src/count.js sends, count/i.php writes "<unix time> <id> <a|s>" a line, one a viewer every 5 minutes while shown).
-// Every 10 minutes the new lines of yesterday's and today's file are read (over the uploader's SFTP connection, only
-// that folder, only reading); older days once at the start. For each Swedish day: people (different ids), app and site,
+// Counts the viewers from the count's lines (Max, 2026-11-23: "how many are using my app and site"; src/count.js
+// sends, the count's Worker keeps "<unix time> <id> <a|s>" a line, one a viewer every 5 minutes while shown: since
+// 2026-12-07 count/worker.mjs, read through fetcher/count-reader.mjs; until then count/i.php's day files over SFTP).
+// Every 10 minutes the new lines of yesterday and today are read (only reading); the last 8 days once at the start. For each Swedish day: people (different ids), app and site,
 // and the most at once (different ids in a 5-minute slot); for each hour the same. The monitor gets them in the
 // fetcher's status (viewers) for its morning mail.
 import { swedishDay, swedishParts, addDays, midnightOf } from '../src/clock.js';
 
 const SLOT_MS = 5 * 60000;
 const DAYS = 8;
-export const DAY_FILE = /^(\d{4}-\d\d-\d\d)\.txt$/;
-// A day keeps at most this many different ids (2026-12-05, v1 review r7-6). count/i.php caps a day file at 2 MB, about
-// 77,000 lines of 26 bytes, and anyone can post: with a new made-up id on every line each one was kept here, in a map
+// A day keeps at most this many different ids (2026-12-05, v1 review r7-6). The count caps a day (2 MB, about 77,000
+// lines, at one.com; 45,000 lines since 2026-12-07), and anyone can post: with a new made-up id on every line each one was kept here, in a map
 // and three sets, about 150 bytes a line: ~12 MB a day file, ~100 MB for the 8 files, in a program with a memory
 // limit. A quarter of the lines a full file holds: ~3 MB a day at worst. An id past the limit is not counted at all
 // (people, the hours, most at once), an id already known still is, and the day's counts say atLeast: true.
 export const IDS_MAX = 20000;
-// count/i.php takes no more lines for a day once its file is past this size (the cap there): what was sent after that
-// is lost, so that day's counts are "at least" too.
-const FILE_FULL = 2000000;
+// The count takes no more lines for a day past this many (count/worker.mjs LINES_MAX): what was sent after that is
+// lost, so that day's counts are "at least" too.
+export const LINES_FULL = 45000;
 
 // One day's counts, built up line by line.
 function newDay(day) {
@@ -51,24 +50,29 @@ export function dayCounts(d) {
   const peak = most(d.slots);
   // atLeast (only when true): ids were left out at IDS_MAX, or the day's file is full and later visits were lost.
   return { day: d.day, people: d.ids.size, app, site: d.ids.size - app, peak: peak.n, peakAt: peak.at,
-    ...(d.more || d.offset > FILE_FULL ? { atLeast: true } : {}) };
+    ...(d.more || d.offset >= LINES_FULL ? { atLeast: true } : {}) };
 }
 export function hourCounts(d) {
   return [...d.hours.values()].sort((a, b) => a.t - b.t).map(h => ({ t: h.t, people: h.ids.size, peak: most(h.slots).n }));
 }
 
-// read(name, offset) -> the file's text from that byte on ('' when none); list() -> the day files' names.
-export function createViewers({ read, list, log = () => {}, now = () => Date.now() }) {
+// read(day, from) -> { text, lines, more }: the day's lines from its from-th on (fetcher/count-reader.mjs); offset counts
+// lines; a day is read until the count says no more.
+export function createViewers({ read, log = () => {}, now = () => Date.now() }) {
   const days = new Map();   // day -> its counts
   const stats = { at: null, error: null, reads: 0 };
   let started = false, busy = false;
 
   async function readDay(day) {
-    const d = days.get(day) ?? days.set(day, newDay(day)).get(day);
-    const text = await read(`${day}.txt`, d.offset);
-    stats.reads++;
-    d.offset += Buffer.byteLength(text, 'utf8');
-    addLines(d, text);
+    const d = days.get(day) ?? newDay(day);   // (kept only once read: an unreachable count shows no empty days)
+    for (let more = true; more;) {
+      const r = await read(day, d.offset);
+      if (r.lines) days.set(day, d);   // (a day without lines is not listed, as a day without a file was)
+      stats.reads++;
+      d.offset += r.lines;
+      addLines(d, r.text);
+      more = r.more && r.lines > 0;
+    }
   }
   let again = null;   // a failed read tried again after a minute, not at the next round in 10 (review 2026-11-28, finding 5)
   async function round() {
@@ -77,9 +81,8 @@ export function createViewers({ read, list, log = () => {}, now = () => Date.now
     try {
       const today = swedishDay(now()), yesterday = addDays(today, -1);
       if (!started) {
-        // At the start, every day file of the last 8 days.
-        const names = (await list()).map(n => DAY_FILE.exec(n)?.[1]).filter(Boolean).filter(day => day >= addDays(today, -(DAYS - 1)));
-        for (const day of names.sort()) await readDay(day);
+        // At the start, the last 8 days (a day without lines reads nothing).
+        for (let k = DAYS - 1; k >= 0; k--) await readDay(addDays(today, -k));
         started = true;
       } else {
         for (const day of [yesterday, today]) if (day === today || !days.get(day)?.done) await readDay(day);

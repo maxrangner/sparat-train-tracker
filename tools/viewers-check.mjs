@@ -1,12 +1,14 @@
 // Checks the viewer count (Max, 2026-11-23: "how many are using my app and site"): the page's "I'm here" (src/count.js),
-// the counter on one.com (count/i.php, on a portable PHP in data/php when it is there) and the fetcher's counting
-// (fetcher/viewers.mjs). No internet. Run: node tools/viewers-check.mjs
+// the counter (count/worker.mjs since 2026-12-07, run here on Node's own SQLite behind a stand-in for Cloudflare's D1;
+// count/i.php on one.com before) and the fetcher's reading and counting (fetcher/count-reader.mjs, fetcher/viewers.mjs).
+// No internet. Run: node tools/viewers-check.mjs
 import { startCount, EVERY_MS } from '../src/count.js';
 import * as viewersCode from '../fetcher/viewers.mjs';
-const { createViewers, addLines, dayCounts, IDS_MAX = 0 } = viewersCode;
-import { spawn } from 'node:child_process';
-import { existsSync, mkdtempSync, mkdirSync, copyFileSync, readFileSync, writeFileSync, readdirSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+const { createViewers, addLines, dayCounts, IDS_MAX = 0, LINES_FULL } = viewersCode;
+import { createCountReader } from '../fetcher/count-reader.mjs';
+import { handle, TABLES, LINES_MAX, LINES_PAGE } from '../count/worker.mjs';
+import { DatabaseSync } from 'node:sqlite';
+import { existsSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -70,51 +72,125 @@ function page({ start = '2026-11-23T10:00', hidden = false, off = false, robot =
   check('.env has no VITE_COUNT_URL (the dev page and phone builds never count)', !/^\s*VITE_COUNT_URL\s*=\s*\S/m.test(env));
 }
 
-// ---------- the fetcher: fetcher/viewers.mjs ----------
-// A made-up day: 3 site viewers and 1 app viewer; each sends every 5 minutes while open.
-const line = (t, id, k) => `${Math.floor(t / 1000)} ${id} ${k}\n`;
-function madeDay(day) {
-  const t0 = at(`${day}T08:00`);
-  let s = '';
-  for (let i = 0; i < 24; i++) s += line(t0 + i * 5 * MIN, 'aaaaaaaaaaa1', 's');           // 08:00-09:55
-  for (let i = 0; i < 6; i++) s += line(t0 + 30 * MIN + i * 5 * MIN, 'bbbbbbbbbbb2', 's');  // 08:30-08:55
-  for (let i = 0; i < 3; i++) s += line(t0 + 40 * MIN + i * 5 * MIN, 'ccccccccccc3', 'a');  // 08:40-08:50
-  s += line(at(`${day}T18:00`), 'ddddddddddd4', 's');
-  s += 'junk line\n1700000000 short s\n';
-  return s;
+
+// ---------- the counter: count/worker.mjs, on Node's own SQLite behind a D1 stand-in ----------
+// D1's calls as the Worker uses them: prepare(sql).bind(...).first() / run() / all() -> { results }. failInsert: an
+// insert into lines throws (a write D1 refuses).
+function d1({ failInsert = false } = {}) {
+  const db = new DatabaseSync(':memory:');
+  for (const t of TABLES) db.exec(t);
+  db.exec(`CREATE TABLE guard (id INTEGER PRIMARY KEY, state TEXT, writes_high INTEGER, why TEXT, at INTEGER, last TEXT, error TEXT, test INTEGER, allow TEXT)`);
+  const DB = { prepare(sql) {
+    let args = [];
+    const st = db.prepare(sql);
+    const o = { bind(...a) { args = a; return o; },
+      first: async () => st.get(...args) ?? null,
+      run: async () => { if (failInsert && /INSERT INTO lines/.test(sql)) throw new Error('D1 refused'); st.run(...args); return { success: true }; },
+      all: async () => ({ results: st.all(...args) }) };
+    return o;
+  } };
+  return { db, env: { DB, COUNT_SECRET: 's3cret-s3cret-s3cret' } };
+}
+const SECRET = 's3cret-s3cret-s3cret';
+const post = (env, body, t = Date.now(), method = 'POST') => handle(new Request('https://count.x/i', { method, ...(method === 'POST' ? { body } : {}) }), env, t);
+const linesOf = (env, day, from = 0, secret = SECRET) => handle(new Request(`https://count.x/lines?day=${day}&from=${from}`, { headers: secret ? { 'x-count-secret': secret } : {} }), env);
+const reader = env => createCountReader({ COUNT_URL: 'https://count.x/i', COUNT_SECRET: SECRET }, { fetch: (u, o) => handle(new Request(u, o), env) });
+const sweDay = t => new Date(t).toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm' });
+{
+  const { env } = d1();
+  const t = at('2026-11-23T10:00'), day = '2026-11-23';
+  const a = await post(env, 'abcdefghij12 s', t), b = await post(env, 'abcdefghij13 a\n', t + 1000);
+  const r = await linesOf(env, day), text = await r.text();
+  check(`the counter: a good "I'm here" kept (${a.status}, ${b.status}), read back with the key`, a.status === 204 && b.status === 204 && r.status === 200
+    && text === `${Math.floor(t / 1000)} abcdefghij12 s\n${Math.floor(t / 1000) + 1} abcdefghij13 a\n`, text);
+  check('the counter: its answers say any site may send, never kept, nosniff', a.headers.get('access-control-allow-origin') === '*' && a.headers.get('cache-control') === 'no-store' && a.headers.get('x-content-type-options') === 'nosniff');
+  const refused = await Promise.all(['ABCDEFGHIJ12 s', 'abc s', 'abcdefghij12 x', 'abcdefghij12 s extra', 'x'.repeat(5000), '../../etc s', ''].map(x => post(env, x, t).then(r2 => r2.status)));
+  const get = (await post(env, null, t, 'GET')).status, opt = (await post(env, null, t, 'OPTIONS')).status;
+  check(`the counter: wrong lines refused (${refused.join(' ')}), a plain visit too (${get}), OPTIONS ${opt}; nothing kept`,
+    refused.every(s => s === 400) && get === 405 && opt === 204 && (await (await linesOf(env, day)).text()).split('\n').length === 3);
+  const none = (await linesOf(env, day, 0, null)).status, wrong = (await linesOf(env, day, 0, 's3cret-s3cret-s3creX')).status, short = (await linesOf(env, day, 0, 's3cret')).status;
+  check(`the counter: the lines only with the key (none ${none}, a wrong one ${wrong}, a part of it ${short})`, none === 403 && wrong === 403 && short === 403);
+  check('the counter: a day with no lines reads empty; a malformed day refused', (await (await linesOf(env, '2026-11-20')).text()) === '' && (await linesOf(env, '../x')).status === 400);
+  const g = await handle(new Request('https://count.x/guard'), env);
+  check('the counter: /guard answers without a key (the guard not set up here: unknown)', g.status === 200 && (await g.json()).state === 'unknown');
 }
 {
-  const d = { day: '2026-11-23', offset: 0, rest: '', ids: new Map(), hours: new Map(), slots: new Map() };
-  addLines(d, madeDay('2026-11-23') + line(at('2026-11-24T00:10'), 'eeeeeeeeeee5', 's'));
-  const c = dayCounts(d);
-  check(`the fetcher: a day counted: ${c.people} people (app ${c.app}, site ${c.site}), most at once ${c.peak}`,
-    c.people === 4 && c.app === 1 && c.site === 3 && c.peak === 3, JSON.stringify(c));
+  // The 8-day drop: lines of 10 days ago and of 3 days ago; the day's first line drops the old ones only.
+  const { env, db } = d1();
+  const now = at('2026-11-23T09:00');
+  await post(env, 'aaaaaaaaaaa1 s', now - 10 * 86400000);
+  await post(env, 'bbbbbbbbbbb2 s', now - 3 * 86400000);
+  await post(env, 'ccccccccccc3 s', now);
+  const days = db.prepare('SELECT day FROM days ORDER BY day').all().map(r => r.day), lines = db.prepare('SELECT day FROM lines').all().map(r => r.day);
+  check('the counter: lines and days older than 8 days dropped at a day\'s first line, newer kept', JSON.stringify(days) === JSON.stringify(['2026-11-20', '2026-11-23']) && lines.length === 2, JSON.stringify({ days, lines }));
 }
 {
-  // Read in pieces cut mid-line, as the file grows; then a restart reads it whole.
-  const files = { '2026-11-22.txt': madeDay('2026-11-22'), '2026-11-23.txt': '', '2026-11-10.txt': madeDay('2026-11-10') };
-  let t = at('2026-11-23T08:00');
-  const read = (name, from) => Promise.resolve(Buffer.from(files[name] ?? '').subarray(from).toString('utf8'));
-  const v = createViewers({ read, list: () => Promise.resolve(Object.keys(files)), now: () => t });
+  // The day's cap (45,000 lines): one more is kept at 44,999, then 507; the next day starts again.
+  const { env, db } = d1();
+  const t = at('2026-11-23T10:00'), day = '2026-11-23';
+  await post(env, 'abcdefghij12 s', t);
+  const ins = db.prepare('INSERT INTO lines (day, line) VALUES (?1, ?2)');
+  db.exec('BEGIN'); for (let i = 1; i < LINES_MAX - 1; i++) ins.run(day, `${Math.floor(t / 1000)} ${i.toString(36).padStart(12, '0')} s`); db.exec('COMMIT');
+  const last = await post(env, 'abcdefghij12 s', t), over = await post(env, 'abcdefghij12 s', t);
+  const next = await post(env, 'abcdefghij12 s', at('2026-11-24T00:10'));
+  check(`the counter: a day takes ${LINES_MAX} lines (the last ${last.status}), then no more (${over.status}); the next day again (${next.status})`, last.status === 204 && over.status === 507 && next.status === 204);
+  // Read across pages through the fetcher's reader: 45,000 lines, three pages, none of the next day's.
+  let from = 0, pages = 0, got = 0, more = true;
+  const rd = reader(env);
+  while (more) { const r = await rd.read(day, from); from += r.lines; got += r.lines; pages++; more = r.more; }
+  check(`the counter: the day read in pages of ${LINES_PAGE}: ${got} lines in ${pages} pages, none of the next day's`, got === LINES_MAX && pages === Math.ceil(LINES_MAX / LINES_PAGE));
+  const v = createViewers({ read: (d, f) => rd.read(d, f), now: () => at('2026-11-24T00:30') });
   await v.round();
-  const full = madeDay('2026-11-23');
-  for (const cut of [100, 257, 1000, full.length]) { files['2026-11-23.txt'] = full.slice(0, cut); t += 10 * MIN; await v.round(); }
-  const s = v.status(), today = s.days.find(x => x.day === '2026-11-23'), before = s.days.find(x => x.day === '2026-11-22');
-  check('the fetcher: read in pieces cut mid-line: the same counts', today?.people === 4 && today.peak === 3 && before?.people === 4, JSON.stringify(s.days));
-  check('the fetcher: a day file older than 8 days is left out', !s.days.some(x => x.day === '2026-11-10'));
+  const c = v.status().days.find(x => x.day === day);
+  check(`the fetcher: a full day (${LINES_MAX} lines) counted "at least"; the next day not`, c?.atLeast === true && !('atLeast' in (v.status().days.find(x => x.day === '2026-11-24') ?? {})), JSON.stringify(v.status().days));
+  const { env: bad } = d1({ failInsert: true });
+  check('the counter: a line that can\'t be kept answers 500, not 204', (await post(bad, 'abcdefghij12 s', t)).status === 500);
+}
+
+// ---------- the fetcher: fetcher/viewers.mjs, reading the counter above ----------
+// A made-up day: 3 site viewers and 1 app viewer; each sends every 5 minutes while open.
+function madeDay(day) {
+  const t0 = at(`${day}T08:00`), out = [];
+  for (let i = 0; i < 24; i++) out.push([t0 + i * 5 * MIN, 'aaaaaaaaaaa1 s']);           // 08:00-09:55
+  for (let i = 0; i < 6; i++) out.push([t0 + 30 * MIN + i * 5 * MIN, 'bbbbbbbbbbb2 s']);  // 08:30-08:55
+  for (let i = 0; i < 3; i++) out.push([t0 + 40 * MIN + i * 5 * MIN, 'ccccccccccc3 a']);  // 08:40-08:50
+  out.push([at(`${day}T18:00`), 'ddddddddddd4 s'], [at(`${day}T18:00`), 'junk line']);
+  return out.sort((a, b) => a[0] - b[0]);
+}
+{
+  const { env } = d1();
+  for (const [t, body] of [...madeDay('2026-11-22'), ...madeDay('2026-11-10')].sort((a, b) => a[0] - b[0])) await post(env, body, t);
+  const today = madeDay('2026-11-23');
+  let t = at('2026-11-23T07:00');
+  const rd = reader(env);
+  const v = createViewers({ read: (d, f) => rd.read(d, f), now: () => t });
+  await v.round();
+  // Today's lines arrive between the rounds, in pieces.
+  for (const n of [5, 7, 8, 100]) {
+    for (const [tt, body] of today.splice(0, n)) await post(env, body, tt);
+    t += 10 * MIN; await v.round();
+  }
+  t = at('2026-11-23T20:00'); await v.round();
+  const s = v.status(), d23 = s.days.find(x => x.day === '2026-11-23'), d22 = s.days.find(x => x.day === '2026-11-22');
+  check(`the fetcher: a day counted: ${d23?.people} people (app ${d23?.app}, site ${d23?.site}), most at once ${d23?.peak}; the day before too`,
+    d23?.people === 4 && d23.app === 1 && d23.site === 3 && d23.peak === 3 && d22?.people === 4, JSON.stringify(s.days));
+  check('the fetcher: a day older than 8 days is left out', !s.days.some(x => x.day === '2026-11-10'));
   const h8 = s.hours.find(h => h.t === at('2026-11-23T08:00'));
   check(`the fetcher: the hours: 08-09 ${h8?.people} people, most at once ${h8?.peak}`, h8?.people === 3 && h8.peak === 3, JSON.stringify(s.hours));
-  const w = createViewers({ read, list: () => Promise.resolve(Object.keys(files)), now: () => t });
+  const w = createViewers({ read: (d, f) => rd.read(d, f), now: () => t });
   await w.round();
   check('the fetcher: after a restart the same counts', JSON.stringify(w.status().days) === JSON.stringify(s.days));
-  const x = createViewers({ read: () => Promise.reject(new Error('not connected to one.com')), list: () => Promise.reject(new Error('not connected to one.com')), now: () => t });
+  const x = createViewers({ read: () => Promise.reject(new Error('the count answered 503')), now: () => t });
   await x.round();
-  check('the fetcher: one.com not reachable: an error in the status, no crash', x.status().error === 'not connected to one.com' && x.status().days.length === 0);
+  check('the fetcher: the count not reachable: an error in the status, no crash', x.status().error === 'the count answered 503' && x.status().days.length === 0);
+  let threw = '';
+  try { createCountReader({ COUNT_URL: 'https://count.x/i', COUNT_SECRET: '' }); } catch (e) { threw = e.message; }
+  check('the fetcher: COUNT_URL without COUNT_SECRET stops at the start, said plainly', /COUNT_SECRET/.test(threw));
 }
 {
-  // A flood of made-up ids (2026-12-05, v1 review r7-6): a day file filled to its 2 MB with 77,000 different ids. The
-  // day keeps IDS_MAX of them and no more (every id was kept, in a map and three sets: ~12 MB a day file, 8 files);
-  // the count then says "at least". An id already known is still counted after that.
+  // A flood of made-up ids (2026-12-05, v1 review r7-6): the day keeps IDS_MAX of them and no more; the count then says
+  // "at least". An id already known is still counted after that.
+  const line = (t, id, k) => `${Math.floor(t / 1000)} ${id} ${k}\n`;
   const d = { day: '2026-11-23', offset: 0, rest: '', ids: new Map(), hours: new Map(), slots: new Map() };
   const t0 = at('2026-11-23T00:30'), id = i => i.toString(36).padStart(12, '0');
   let s = '';
@@ -127,74 +203,9 @@ function madeDay(day) {
   for (const h of d.hours.values()) { kept += h.ids.size; for (const set of h.slots.values()) kept += set.size; }
   check(`the fetcher: 77,000 made-up ids in a day: ${c.people} kept (IDS_MAX ${IDS_MAX}), the count says "at least", a known id still counted (app ${c.app})`,
     IDS_MAX > 0 && IDS_MAX < 77000 && c.people === IDS_MAX && c.atLeast === true && c.app === 1 && kept <= 4 * IDS_MAX + 4, `${JSON.stringify(c)}, ${kept} entries kept`);
-  const n = { day: '2026-11-23', offset: 0, rest: '', ids: new Map(), hours: new Map(), slots: new Map() };
-  addLines(n, madeDay('2026-11-23'));
-  check('the fetcher: a day under the limit: no "at least" (the status as it was)', !('atLeast' in dayCounts(n)), JSON.stringify(dayCounts(n)));
-  // A day file that reached count/i.php's 2 MB takes no more lines: later visits are lost, so that day is "at least" too.
-  let full = '';
-  for (let i = 0; i < 76925; i++) full += line(t0 + i * 1000, id(i % 300), 's');
-  const files = { '2026-11-23.txt': full, '2026-11-22.txt': madeDay('2026-11-22') };
-  const v = createViewers({ read: (name, from) => Promise.resolve(Buffer.from(files[name] ?? '').subarray(from).toString('utf8')), list: () => Promise.resolve(Object.keys(files)), now: () => at('2026-11-23T23:30') });
-  await v.round();
-  const days = v.status().days;
-  check(`the fetcher: a day file full at 2 MB (${full.length} bytes): that day "at least", the day before not`,
-    days.find(x => x.day === '2026-11-23')?.people === 300 && days.find(x => x.day === '2026-11-23').atLeast === true && !('atLeast' in days.find(x => x.day === '2026-11-22')), JSON.stringify(days));
+  check('the fetcher: the day\'s full mark is the counter\'s cap', LINES_FULL === LINES_MAX);
 }
+void sweDay;
 
-// ---------- the counter on one.com: count/i.php ----------
-// No PHP here: the counter is not checked, and the tool says so by exit 3 (2026-12-04, v1 review r9-2, Max: all ticked:
-// a plain "skip" with exit 0 was stamped as a full pass, so an i.php change went out with a green check).
-const PHP = join(ROOT, 'data/php/php.exe');
-const noPhp = !existsSync(PHP);
-if (noPhp) console.log('note the counter (count/i.php) not checked: no portable PHP in data/php (see the top of this file)');
-else {
-  const dir = mkdtempSync(join(tmpdir(), 'count-check-'));
-  mkdirSync(join(dir, 'count'));
-  copyFileSync(join(ROOT, 'count/i.php'), join(dir, 'count/i.php'));
-  const port = 28900 + Math.floor(Math.random() * 90);
-  const php = spawn(PHP, ['-S', `127.0.0.1:${port}`, '-t', dir], { stdio: 'ignore' });
-  try {
-    const url = `http://127.0.0.1:${port}/count/i.php`;
-    let up = false;
-    for (let i = 0; i < 50 && !up; i++) { try { await fetch(url); up = true; } catch { await new Promise(r => setTimeout(r, 100)); } }
-    const post = body => fetch(url, { method: 'POST', body }).then(r => r.status);
-    const day = new Date().toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm' });
-    const days = join(dir, 'count/days');
-    mkdirSync(days);
-    writeFileSync(join(days, '2020-01-01.txt'), 'old\n');
-    const recent = new Date(Date.now() - 3 * 86400000).toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm' });
-    writeFileSync(join(days, `${recent}.txt`), 'recent\n');
-    const good = await post('abcdefghij12 s');
-    const app = await post('abcdefghij13 a\n');
-    const lines = readFileSync(join(days, `${day}.txt`), 'utf8').trim().split('\n');
-    check(`the counter: a good "I'm here" written (${good}, ${app}): "${lines[0]}"`, good === 204 && app === 204 && lines.length === 2
-      && /^\d{10} abcdefghij12 s$/.test(lines[0]) && /^\d{10} abcdefghij13 a$/.test(lines[1]));
-    const left = readdirSync(days);
-    check('the counter: day files older than 8 days deleted, newer kept', !left.includes('2020-01-01.txt') && left.includes(`${recent}.txt`), left.join(', '));
-    const refused = await Promise.all(['ABCDEFGHIJ12 s', 'abc s', 'abcdefghij12 x', 'abcdefghij12 s extra', 'x'.repeat(5000), '../../etc s'].map(post));
-    const get = await fetch(url).then(r => r.status);
-    check(`the counter: wrong lines refused (${refused.join(' ')}), a plain visit too (${get}), nothing written`,
-      refused.every(s => s === 400) && get === 405 && readFileSync(join(days, `${day}.txt`), 'utf8').trim().split('\n').length === 2);
-    // The cap (2,000,000 bytes since 2026-12-03, was 20 MB; the v1 review r9-2: the test still used 20 MB, so it held
-    // either cap): a file at exactly the cap takes one more line, then it is over and takes no more.
-    writeFileSync(join(days, `${day}.txt`), Buffer.alloc(2000000, 'x'));
-    const atCap = await post('abcdefghij12 s'), overCap = await post('abcdefghij12 s');
-    check(`the counter: a day file at 2 MB takes one more line (${atCap}), just over 2 MB no more (${overCap})`, atCap === 204 && overCap === 507);
-    // A write that fails must not answer 204 (2026-12-05, v1 review codex 19: the result was ignored). Here the day
-    // file's name is taken by a folder, so nothing can be written.
-    rmSync(join(days, `${day}.txt`));
-    mkdirSync(join(days, `${day}.txt`));
-    const failedWrite = await post('abcdefghij12 s');
-    check(`the counter: a line that can't be written answers 500 (${failedWrite}), not 204`, failedWrite === 500);
-    rmSync(join(days, `${day}.txt`), { recursive: true });
-    const after = await post('abcdefghij12 s');
-    check(`the counter: writing works again: 204 (${after}), the line is there`, after === 204 && /^\d{10} abcdefghij12 s\n$/.test(readFileSync(join(days, `${day}.txt`), 'utf8')));
-  } finally {
-    php.kill();
-    await new Promise(r => setTimeout(r, 300));
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
-console.log(bad ? `viewers check FAILED (${bad})` : noPhp ? 'viewers check: the rest ok; the counter (count/i.php) not checked: no portable PHP in data/php' : 'viewers check ok');
-process.exit(bad ? 1 : noPhp ? 3 : 0);
+console.log(bad ? `viewers check FAILED (${bad})` : 'viewers check ok');
+process.exit(bad ? 1 : 0);
