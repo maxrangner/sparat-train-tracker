@@ -33,7 +33,7 @@ export const settingsFiles = () => [...new Set([...projectSettingsFiles(), '../s
 // a new harmless setting whose value stands in the code stops the search, by name, until it is added here.
 // Not on it, on purpose: MONITOR_PING_URL (who knows that address can silence the outside warning), LINUX_HOST and
 // the mail addresses (private, not for the public code).
-export const NOT_SECRET = new Set(['VITE_DATA_URL', 'VITE_MAP_URL', 'VITE_COUNT_URL', 'SITE_URL', 'SITE_DIR',
+export const NOT_SECRET = new Set(['VITE_DATA_URL', 'VITE_MAP_URL', 'VITE_COUNT_URL', 'VITE_TILES_URL', 'COUNT_URL', 'SITE_URL', 'SITE_DIR',
   'SFTP_HOST', 'SFTP_PORT', 'SFTP_HOSTKEY', 'SFTP_DIR', 'MAIL_HOST', 'MAIL_PORT', 'MAIL_SECURE',
   'MONITOR_DATA_URL', 'MONITOR_DAY_DIR', 'MONITOR_PORT', 'MONITOR_FETCHER', 'MONITOR_SUMMARY_AT']);
 export const isSecretName = name => !NOT_SECRET.has(String(name).toUpperCase());
@@ -66,7 +66,11 @@ for (const f of files) {
 // Every kind of secret this computer holds must be known before "none found" means anything (Codex's review,
 // 2026-11-17): the Trafikverket key and the one.com password always; the monitor's mail password when its file is here.
 // What it can't promise: secrets it was never told about, or written in another form (encoded, split oddly).
-const KINDS = [['the Trafikverket key', /TRV_KEY$/, true], ['the one.com password', /^SFTP_PASS$/, true], ['the mail password', /^MAIL_PASS$/, false]];
+// Since 2026-12-07 (docs/cloudflare-move.md) also Cloudflare's: the setup key and its S3 secret always (sparat-site.env),
+// the guard's key, the count's secret.
+const KINDS = [['the Trafikverket key', /TRV_KEY$/, true], ['the one.com password', /^SFTP_PASS$/, true], ['the mail password', /^MAIL_PASS$/, false],
+  ['the Cloudflare setup key', /^CF_API_TOKEN$/, true], ['its R2 secret', /^R2_SECRET_ACCESS_KEY$/, true], ['the guard key', /^CF_GUARD_TOKEN$/, false],
+  ['the count secret', /^COUNT_SECRET$/, false]];
 const has = re => secrets.some(([what]) => re.test(what.split(' ')[0]));
 const missing = KINDS.filter(([, re, must]) => must && !has(re)).map(([name]) => name);
 if (missing.length) { console.log(`secret search FAILED: ${missing.join(' and ')} not found to search for (in ${files.join(', ')})`); process.exit(2); }
