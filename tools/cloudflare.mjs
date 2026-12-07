@@ -103,6 +103,13 @@ const cacheRule = withCodes => ({ ref: 'sparat-cache', description: "Spårat: ea
   action: 'set_cache_settings', expression: onBoth, action_parameters: { cache: true,
     edge_ttl: { mode: 'bypass_by_default', ...(withCodes ? { status_code_ttl: [{ status_code_range: { from: 400, to: 499 }, value: -1 }] } : {}) },
     browser_ttl: { mode: 'respect_origin' } } });
+// The map's tiles (step 5, 2026-12-07): a tile not in the map (open sea, the other side of a border) answers 404, and
+// R2 counts every 404 as a read (measured in step 2): kept a day at Cloudflare, it costs one read a day per address
+// instead of one per viewer. A later cache rule wins over an earlier one for what both match. Tiles that are there:
+// their own Cache-Control (a week).
+const tilesCacheRule = { ref: 'sparat-cache-tiles', description: 'Spårat: a missing map tile (open sea) kept a day; tiles their own week',
+  action: 'set_cache_settings', expression: `${onPage} and starts_with(${PATH}, "/tiles/")`, action_parameters: { cache: true,
+    edge_ttl: { mode: 'respect_origin', status_code_ttl: [{ status_code: 404, value: 86400 }] }, browser_ttl: { mode: 'respect_origin' } } };
 // (Cloudflare's own block page, 403: a custom response is not on the free plan: "not entitled to use a custom response")
 const wafRules = guardOn => [
   { ref: 'sparat-guard', description: 'Spårat: the guard shut the doors (guard/worker.mjs)', action: 'block', enabled: guardOn,
@@ -180,7 +187,7 @@ async function apply() {
   const guardOn = (await rulesOf('http_request_firewall_custom')).find(r => r.ref === 'sparat-guard')?.enabled === true;
   await putRules('http_request_firewall_custom', wafRules(guardOn)); say(`custom rules: 3 (the guard's block ${guardOn ? 'ON' : 'off'})`);
   await putRules('http_ratelimit', [rateRule]); say('speed limit: 300 requests / 10 s / address');
-  try { await putRules('http_request_cache_settings', [cacheRule(true)]); say('cache rule: own Cache-Control decides, 4xx never kept'); }
+  try { await putRules('http_request_cache_settings', [cacheRule(true), tilesCacheRule]); say('cache rules: own Cache-Control decides, 4xx never kept; a missing map tile kept a day'); }
   catch (e) { await putRules('http_request_cache_settings', [cacheRule(false)]); say(`cache rule without the 4xx part (refused: ${e.message})`); }
   const paused = pausedIn(await rulesOf('http_request_transform'));
   await putRules('http_request_transform', urlRules(paused)); say(`URL rules: index.html${paused.length ? `, paused: ${paused.join(', ')}` : ''}`);

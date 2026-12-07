@@ -4,7 +4,8 @@
 //   npm run apk               the dev app, dist/sparat-dev.apk: it reads Trafikverket itself with the key from .env,
 //                             which is inside it, as in dist/: never share it.
 //   npm run apk -- --public   the app without a key (2026-11-17, Max: "a first real APK without key"), dist/sparat-<version>.apk:
-//                             as the public page, it reads the Linux PC's files and the map from the site (SITE below);
+//                             as the public page, it reads the Linux PC's files, the map's tiles and the count at
+//                             spårat.app (tools/deploy.mjs's addresses, since 2026-12-07);
 //                             the key search runs over what goes into it and stops the build on a find.
 // Both are signed with Android's debug signature (fine on Max's own phone; sharing it needs a release signature).
 // Needs: Java 17 (JAVA_HOME, or the Temurin 17 in %LOCALAPPDATA%\Programs\Java), the Android SDK
@@ -12,8 +13,9 @@
 import { execSync, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { SITE_URL, DATA_URL, COUNT_URL } from './deploy.mjs';
+import { tilesTemplate } from '../src/map-tiles.js';
 
-const SITE = 'https://sparat.rangner.com';
 const PUBLIC = process.argv.includes('--public');
 const local = process.env.LOCALAPPDATA ?? '';
 const javaDir = join(local, 'Programs', 'Java');
@@ -24,13 +26,13 @@ if (!JAVA_HOME || !existsSync(JAVA_HOME)) throw new Error('No Java 17 found: set
 if (!existsSync(SDK)) throw new Error('No Android SDK found: set ANDROID_HOME');
 writeFileSync('android/local.properties', `sdk.dir=${SDK.replaceAll('\\', '/')}\n`);   // git ignores it
 
-// The public app: values in the environment win over .env (Vite), so the key is empty; the map file is the newest cut
-// (as tools/deploy.mjs puts on the site).
-const mapName = readdirSync('data/map').filter(n => /^sweden-.*\.pmtiles$/.test(n)).sort().at(-1);
-if (PUBLIC && !mapName) throw new Error('no data/map/sweden-<date>.pmtiles (the map file on the site)');
+// The public app: values in the environment win over .env (Vite), so the key is empty; the map's tiles are the newest
+// cut's (as tools/map-file.mjs tiles puts them up).
+const mapDate = readdirSync('data/map').map(n => /^sweden-(\d{4}-\d\d-\d\d)\.pmtiles$/.exec(n)?.[1]).filter(Boolean).sort().at(-1);
+if (PUBLIC && !mapDate) throw new Error('no data/map/sweden-<date>.pmtiles (its tiles on the site)');
 const env = { ...process.env, JAVA_HOME, ANDROID_HOME: SDK,
   // The public app counts its viewers (2026-11-23, src/count.js); a dev APK doesn't.
-  ...(PUBLIC ? { VITE_TRV_KEY: '', VITE_DATA_URL: `${SITE}/data/`, VITE_MAP_URL: `${SITE}/tiles/${mapName}`, VITE_COUNT_URL: `${SITE}/count/i.php` } : { VITE_COUNT_URL: '' }) };
+  ...(PUBLIC ? { VITE_TRV_KEY: '', VITE_DATA_URL: DATA_URL, VITE_TILES_URL: tilesTemplate(SITE_URL, mapDate), VITE_MAP_URL: '', VITE_COUNT_URL: COUNT_URL } : { VITE_COUNT_URL: '' }) };
 const run = (cmd, cwd = '.') => execSync(cmd, { cwd, env, stdio: 'inherit' });
 run('npx vite build');
 if (PUBLIC) {
@@ -42,4 +44,4 @@ run(process.platform === 'win32' ? '.\\gradlew.bat assembleDebug' : './gradlew a
 const apk = 'android/app/build/outputs/apk/debug/app-debug.apk';
 const name = PUBLIC ? `sparat-${JSON.parse(readFileSync('package.json', 'utf8')).version}.apk` : 'sparat-dev.apk';
 copyFileSync(apk, `dist/${name}`);
-console.log(`\ndist/${name}: ${(statSync(apk).size / 1e6).toFixed(1)} MB${PUBLIC ? ` (no key; data and map from ${SITE})` : ''}`);
+console.log(`\ndist/${name}: ${(statSync(apk).size / 1e6).toFixed(1)} MB${PUBLIC ? ` (no key; data and map from ${SITE_URL})` : ''}`);

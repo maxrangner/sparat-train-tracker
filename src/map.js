@@ -13,6 +13,7 @@ import { drawFlag, hasFlag, isAbroad } from './abroad.js';
 import { restyleBase, placeNames } from './map-look.js';
 import { reduceMotion } from './motion.js';
 import { glide, gliding } from './label-glide.js';
+import { tileSource } from './map-tiles.js';
 import { isWide, sheetGeometry } from './layout.js';
 import { lateSet, tagSet, ACCENTS, DEFAULT_ACCENT, DISRUPTION, MAP, PAGE, STATION_SMALL } from './colours.js';
 import stationSizes from './big-stations.json';
@@ -29,16 +30,21 @@ setWorkerUrl(workerUrl);
 // map pieces (PMTiles, cut out of OpenFreeMap's world file: the same data, so the same look), read piece by piece;
 // the same two styles, lettering and icons from public/map/. Chosen by VITE_MAP_URL in a build (npm run build:public)
 // or #map=<address of the file> on the dev page; without either, OpenFreeMap as before (dev page, Android dev app).
-const OWN_MAP = (import.meta.env.DEV && new URLSearchParams(location.hash.slice(1)).get('map')) || import.meta.env.VITE_MAP_URL || null;
+// Since 2026-12-07 (docs/cloudflare-move.md step 5) the public page reads the same pieces as single tiles from R2:
+// VITE_TILES_URL, an address template ending in {z}/{x}/{y}.pbf (src/map-tiles.js); the dev page's #map= still reads
+// a local .pmtiles file.
+const PMTILES_MAP = (import.meta.env.DEV && new URLSearchParams(location.hash.slice(1)).get('map')) || import.meta.env.VITE_MAP_URL || null;
+const TILES_URL = PMTILES_MAP ? null : import.meta.env.VITE_TILES_URL || null;
+const OWN_MAP = PMTILES_MAP || TILES_URL;
 export const ownMap = Boolean(OWN_MAP);   // (the map credit: OpenFreeMap named only when its tiles are used)
 const here = p => new URL(p, location.href).href;
-if (OWN_MAP) addProtocol('pmtiles', new Protocol().tile);
+if (PMTILES_MAP) addProtocol('pmtiles', new Protocol().tile);
 const styleUrl = dark => (OWN_MAP ? here(`map/${dark ? 'dark' : 'light'}.json`) : `https://tiles.openfreemap.org/styles/${dark ? 'dark' : 'positron'}`);
 // Our style files leave the map file, lettering and icons open (MAP_FILE, GLYPHS, SPRITE); filled in here.
 const ownStyle = s => {
   if (!OWN_MAP || !s?.sources?.openmaptiles) return s;
   return { ...s, glyphs: here('map/fonts') + '/{fontstack}/{range}.pbf', sprite: here('map/sprites/ofm'),
-    sources: { ...s.sources, openmaptiles: { ...s.sources.openmaptiles, url: `pmtiles://${here(OWN_MAP)}` } } };
+    sources: { ...s.sources, openmaptiles: tileSource(s.sources.openmaptiles, TILES_URL ? { tiles: TILES_URL } : { pmtiles: here(PMTILES_MAP) }) } };
 };
 // Our own colours on the map, light and dark. In dark, labels are white with a dark border (Max, 2026-11-12).
 // The open train's route is green, the part it has travelled a darker green (Max, 2026-11-13; it was one blue).
