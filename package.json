@@ -19,6 +19,7 @@
     "@capacitor/core": "6.2.3",
     "@capacitor/haptics": "6.0.0",
     "@capacitor/share": "6.0.4",
+    "aws4fetch": "1.0.20",
     "maplibre-gl": "6.16.0",
     "nodemailer": "10.3.1",
     "pmtiles": "4.5.0",
