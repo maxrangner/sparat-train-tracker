@@ -15,7 +15,7 @@ const KOFI_URL = 'https://ko-fi.com/X1C729ZIK7';
 // The monitor's Gmail with a "+bugs" tag, put together only on a tap, so the page's code never holds it whole
 // (tools/about-check.mjs checks for it).
 const bugAddress = () => { const back = s => [...s].reverse().join(''); return `${back('sgub+ppa.taraps')}@${back('moc.liamg')}`; };
-const PUBLIC_URL = 'https://sparat.rangner.com/';   // the view link points here (inside the app the page's address is local)
+const PUBLIC_URL = 'https://xn--sprat-nra.app/';   // the view link points here (inside the app the page's address is local)
 const DEBUG_KEY = 'debugShown';
 const TAPS = 7, TAP_GAP_MS = 1500, SAID_MS = 2500;   // taps in a row at most TAP_GAP_MS apart; "Debug on" shown this long
 const version = () => `${typeof __VERSION__ === 'string' ? __VERSION__ : '?'} (${typeof __BUILD__ === 'string' ? __BUILD__ : '?'})`;

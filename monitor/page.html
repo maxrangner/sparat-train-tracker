@@ -115,11 +115,11 @@ function tiles() {
     f.feeds.positions.mode === 'stream' && f.feeds.passings.mode === 'stream' ? 'ok' : 'warn', 'stream = live; poll = asking every few s while a stream is retried'] : down)]);
   t.push(['Newest train report', ...(f?.up ? [ago(r.reportAge), r.reportAge === null || r.reportAge === undefined ? 'warn' : r.reportAge > 600 ? 'bad' : 'ok', `${r.trains ?? '–'} trains on the map`] : down)]);
   const one = r.one ?? { status: 'off' };
-  t.push(['File viewers get (one.com)', one.status === 'off' ? 'not set' : one.bad ? 'cannot be read' : one.age !== null ? ago(one.age) + ' old' : one.status === 404 ? 'none recent' : one.status === 'error' ? 'no answer' : `answer ${one.status}`,
+  t.push(['File viewers get (the site)', one.status === 'off' ? 'not set' : one.bad ? 'cannot be read' : one.age !== null ? ago(one.age) + ' old' : one.status === 404 ? 'none recent' : one.status === 'error' ? 'no answer' : `answer ${one.status}`,
     one.status === 'off' ? 'off' : one.status === 200 && one.age <= 60 && !one.bad ? 'ok' : 'bad', one.status === 'off' ? 'MONITOR_DATA_URL not set' : 'read once a minute, as a viewer would']);
   t.push(['Trafikverket', ...(f?.up ? [`${r.asks ?? '–'} /min`, (r.refused ?? 0) > 0 || (r.asks ?? 0) > 20 ? 'bad' : 'ok',
     `${today.reduce((n, x) => n + x.refused, 0)} "too many requests" today; ${kB(r.bytesIn)} received last minute`] : down)]);
-  t.push(['Uploads to one.com', ...(!f?.up ? down : r.uploads ? [`${r.upOk} /min`, r.upAgo !== null && r.upAgo < 120 ? 'ok' : 'bad',
+  t.push(['Uploads to R2', ...(!f?.up ? down : r.uploads ? [`${r.upOk} /min`, r.upAgo !== null && r.upAgo < 120 ? 'ok' : 'bad',
     `last good ${ago(r.upAgo)} ago; ${today.reduce((n, x) => n + x.upFailed, 0)} failed today; ${kB(r.bytesOut)} sent last minute`] : ['off', 'off', 'the fetcher runs without --upload'])]);
   t.push(['Fetcher memory / CPU', ...(f?.up ? [`${r.memMB ?? '–'} MB`, (r.memMB ?? 0) > 400 ? 'warn' : 'ok', `CPU ${r.cpuPct ?? '–'} %`] : down)]);
   t.push(['Mail', D.mail ? `${D.mail.sent} sent` : 'off', !D.mail ? 'off' : D.mail.waiting ? 'warn' : 'ok',
@@ -136,7 +136,7 @@ function lists() {
   const rs = D.rows, last = rs.at(-1);
   let from = null;
   if (last?.offline) { let i = rs.length - 1; while (i > 0 && rs[i - 1].offline) i--; from = rs[i].t - 60000; }
-  const items = [...(from ? [`<li>${state('warn')} the internet seems out (the monitor can't reach one.com) <span class="t">since ${hm(from)}</span> a mail follows when it is back</li>`] : []),
+  const items = [...(from ? [`<li>${state('warn')} the internet seems out (the monitor can't reach the site) <span class="t">since ${hm(from)}</span> a mail follows when it is back</li>`] : []),
     ...D.open.map(o => `<li>${state('bad')} ${esc(o.subject)} <span class="t">since ${hm(o.since)}</span></li>`)];
   $('open').innerHTML = items.length ? items.join('') : `<li>${state('ok')} None</li>`;
   $('mails').innerHTML = D.mails.length ? [...D.mails].reverse().map(m => `<li><span class="t">${new Date(m.t).toLocaleString('sv-SE')}</span>${esc(m.subject)}
@@ -206,15 +206,15 @@ function strip(rows, a, b) {
 }
 
 const SPECS = [
-  { id: 'fileAge', title: 'Age of the file viewers get (one.com)', get: r => r.one?.age ?? null, fmt: v => `${Math.round(v)} s`, threshold: 60, min: 10,
-    marks: r => r.one && (r.one.status === 429 ? 'one.com: too many requests' : r.one.status === 404 && r.up ? 'no recent file' : null) },
+  { id: 'fileAge', title: 'Age of the file viewers get (the site)', get: r => r.one?.age ?? null, fmt: v => `${Math.round(v)} s`, threshold: 60, min: 10,
+    marks: r => r.one && (r.one.status === 429 ? 'the site: too many requests' : r.one.status === 404 && r.up ? 'no recent file' : null) },
   { id: 'reportAge', title: 'Age of the newest train report', get: r => r.reportAge, fmt: v => v < 120 ? `${Math.round(v)} s` : `${Math.round(v / 60)} min`, min: 10 },
   { id: 'asks', title: 'Questions to Trafikverket per minute', get: r => r.up ? r.asks : null, fmt: v => `${Math.round(v)}`, threshold: 20, min: 5,
     marks: r => r.refused ? `${r.refused} "too many requests"` : null },
   { id: 'bytesIn', title: 'Data from Trafikverket per minute', get: r => r.up ? r.bytesIn : null, fmt: kB },
-  { id: 'upOk', title: 'Uploads to one.com per minute', get: r => r.uploads ? r.upOk : null, fmt: v => `${Math.round(v)}`, min: 12,
+  { id: 'upOk', title: 'Uploads to R2 per minute', get: r => r.uploads ? r.upOk : null, fmt: v => `${Math.round(v)}`, min: 12,
     marks: r => r.upFailed ? `${r.upFailed} failed upload(s)` : null },
-  { id: 'bytesOut', title: 'Data to one.com per minute', get: r => r.uploads ? r.bytesOut : null, fmt: kB },
+  { id: 'bytesOut', title: 'Data to R2 per minute', get: r => r.uploads ? r.bytesOut : null, fmt: kB },
   { id: 'memMB', title: 'Fetcher memory', get: r => r.memMB, fmt: v => `${Math.round(v)} MB`, min: 100 },
   { id: 'cpuPct', title: 'Fetcher CPU', get: r => r.cpuPct, fmt: v => `${v.toFixed(1)} %`, min: 1 },
 ];
@@ -273,7 +273,7 @@ async function load() {
     D = await (await fetch('/data.json', { cache: 'no-store' })).json();
     $('sub').textContent = `${new Date(D.now).toLocaleString('sv-SE')} · watching since ${new Date(D.startedAt).toLocaleString('sv-SE')} · summary mail at ${D.summaryAt}`;
     tiles(); lists(); charts();
-    $('foot').textContent = `Updates every 15 s. Only on this computer (127.0.0.1). one.com address read: ${D.dataUrl || 'not set'}.`;
+    $('foot').textContent = `Updates every 15 s. Only on this computer (127.0.0.1). Site address read: ${D.dataUrl || 'not set'}.`;
   } catch (e) { $('sub').textContent = `The monitor does not answer (${e.message}). Is it running? systemctl status sparat-monitor`; }
 }
 load();

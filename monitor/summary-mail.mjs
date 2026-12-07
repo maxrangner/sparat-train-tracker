@@ -138,7 +138,7 @@ export function summaryHtml({ rows, mails, openKeys, ctx = {}, d, day, fine, pro
     // (Rewind's holes: the quarters with no history file, monitor/rules.mjs dayNumbers historyMissing; 2026-12-05)
     tile('Fetcher running', d.upPct === null ? '–' : `${d.upPct} %`, `${d.restarts} restart(s)${d.offlineMin ? ` · internet out ${d.offlineMin} min` : ''}${d.historyMissing ? ` · Rewind: no history for ${d.historyMissing} quarter(s) of an hour` : ''}`,
       d.upPct !== null && d.upPct < 99 ? 'bad' : d.historyMissing ? 'warn' : null),
-    tile('Uploads to one.com', n0(d.upOk), `${d.upFailed} failed · ${d.reconnects} reconnects · ${MB(d.bytesOut)}${d.oneRefused ? ` · "too many requests" ${d.oneRefused}` : ''}`, d.upFailed ? 'warn' : null),
+    tile('Uploads to R2', n0(d.upOk), `${d.upFailed} failed · ${d.reconnects} reconnects · ${MB(d.bytesOut)}${d.oneRefused ? ` · "too many requests" ${d.oneRefused}` : ''}`, d.upFailed ? 'warn' : null),
     tile('Trafikverket', `${(d.asks / Math.max(1, d.minutes)).toFixed(1)} /min`, `${n0(d.asks)} questions, most ${d.asksMax ?? '–'} in a minute · ${d.refused} refused · ${d.trvFailed} failed · ${d.streamsOpened} stream(s) opened · ${MB(d.bytesIn)}`, d.refused ? 'warn' : null),
     tile('Fetcher memory', d.memMax === null ? '–' : `${d.memMax} MB`, `most · CPU ${cpuAvg ?? '–'} % average, ${max(rows.map(r => r.cpuPct)) ?? '–'} % most`, d.memMax > 500 ? 'warn' : null),
   ];
@@ -166,7 +166,7 @@ export function summaryHtml({ rows, mails, openKeys, ctx = {}, d, day, fine, pro
     graph('Age of the file viewers read', key([[C.bar, 'middle'], [C.barLight, 'worst']]), buckets, ageStack, { stacked: true }),
     graph('Questions to Trafikverket', peakHour(asks), buckets, asks),
     graph('Data from Trafikverket', `${MB(d.bytesIn)} in all`, buckets, inMB, { fmt: MB }),
-    graph('Data to one.com', `${MB(d.bytesOut)} in all`, buckets, outMB, { fmt: MB }),
+    graph('Data to R2', `${MB(d.bytesOut)} in all`, buckets, outMB, { fmt: MB }),
     graph('Fetcher memory', peakHour(mem, v => `${v} MB`), buckets, mem, { fmt: v => `${v} MB` }),
     graph('Fetcher CPU', peakHour(cpu, v => `${v.toFixed(1)} %`), buckets, cpu, { fmt: v => `${v.toFixed(1)} %` }),
   ].join('');
