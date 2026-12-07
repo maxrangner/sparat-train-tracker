@@ -5,7 +5,8 @@
 // Run: node tools/upload-check.mjs     exit code 0: all hold; 1: one failed
 import { createUploader, MARK, NAME, order, uploadStuck, STUCK_MS, DATA_HEADERS, markerCheck } from '../fetcher/upload.mjs';
 import { r2Settings, DATA_BUCKET } from '../fetcher/r2.mjs';
-import { createShelf, KINDS, lateKinds } from '../fetcher/files.mjs';
+import { createShelf, KINDS, lateKinds, useTuning, timesOf, keepOf } from '../fetcher/files.mjs';
+import { readTuning } from '../fetcher/tuning.mjs';
 import { historyName, historySlot } from '../src/live-file.js';
 
 const wait = ms => new Promise(r => setTimeout(r, ms));
@@ -535,6 +536,36 @@ for (const [what, c] of [['no account id', { ...cfg, R2_ACCOUNT_ID: '' }], ['an 
   up.add('stats-6.json', { kind: 'stats', gz: Buffer.from('s') }); await wait(80);
   const st2 = up.stats(); await up.close();
   check('write cap: the next Swedish day writes again', s.objects.has('stats-6.json') && st2.writeCap === null && logs.some(l => /a new day: writing again/.test(l)), JSON.stringify(st2));
+}
+
+// The rhythms the settings change (fetcher/tuning.mjs, 2026-12-07): ranges, the files' periods and keep times, the late
+// kinds following them (the cap's own cases above, with the cap given as fetcher/main.mjs gives it).
+{
+  const logs = [];
+  const n = readTuning({}, l => logs.push(l));
+  check('settings: none given: the normal rhythms', n.tapRoundS === 30 && n.addsS === 60 && n.writeCap === 60000 && !n.set.length && !n.refused.length && !logs.length, JSON.stringify(n));
+  const t = readTuning({ TUNE_TAP_ROUND_S: '60', TUNE_ADDS_S: ' 90 ', TUNE_WRITE_CAP: '40000' }, l => logs.push(l));
+  check('settings: given in range: taken', t.tapRoundS === 60 && t.addsS === 90 && t.writeCap === 40000 && t.set.length === 3 && !t.refused.length, JSON.stringify(t));
+  const bad = readTuning({ TUNE_TAP_ROUND_S: '10', TUNE_ADDS_S: '61.5', TUNE_WRITE_CAP: 'lots' }, l => logs.push(l));
+  check('settings: out of range or not whole: refused, logged, the normal used', bad.tapRoundS === 30 && bad.addsS === 60 && bad.writeCap === 60000
+    && bad.refused.length === 3 && logs.length === 3 && logs.every(l => /refused .*the normal/.test(l)), JSON.stringify(bad) + ' ' + logs.join(' | '));
+  const MIN = 60000;
+  useTuning({});
+  const normal = ['card-07', 'taps-add', 'passings-add', 'planned-add', 'messages'].map(k => timesOf(k));
+  check('settings: the normal rhythms keep the times as before (a group file every 16 min, kept 25; the -add files every minute, kept 3)',
+    JSON.stringify(normal) === JSON.stringify([[16 * MIN, 25 * MIN], [30000, 3 * MIN], [MIN, 3 * MIN], [MIN, 3 * MIN], [2 * MIN, 5 * MIN]]) && keepOf('day-31') === 25 * MIN, JSON.stringify(normal));
+  useTuning({ tapRoundS: 60, addsS: 120 });
+  const slow = ['card-07', 'taps-add', 'passings-add', 'messages'].map(k => timesOf(k));
+  check('settings: slower: every 32 min and kept 41 (still 9 min past the next), the changes kept 3.5, the -add files kept 4',
+    JSON.stringify(slow) === JSON.stringify([[32 * MIN, 41 * MIN], [MIN, 3.5 * MIN], [2 * MIN, 4 * MIN], [2 * MIN, 5 * MIN]]) && keepOf('board-00') === 41 * MIN, JSON.stringify(slow));
+  const now = Date.parse('2026-12-07T12:00:00Z');
+  const names = { 'passings-add': `passings-add-${now - 5 * MIN}.json`, 'taps-add': `taps-add-${now - 4 * MIN}.json` };
+  useTuning({});
+  const lateNormal = lateKinds(names, now).map(k => k.kind).join();
+  useTuning({ tapRoundS: 120, addsS: 120 });
+  const lateSlow = lateKinds({ 'passings-add': `passings-add-${now - 11 * MIN}.json` }, now).map(k => `${k.kind} ${k.every}`).join();
+  useTuning({});
+  check('settings: "late" follows the rhythm (10 min at least; past 3 periods)', lateNormal === '' && lateSlow === 'passings-add 120', `${lateNormal} | ${lateSlow}`);
 }
 
 console.log(failed ? `${failed} failed` : 'upload-check: all hold');

@@ -201,7 +201,7 @@ export function createUploader(cfg, log, { keep = () => false, fetch = globalThi
     if (stats.writesToday < writeCap) return false;
     if (!stats.writeCap) {
       stats.writeCap = now();
-      log(`upload: WRITE CAP: ${writeCap} writes today (normal is about 34,000): nothing more is written until midnight. Deletes go on.`);
+      log(`upload: WRITE CAP: ${writeCap} writes today (normal is about 36,600): nothing more is written until midnight. Deletes go on.`);
     }
     if (!capTimer && !closing) {
       capTimer = setTimeout(() => { capTimer = null; work(); }, Math.max(1000, midnightOf(addDays(writeDay, 1)) - now() + 1000));
