@@ -107,7 +107,7 @@ function cleanStatus(s) {
     feeds: { positions: feed(F.positions), passings: feed(F.passings), lastRecordAt: num(F.lastRecordAt), newestReport: num(F.newestReport) },
     state: Object.fromEntries(Object.entries(obj(s.state)).filter(([k]) => /^[a-zA-Z]{1,20}$/.test(k)).map(([k, v]) => [k, num(v)])),
     load: pick(obj(s.load), ['asks', 'streams', 'since', 'askBytes', 'refused', 'failed', 'streamBytes']),
-    upload: U && { ...pick(U, ['ok', 'failed', 'removed', 'reconnects', 'lastOkAt', 'lastMs', 'swept', 'bytes', 'lastErrorAt', 'waiting', 'writesRefusedSince', 'writeCap']),
+    upload: U && { ...pick(U, ['ok', 'failed', 'removed', 'reconnects', 'lastOkAt', 'lastMs', 'swept', 'bytes', 'lastErrorAt', 'waiting', 'writesRefusedSince', 'writeCap', 'writesToday']),
       connected: U.connected === true, lastError: text(U.lastError), refused: text(U.refused),
       writesRefused: text(U.writesRefused) },   // R2 refusing every write: its answer (fetcher/upload.mjs; 2026-12-05, v1 review r7-9)
     sizes: Object.fromEntries(Object.entries(obj(s.sizes)).filter(([k]) => /^[a-z-]{1,20}$/.test(k))
@@ -117,6 +117,10 @@ function cleanStatus(s) {
     // Rewind: the last day's quarters and how many of them have no history file (fetcher/history.mjs status;
     // 2026-12-05, v1 review r7-10: a restart longer than a quarter leaves a hole in the day; the daily mail says it)
     history: pick(obj(s.history), ['quarters', 'missing']),
+    // The rhythms the fetcher runs with (fetcher/tuning.mjs, 2026-12-07): shown on the page; names only of the TUNE_ kind.
+    tuning: s.tuning && typeof s.tuning === 'object' ? { ...pick(s.tuning, ['tapRoundS', 'addsS', 'writeCap']),
+      set: (Array.isArray(s.tuning.set) ? s.tuning.set : []).filter(n => /^TUNE_[A-Z_]{1,30}$/.test(n)),
+      refused: (Array.isArray(s.tuning.refused) ? s.tuning.refused : []).filter(n => /^TUNE_[A-Z_]{1,30}$/.test(n)) } : null,
     // The timetable (fetcher/timetable.mjs stats): goodAgo, s since it was last known good. Until 2026-12-05 this part
     // of the status was dropped here, so a timetable stuck while positions still came was mailed by nothing (v1
     // review, Codex's point 3).
@@ -312,7 +316,7 @@ const data = () => ({
   now: Date.now(), startedAt: startT, summaryAt, dataUrl: DATA_URL, mailTo: cfg.MAIL_TO ?? null, mail: mailer?.stats() ?? null,
   version: versionText, ping: PING_URL ? { ...ping } : null,
   fetcher: cur ? { up: Date.now() - cur.seenAt < 30000, pid: cur.pid, startedAt: cur.startedAt, feeds: cur.feeds, state: cur.state,
-    upload: cur.upload, sizes: cur.sizes, memoryMB: cur.memoryMB, seenAt: cur.seenAt } : null,
+    upload: cur.upload, sizes: cur.sizes, memoryMB: cur.memoryMB, seenAt: cur.seenAt, tuning: cur.tuning } : null,
   open: rules.open(), mails: mails.slice(-50), rows, days: readDays(),
 });
 const server = createServer((req, res) => {

@@ -19,7 +19,8 @@ import { setKey, followPassings, fetchPlannedRoutes, fetchDisruptions, fetchCanc
 import { followPositions } from '../src/trains-source.js';
 import { swedishDay, swedishMidnight } from '../src/clock.js';
 import { createState } from './state.mjs';
-import { createShelf, buildLive, buildPassings, buildPlanned, buildArrivals, lateKinds, LIVE_MS } from './files.mjs';
+import { createShelf, buildLive, buildPassings, buildPlanned, buildArrivals, lateKinds, LIVE_MS, useTuning } from './files.mjs';
+import { readTuning } from './tuning.mjs';
 import { createHistory, KEPT_NAME } from './history.mjs';
 import { serve, serveStatus } from './serve.mjs';
 import { startReplay } from './replay.mjs';
@@ -45,7 +46,7 @@ function readEnv(path) {
   }
   return out;
 }
-const cfg = { ...readEnv(envPath), ...Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(TRV_|R2_|COUNT_)/.test(k))) };
+const cfg = { ...readEnv(envPath), ...Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(TRV_|R2_|COUNT_|TUNE_)/.test(k))) };
 // The self-check (fetcher/self-check.mjs) runs first and alone: nothing else starts, then it exits (78 or 79).
 //   --self-check outside|inside, or --self-check-file <path> (the service: inside, when that file exists)
 {
@@ -59,6 +60,9 @@ const KEY = cfg.TRV_KEY ?? cfg.VITE_TRV_KEY;
 const replayName = arg('--replay');
 if (!KEY && !replayName) { console.error(`no key: put TRV_KEY=... in ${envPath} (or give --env <file>)`); process.exit(2); }
 if (KEY) setKey(KEY);
+// The rhythms the settings may change (fetcher/tuning.mjs; TUNE_ lines): taken in once, at the start.
+const tuning = readTuning(cfg, (...a) => console.log(...a));
+useTuning(tuning);
 const servePort = arg('--serve') ? Number(arg('--serve')) : null;
 const minutes = arg('--minutes') ? Number(arg('--minutes')) : null;
 
@@ -90,7 +94,7 @@ const state = createState();
 let uploader = null;
 const shelf = createShelf({ onAdd: (name, f) => uploader?.add(name, f), onRemove: (name, f) => uploader?.remove(name, f) });
 const uploadLib = args.includes('--upload') ? await import('./upload.mjs') : null;
-if (uploadLib) uploader = uploadLib.createUploader(cfg, log, { keep: name => Boolean(shelf.get(name)) });
+if (uploadLib) uploader = uploadLib.createUploader(cfg, log, { keep: name => Boolean(shelf.get(name)), writeCap: tuning.writeCap });
 // The viewer count (2026-11-23; fetcher/viewers.mjs): its lines read from the count's Worker (count/worker.mjs,
 // fetcher/count-reader.mjs; since 2026-12-07, until then count/i.php's day files over SFTP), when COUNT_URL is set.
 let viewers = null;
@@ -114,7 +118,8 @@ const makes = () => ['passings', 'passings-add', 'planned', 'planned-add', 'days
 const status = () => ({ now: Date.now(), up: Math.round(process.uptime()), pid: process.pid, startedAt, feeds, state: state.sizes(),
   load: { ...load, streamBytes: NodeEventSource.bytes }, files: shelf.names(), late: lateKinds(shelf.names(), Date.now(), { since: startedAt, expect: makes() }), sizes: sizes(), upload: uploader?.stats() ?? null,
   memoryMB: Math.round(process.memoryUsage().rss / 1e6), cpu: process.cpuUsage(), taps: timetable?.stats() ?? null, viewers: viewers?.status() ?? null,
-  history: dayHistory.status(Date.now()) });   // (the last day's quarters without a history file: the monitor's daily mail)
+  history: dayHistory.status(Date.now()),
+  tuning: { tapRoundS: tuning.tapRoundS, addsS: tuning.addsS, writeCap: tuning.writeCap, set: tuning.set, refused: tuning.refused } });   // (the last day's quarters without a history file: the monitor's daily mail)
 const server = servePort ? serve(shelf, servePort, status) : null;
 if (server) log(`files on http://localhost:${servePort}/ (status: /status)`);
 // --status 8091: only the status, only on this computer (127.0.0.1), for the monitor (monitor/main.mjs).
@@ -195,7 +200,7 @@ later(LIVE_MS - (Date.now() % LIVE_MS) + 50, liveTick);
 // Passings: the whole 90 minutes every 10 minutes, and every minute only what came since (fetcher/files.mjs KINDS).
 let passingsBaseAt = null;
 every('passings file', 10 * MIN, 15000, () => { const t = Date.now(); shelf.put('passings', t, buildPassings(state, t)); passingsBaseAt = t; });
-every('passings-add file', MIN, 75000, () => {
+every('passings-add file', tuning.addsS * 1000, 75000, () => {
   const t = Date.now();
   if (passingsBaseAt !== null) shelf.put('passings-add', t, buildPassings(state, t, passingsBaseAt));
 });
@@ -212,7 +217,7 @@ every('planned file', 10 * MIN, 40000, () => {
   shelf.put('planned', t, buildPlanned(state, t, ids, t - MAX_BACK_MS));
   plannedBaseAt = t; plannedBaseIds = new Set(ids);
 });
-every('planned-add file', MIN, 100000, () => {
+every('planned-add file', tuning.addsS * 1000, 100000, () => {
   const t = Date.now();
   if (plannedBaseAt !== null) shelf.put('planned-add', t, buildPlanned(state, t, shownIds(t), t - MAX_BACK_MS, plannedBaseAt, plannedBaseIds));
 });
@@ -264,7 +269,7 @@ if (timetable) {
   stops.push(() => timetable.stop());
   if (replayName) { timetable.add(replayLater.splice(0)); replayAdd = rows => timetable.add(rows); }
   tapRound = createTapRound({ timetable, shelf });
-  every('tap files', 30000, 30000, () => tapRound.tick());
+  every('tap files', tuning.tapRoundS * 1000, 30000, () => tapRound.tick());
   const notReady = () => { throw new Error('the timetable is still loading'); };   // every() tries again in a minute
   every('taps index', 10 * MIN, 45000, () => { if (!timetable.ready()) notReady(); const t = Date.now(); shelf.put('taps-index', t, { v: FORMAT, ...timetable.index(t) }); });
   every('messages file', 2 * MIN, 50000, () => { const t = Date.now(); shelf.put('messages', t, { v: FORMAT, ...timetable.messages(t) }); });
@@ -323,3 +328,4 @@ if (breaks) for (const part of breaks.split(',')) {
   }, m * MIN);
 }
 log(`started (${envPath}; Node ${process.version}, ${process.platform}, process ${process.pid})`);
+log(`rhythms: tap files every ${tuning.tapRoundS} s, passings-add and planned-add every ${tuning.addsS} s, write cap ${tuning.writeCap} a day${tuning.set.length ? ` (set: ${tuning.set.join(', ')})` : ' (the normal ones)'}`);
