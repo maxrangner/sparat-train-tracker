@@ -34,7 +34,7 @@ setWorkerUrl(workerUrl);
 // VITE_TILES_URL, an address template ending in {z}/{x}/{y}.pbf (src/map-tiles.js); the dev page's #map= still reads
 // a local .pmtiles file.
 const PMTILES_MAP = (import.meta.env.DEV && new URLSearchParams(location.hash.slice(1)).get('map')) || import.meta.env.VITE_MAP_URL || null;
-const TILES_URL = PMTILES_MAP ? null : import.meta.env.VITE_TILES_URL || null;
+const TILES_URL = PMTILES_MAP ? null : (import.meta.env.DEV && new URLSearchParams(location.hash.slice(1)).get('tiles')) || import.meta.env.VITE_TILES_URL || null;   // (#tiles=: the dev page, for the comparison)
 const OWN_MAP = PMTILES_MAP || TILES_URL;
 export const ownMap = Boolean(OWN_MAP);   // (the map credit: OpenFreeMap named only when its tiles are used)
 const here = p => new URL(p, location.href).href;
