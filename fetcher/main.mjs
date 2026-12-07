@@ -1,7 +1,7 @@
 // Spårat's fetcher: the one program that talks to Trafikverket for the public version. It follows the two live
 // streams (positions, passings), asks the slower lists itself (planned routes, disruptions, stats, stations) once for
 // everyone, keeps it all in memory, and every 5 s makes a small file for the pages (fetcher/files.mjs). The files go to
-// one.com (--upload, fetcher/upload.mjs) and/or are handed out on this computer (--serve). Nothing is written to disk
+// Cloudflare R2 (--upload, fetcher/upload.mjs; one.com until 2026-12) and/or are handed out on this computer (--serve). Nothing is written to disk
 // but, with --state-dir (below), the stops taken out of trains' plans and the quarter of the day being gathered.
 // It uses the page's own Trafikverket code (src/trafikverket.js, src/trains-source.js), so both ask the same things.
 //
@@ -10,7 +10,7 @@
 // --replay: plays a recording from data/ instead of the two streams, times moved to now (fetcher/replay.mjs), for
 // checking the page that reads the files; no key needed (with one, stations, disruptions and stats are still asked).
 // Settings file (KEY=value lines, never in git; fetcher/example.env shows them): TRV_KEY (or VITE_TRV_KEY), and for
-// --upload SFTP_HOST, SFTP_PORT, SFTP_USER, SFTP_PASS, SFTP_DIR, SFTP_HOSTKEY. On Linux it runs as a service:
+// --upload R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY (a key that opens the bucket sparat-data). On Linux it runs as a service:
 // fetcher/sparat-fetcher.service. Logs go to the console (the service's journal): errors, changes, a status line
 // every 10 minutes.
 import { readFileSync, existsSync } from 'node:fs';
@@ -45,7 +45,7 @@ function readEnv(path) {
   }
   return out;
 }
-const cfg = { ...readEnv(envPath), ...Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(TRV_|SFTP_)/.test(k))) };
+const cfg = { ...readEnv(envPath), ...Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(TRV_|R2_|COUNT_)/.test(k))) };
 // The self-check (fetcher/self-check.mjs) runs first and alone: nothing else starts, then it exits (78 or 79).
 //   --self-check outside|inside, or --self-check-file <path> (the service: inside, when that file exists)
 {
@@ -91,12 +91,9 @@ let uploader = null;
 const shelf = createShelf({ onAdd: (name, f) => uploader?.add(name, f), onRemove: (name, f) => uploader?.remove(name, f) });
 const uploadLib = args.includes('--upload') ? await import('./upload.mjs') : null;
 if (uploadLib) uploader = uploadLib.createUploader(cfg, log, { keep: name => Boolean(shelf.get(name)) });
-// The viewer count (2026-11-23; fetcher/viewers.mjs): count/i.php's day files read over the same connection.
+// The viewer count (2026-11-23; fetcher/viewers.mjs): read from the count's Worker (docs/cloudflare-move.md step 6;
+// until then none: one.com's day files were read over SFTP).
 let viewers = null;
-if (uploader) {
-  const { createViewers } = await import('./viewers.mjs');
-  viewers = createViewers({ read: (name, from) => uploader.readCount(name, from), list: () => uploader.listCount(), log });
-}
 const feeds = { positions: { mode: 'starting', since: Date.now() }, passings: { mode: 'starting', since: Date.now() }, lastRecordAt: null,
   newestReport: null };   // the newest position report's own time
 const startedAt = Date.now();
@@ -176,7 +173,7 @@ function liveTick() {
   try {
     const t = Date.now();
     try { historyTick(t); } catch (e) { log(`history: ${e.message}`); }
-    // Uploading: only what is on one.com (fetcher/upload.mjs names()); else (--serve) everything on the shelf.
+    // Uploading: only what is in the bucket (fetcher/upload.mjs names()); else (--serve) everything on the shelf.
     const names = uploader ? uploader.names() : shelf.names(); delete names.live;
     const live = buildLive(state, t, names);
     live.feeds = { positions: feeds.positions.mode, passings: feeds.passings.mode, lastRecordAt: feeds.lastRecordAt };
@@ -269,12 +266,12 @@ if (timetable) {
 }
 
 // ---------- the last resort: uploads stuck ----------
-// Nothing reached one.com for 10 minutes although Trafikverket answers and nothing says why (fetcher/upload.mjs
+// Nothing reached R2 for 10 minutes although Trafikverket answers and nothing says why (fetcher/upload.mjs
 // uploadStuck; the hang review, finding 3): stop with code 1, systemd starts the fetcher again 5 s later
 // (Restart=always) and the monitor counts the restart. Catches hangs nobody has found yet.
 if (uploader && !replayName) every('upload watch', MIN, MIN, () => {
   if (!uploadLib.uploadStuck(uploader.stats(), { now: Date.now(), since: startedAt, lastRecordAt: feeds.lastRecordAt })) return;
-  log(`upload: nothing reached one.com for ${uploadLib.STUCK_MS / MIN} minutes while Trafikverket answers: restarting (systemd starts the fetcher again)`);
+  log(`upload: nothing reached R2 for ${uploadLib.STUCK_MS / MIN} minutes while Trafikverket answers: restarting (systemd starts the fetcher again)`);
   stop('uploads stuck', 1);
 });
 

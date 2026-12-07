@@ -226,7 +226,7 @@ add(check('secrets', null, plain(['tools/key-search.mjs', '--git'], { short: tru
 // Known problems in the libraries the Linux PC runs (npm's own list, asked online; Codex's review, 2026-11-17): high
 // or critical there fails the check; in the page's other libraries it is a note; npm not answering is a note.
 add(check('libraries', null, async () => {
-  const lock = JSON.parse(readFileSync('package-lock.json', 'utf8')).packages, linux = new Set(), todo = ['ssh2', 'nodemailer'];
+  const lock = JSON.parse(readFileSync('package-lock.json', 'utf8')).packages, linux = new Set(), todo = ['aws4fetch', 'nodemailer'];
   while (todo.length) { const n = todo.pop(); if (linux.has(n)) continue; linux.add(n); const e = lock[`node_modules/${n}`] ?? {}; todo.push(...Object.keys(e.dependencies ?? {}), ...Object.keys(e.optionalDependencies ?? {})); }
   const a = spawnSync('npm audit --omit=dev --json', { encoding: 'utf8', shell: true, timeout: 60000 });
   let v = null;
