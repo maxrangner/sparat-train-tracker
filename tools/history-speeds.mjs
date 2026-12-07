@@ -10,7 +10,7 @@ import { readFileSync } from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 const arg = (k, d) => { const i = process.argv.indexOf('--' + k); return i > 0 ? process.argv[i + 1] : d; };
 const ROOT = new URL('../', import.meta.url);
-const BASE = process.env.BASE ?? 'https://sparat.rangner.com/data/';
+const BASE = process.env.BASE ?? 'https://data.xn--sprat-nra.app/';
 const HOURS = Number(arg('hours', 24)), LIMIT = Number(arg('limit', 215)), SHOW = Number(arg('show', 20));
 const { netFromJSON } = await import(new URL('src/rail-net.js', ROOT).href);
 const { HISTORY_MS, historyOf } = await import(new URL('src/live-file.js', ROOT).href);

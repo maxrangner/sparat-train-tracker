@@ -62,18 +62,30 @@ const cases = [
   ['uploads failing for 10 minutes', run('2026-11-17T10:00', 60, (i, r) => {
     if (i >= 30 && i < 40) Object.assign(r, { upOk: 0, upFailed: 3, reconnects: 2, upAgo: (i - 29) * 60, one: { status: 200, age: (i - 29) * 60 + 5 } });
   }), ['problem stale-file', 'problem uploads-failing', 'ok uploads-failing', 'ok stale-file']],
-  // The web space full (2026-12-05, v1 review r7-9): the fetcher is connected and one.com refuses every write
-  // (fetcher/upload.mjs writesRefused). Its own mail, once, instead of "uploads are failing"; over when writes work.
-  ['one.com refuses every write for 40 minutes (the web space full)', run('2026-11-17T10:00', 90, (i, r) => {
+  // Every write refused (2026-12-05, v1 review r7-9, then one.com's web space full; R2 since 2026-12-07): the fetcher
+  // reaches R2 and every write is refused (fetcher/upload.mjs writesRefused). Its own mail, once, instead of "uploads are failing"; over when writes work.
+  ['R2 refuses every write for 40 minutes', run('2026-11-17T10:00', 90, (i, r) => {
     if (i >= 30 && i < 70) Object.assign(r, { upOk: 0, upFailed: i === 30 ? 20 : 1, upAgo: (i - 29) * 60, upError: 'Failure', upErrorAt: r.t - 20000,
       writesRefused: i === 30 ? null : 'Failure', writesRefusedSince: i === 30 ? null : at('2026-11-17T10:30'), one: { status: 200, age: (i - 29) * 60 + 5 } });
   }), ['problem stale-file', 'problem writes-refused', 'ok writes-refused', 'ok stale-file']],
   ['uploads failing for 1 minute', run('2026-11-17T10:00', 60, (i, r) => {
     if (i === 30) Object.assign(r, { upOk: 0, upFailed: 3, upAgo: 50, one: { status: 200, age: 55 } });
   }), []],
-  ['one.com "too many requests" once', run('2026-11-17T10:00', 60, (i, r) => { if (i === 30) r.one = { status: 429, age: null }; }),
-    ['problem onecom-refused', 'ok onecom-refused']],
-  ['one.com serves an old file (uploads fine)', run('2026-11-17T10:00', 60, (i, r) => { if (i >= 30 && i < 40) r.one = { status: 200, age: 300 }; }),
+  ['the site "too many requests" once', run('2026-11-17T10:00', 60, (i, r) => { if (i === 30) r.one = { status: 429, age: null }; }),
+    ['problem site-refused', 'ok site-refused']],
+  // The fetcher's write cap (cost guard 4, 2026-12-07): its own mail, not "uploads are failing"; the file goes stale.
+  ['the fetcher at its write cap for 20 minutes', run('2026-11-17T10:00', 60, (i, r) => {
+    if (i >= 30 && i < 50) Object.assign(r, { upOk: 0, upAgo: (i - 29) * 60, writeCap: at('2026-11-17T10:30'), one: { status: 200, age: (i - 29) * 60 + 5 } });
+  }), ['problem write-cap', 'problem stale-file', 'ok write-cap', 'ok stale-file']],
+  // The cost guard (cost guard 1, 2026-12-07): its state read once a minute; a minute it is not read says nothing.
+  ['the cost guard shuts the site for 20 minutes (one read missing in between)', run('2026-11-17T10:00', 60, (i, r) => {
+    r.guard = i === 40 ? null : { state: i >= 30 && i < 50 ? 'shut' : 'open', writesHigh: false, why: i >= 30 ? 'reads 120000 in the last hour' : '', at: r.t };
+  }), ['problem guard-shut', 'ok guard-shut']],
+  ['the cost guard marks writes high for 10 minutes', run('2026-11-17T10:00', 60, (i, r) => {
+    r.guard = { state: 'open', writesHigh: i >= 30 && i < 40, why: i >= 30 && i < 40 ? 'writes 12000 in the last hour' : '', at: r.t };
+  }), ['problem writes-high', 'ok writes-high']],
+  ['no cost guard address set: nothing judged', run('2026-11-17T10:00', 30, (i, r) => { r.guard = null; }), []],
+  ['the site serves an old file (uploads fine)', run('2026-11-17T10:00', 60, (i, r) => { if (i >= 30 && i < 40) r.one = { status: 200, age: 300 }; }),
     ['problem stale-file', 'ok stale-file']],
   ['no train reports for 15 minutes, daytime', run('2026-11-17T10:00', 60, (i, r) => { if (i >= 30 && i < 45) r.reportAge = (i - 29) * 60; }),
     ['problem no-reports', 'ok no-reports']],
@@ -86,7 +98,7 @@ const cases = [
   ['the internet out 2 minutes', run('2026-11-17T10:00', 60, (i, r) => {
     if (i >= 30 && i < 32) Object.assign(r, { upAgo: (i - 29) * 60, trvFailed: 1, feeds: 'poll/poll', one: { status: 'error', age: null } });
   }), []],
-  ['one.com not answering for 10 minutes, the home internet fine', run('2026-11-17T10:00', 60, (i, r) => {
+  ['the site not answering for 10 minutes, the home internet fine', run('2026-11-17T10:00', 60, (i, r) => {
     if (i >= 30 && i < 40) Object.assign(r, { upOk: 0, upFailed: 3, upAgo: (i - 29) * 60, one: { status: 'error', age: null } });
   }), ['problem uploads-failing', 'problem site-down', 'ok uploads-failing', 'ok site-down']],
   // The v1 review (2026-12-04), r7-1: the website answering neither 200 nor 404 while uploads (SFTP) and Trafikverket
@@ -209,7 +221,7 @@ for (const [name, mails, want] of cases) {
   if (!okS) bad++;
   console.log(`${okS ? 'ok  ' : 'FAIL'} the website's mail says the status (503; none when no answer)${okS ? '' : `: ${down?.text} | ${none?.text}`}`);
   const unread = cases.find(c => c[0].startsWith('the website answers 200 with something'))[1].find(x => x.kind === 'problem');
-  const okU = /^The map's data on one\.com cannot be read \(since about 10:32\)/.test(unread?.text ?? '') && /status 200/.test(unread.text) && /\(not JSON\)/.test(unread.text) && /3 minutes running/.test(unread.text);
+  const okU = /^The map's data on the site cannot be read \(since about 10:32\)/.test(unread?.text ?? '') && /status 200/.test(unread.text) && /\(not JSON\)/.test(unread.text) && /3 minutes running/.test(unread.text);
   if (!okU) bad++;
   console.log(`${okU ? 'ok  ' : 'FAIL'} the unreadable file's mail says the status (200), why it can't be read, and for how long${okU ? '' : `: ${unread?.text}`}`);
   // What counts as the map's data (monitor/rules.mjs liveFileProblem): the live file of that name.
@@ -241,11 +253,11 @@ for (const [name, mails, want] of cases) {
     && taps.i === 40 && tapsOk?.subject === 'OK again: timetable changes arrive' && tapsOk.i === 60;
   if (!okT) bad++;
   console.log(`${okT ? 'ok  ' : 'FAIL'} the stuck timetable's mail: at the second minute past 10, how long ago it was heard of, what viewers see; "OK again" the minute it is back${okT ? '' : `: [${taps?.i}] ${taps?.text} | [${tapsOk?.i}] ${tapsOk?.subject}`}`);
-  const full = cases.find(c => c[0].startsWith('one.com refuses every write'))[1].find(x => x.key === 'writes-refused' && x.kind === 'problem');
-  const ok3 = /^one\.com refuses every write/.test(full?.text ?? '') && /refused since 10:30/.test(full.text) && /one\.com's answer: "Failure"/.test(full.text)
-    && /web space/.test(full.text) && /does not restart/.test(full.text);
+  const full = cases.find(c => c[0].startsWith('R2 refuses every write'))[1].find(x => x.key === 'writes-refused' && x.kind === 'problem');
+  const ok3 = /^R2 refuses every write/.test(full?.text ?? '') && /refused since 10:30/.test(full.text) && /R2's answer: "Failure"/.test(full.text)
+    && /tell Claude/i.test(full.text) && /does not restart/.test(full.text);
   if (!ok3) bad++;
-  console.log(`${ok3 ? 'ok  ' : 'FAIL'} the refused writes' mail says since when, one.com's answer, where to look, and that the fetcher goes on by itself${ok3 ? '' : `: ${full?.text}`}`);
+  console.log(`${ok3 ? 'ok  ' : 'FAIL'} the refused writes' mail says since when, R2's answer, where to look, and that the fetcher goes on by itself${ok3 ? '' : `: ${full?.text}`}`);
 }
 // Finding 4, the fetcher's side (fetcher/files.mjs lateKinds): which kinds' newest file is late.
 {
@@ -333,7 +345,7 @@ else console.log('ok   the summary after a restart lists the problem mailed befo
     return r;
   });
   const d = dayNumbers(rows), s = summary(rows, [], [], {}), quiet = summary(rows.slice(0, 90), [], [], {});
-  const line = s.text.split('\n').find(l => l.startsWith('one.com')) ?? '';
+  const line = s.text.split('\n').find(l => l.startsWith('R2:')) ?? '';
   check('the daily mail counts the minutes the website did not answer (15: ten of 503, five of no answer; not the internet out, 429, 404 or the fetcher down)',
     d.siteDownMin === 15 && d.offlineMin === 20 && /, the website did not answer in 15 minute\(s\)/.test(line) && s.html.includes('website down 15 min')
       && dayNumbers(rows.slice(0, 90)).siteDownMin === 0 && !/website/.test(quiet.text) && !quiet.html.includes('website down'),
@@ -351,7 +363,7 @@ else console.log('ok   the summary after a restart lists the problem mailed befo
     return r;
   });
   const d = dayNumbers(rows), s = summary(rows, [], [], {}), quiet = summary(rows.slice(0, 90), [], [], {});
-  const line = s.text.split('\n').find(l => l.startsWith('one.com')) ?? '';
+  const line = s.text.split('\n').find(l => l.startsWith('R2:')) ?? '';
   check('the daily mail counts the minutes the map\'s data could not be read (12; the 3 minutes of 503 are the website\'s, not these)',
     d.siteUnreadableMin === 12 && d.siteDownMin === 3 && /, the website did not answer in 3 minute\(s\), the map's data could not be read in 12 minute\(s\)\.$/.test(line)
       && s.html.includes('; website down 3 min; data unreadable 12 min') && dayNumbers(rows.slice(0, 90)).siteUnreadableMin === 0 && !/could not be read/.test(quiet.text) && !quiet.html.includes('unreadable'),
@@ -449,15 +461,15 @@ async function live() {
       // way in and the "data stopped updating" mail never went; this pretend status had none, so nothing would have
       // caught it. An odd kind name is dropped. Not mailed here: the pretend fetcher has run only 10 minutes.)
       late: [{ kind: 'stations', age: 1500, every: 86400, never: true }, { kind: 'disruptions', age: 960, every: 300, more: '<b>' }, { kind: '<b>x', age: 1, every: 1 }],
-      // (the first run only: one.com refusing every write, as fetcher/upload.mjs tells it; 2026-12-05)
-      ...(spaceFull ? { upload: { ok: 5, failed: 9, connected: true, lastOkAt: now - 90000, lastError: 'Failure', lastErrorAt: now - 1000, writesRefused: 'Failure <b>', writesRefusedSince: now - 80000 } } : {}),
+      // (the first run only: R2 refusing every write, as fetcher/upload.mjs tells it, 2026-12-05; and its write cap, 2026-12-07)
+      ...(spaceFull ? { upload: { ok: 5, failed: 9, connected: true, lastOkAt: now - 90000, lastError: 'Failure', lastErrorAt: now - 1000, writesRefused: 'Failure <b>', writesRefusedSince: now - 80000, writeCap: now - 70000 } } : {}),
       viewers: { at: now, error: null, days: [{ day: swedishParts(now).day, people: 5, app: 2, site: 3, peak: 4, peakAt: now, atLeast: true }, { day: '<b>x', people: 9 }],
         hours: [{ t: now - (now % 3600000), people: 5, peak: 4 }] } }));
   });
   let pings = 0;
   const pinger = await serve((req, res) => { pings++; res.writeHead(200); res.end('OK'); });
   // A pretend website (2026-12-05, the rest of Codex's point 1): every live file's name answers 200. The first run it
-  // sends an error page as "found"; the second the live file of that name, packed as one.com sends it.
+  // sends an error page as "found"; the second the live file of that name, packed as the site sends it.
   let siteBroken = true, siteGets = 0;
   const site = await serve((req, res) => {
     const slot = Number(/^\/live-(\d+)\.json$/.exec(req.url)?.[1] ?? NaN);
@@ -468,11 +480,14 @@ async function live() {
     res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' });
     res.end(gzipSync(JSON.stringify({ v: 1, t: slot * 5000 + 60, kind: 'live', trains: [], passings: [], files: {} })));
   });
+  // A pretend cost guard (count/worker.mjs GET /guard, 2026-12-07): shut the first run, open the second.
+  const guard = await serve((req, res) => { res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify(spaceFull ? { state: 'shut', writesHigh: true, why: 'reads <b> 120000', at: Date.now() } : { state: 'open', writesHigh: false, why: '', at: Date.now() })); });
   const dir = mkdtempSync(join(tmpdir(), 'monitor-check-'));
   const runMonitor = (pingUrl, seconds) => new Promise(res => {
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(MAIL_|MONITOR_|STATE_DIRECTORY$)/.test(k)));
     Object.assign(env, { MONITOR_FETCHER: `http://127.0.0.1:${fetcher.address().port}/status`, MONITOR_PORT: '0', MONITOR_DAY_DIR: dir, MONITOR_PING_URL: pingUrl,
-      MONITOR_DATA_URL: `http://127.0.0.1:${site.address().port}/` });
+      MONITOR_DATA_URL: `http://127.0.0.1:${site.address().port}/`, MONITOR_GUARD_URL: `http://127.0.0.1:${guard.address().port}/guard` });
     const p = spawn(process.execPath, ['monitor/main.mjs', '--env', join(dir, 'none.env'), '--test-minute-ms', '1000', '--minutes', String(seconds)], { cwd: ROOT, env });
     let out = '';
     p.stdout.on('data', d => { out += d; }); p.stderr.on('data', d => { out += d; });
@@ -488,10 +503,13 @@ async function live() {
     const dayLine = JSON.parse(readFileSync(join(dir, 'days.jsonl'), 'utf8').trim().split('\n').at(-1));
     check(`the day file keeps the viewer count and its "at least" (${JSON.stringify(dayLine.viewers)}), an odd day name from the fetcher dropped`,
       dayLine.viewers?.people === 5 && dayLine.viewers.app === 2 && dayLine.viewers.peak === 4 && dayLine.viewers.atLeast === true && !readFileSync(join(dir, 'days.jsonl'), 'utf8').includes('<b>'));
-    // The fetcher's "one.com refuses every write" reaches the rows and is mailed (the status is cleaned on its way in:
+    // The fetcher's "R2 refuses every write" reaches the rows and is mailed (the status is cleaned on its way in:
     // a field left out there is never mailed, as the late kinds were until 2026-11-28).
     check(`the monitor live: the fetcher's refused writes reach the rows ("${r1.at(-1)?.writesRefused}") and are mailed`,
-      r1.at(-1)?.writesRefused === 'Failure ?b?' && r1.at(-1).writesRefusedSince > 0 && /problem: one\.com refuses every write/.test(a.out), a.out);
+      r1.at(-1)?.writesRefused === 'Failure ?b?' && r1.at(-1).writesRefusedSince > 0 && /problem: R2 refuses every write/.test(a.out), a.out);
+    check(`the monitor live: the write cap (${r1.at(-1)?.writeCap > 0}) and the cost guard (${JSON.stringify(r1.at(-1)?.guard)}) reach the rows and are mailed`,
+      r1.at(-1)?.writeCap > 0 && r1.at(-1).guard?.state === 'shut' && r1.at(-1).guard.writesHigh === true && r1.at(-1).guard.why === 'reads ?b? 120000'
+        && /problem: the fetcher reached its daily write cap/.test(a.out) && /problem: the cost guard shut the site/.test(a.out) && /problem: many writes to R2/.test(a.out), a.out);
     check(`the monitor live: the fetcher's late kinds reach the rows (${JSON.stringify(r1.at(-1)?.late)}), an odd kind name dropped`,
       JSON.stringify(r1.at(-1)?.late) === JSON.stringify([{ kind: 'stations', age: 1500, every: 86400, never: true }, { kind: 'disruptions', age: 960, every: 300 }])
         && !/part of the map's data stopped updating/.test(a.out), a.out);
@@ -500,17 +518,17 @@ async function live() {
     check(`the monitor live: how long ago the fetcher's timetable was last known good reaches the rows (${r1.at(-1)?.tapsAgo} s)`, r1.at(-1)?.tapsAgo === 42, JSON.stringify(r1.at(-1)));
     // The website's file is read, not only asked for: an error page sent as "found" is told in the rows and mailed.
     check(`the monitor live: the website answers 200 with an error page: the rows say the file can't be read ("${r1.at(-1)?.one?.bad}") and it is mailed`,
-      siteGets > 0 && r1.slice(-3).every(r => r.one?.status === 200 && r.one.bad === 'not JSON') && /problem: the map's data on one\.com cannot be read/.test(a.out), a.out);
+      siteGets > 0 && r1.slice(-3).every(r => r.one?.status === 200 && r.one.bad === 'not JSON') && /problem: the map's data on the site cannot be read/.test(a.out), a.out);
     spaceFull = false; siteBroken = false;
     const b = await runMonitor('http://127.0.0.1:1/ping', 6);
     const r2 = lines();
     check('after a restart, the website sends the live file again (packed): read as fine, and the mail that it is over',
-      r2.slice(-3).every(r => r.one?.status === 200 && r.one.age !== null && r.one.bad === undefined) && /ok: OK again: the map's data on one\.com can be read/.test(b.out), b.out);
+      r2.slice(-3).every(r => r.one?.status === 200 && r.one.age !== null && r.one.bad === undefined) && /ok: OK again: the map's data on the site can be read/.test(b.out), b.out);
     check(`after a restart: ${r1.length} rows read back, ${r2.length - r1.length} more; a dead warning address logged once, no mail`,
       b.code === 0 && new RegExp(`kept from before: ${r1.length} minutes`).test(b.out) && r2.length >= r1.length + 3
         && (b.out.match(/outside warning: call failed/g) ?? []).length === 1 && !/problem|offline:/.test(b.out), b.out);
   } finally {
-    fetcher.close(); pinger.close(); site.close();
+    fetcher.close(); pinger.close(); site.close(); guard.close();
     rmSync(dir, { recursive: true, force: true });
   }
 }

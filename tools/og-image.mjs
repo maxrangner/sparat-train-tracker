@@ -1,13 +1,13 @@
 // The link preview's picture (soft launch, 2026-12-03; Max: "Keep. Go all"): what a chat shows under a shared link to
-// sparat.rangner.com (og:image, put in by tools/build-public.mjs). 1200 x 630, the live site's map round Stockholm
+// spårat.app (og:image, put in by tools/build-public.mjs). 1200 x 630, the live site's map round Stockholm
 // with its trains, the page's buttons hidden, the logo and one line on a card. Made again only when the look changes:
-//   node tools/og-image.mjs [--site https://sparat.rangner.com/] [--view 9.4/59.32/18.1]   -> public/og.jpg
+//   node tools/og-image.mjs [--site https://xn--sprat-nra.app/] [--view 9.4/59.32/18.1]   -> public/og.jpg
 // (run from PowerShell: the Bash tool's sandbox stops the test browser)
 import { launch, sleep } from './lib/browser.mjs';
 import { fileURLToPath } from 'node:url';
 
 const arg = (n, d) => { const i = process.argv.indexOf('--' + n); return i > 0 ? process.argv[i + 1] : d; };
-const site = arg('site', 'https://sparat.rangner.com/');
+const site = arg('site', 'https://xn--sprat-nra.app/');
 const view = arg('view', '9.4/59.32/18.1');
 const out = arg('out', fileURLToPath(new URL('../public/og.jpg', import.meta.url)));
 const W = 1200, H = 630;

@@ -238,7 +238,7 @@ add(check('libraries', null, async () => {
   if (other.length) console.log(`note the page's libraries: ${other.map(x => `${x.name} (${x.severity})`).join(', ')}`);
   return there.length === 0;
 }));
-// The fetcher writes only in Spårat's own folder on one.com (a pretend connection, no network; plan to beta step 1).
+// The fetcher writes only in Spårat's own bucket in R2 (a pretend bucket, no network; plan to beta step 1).
 add(check('upload-check', depsOf('tools/upload-check.mjs'), plain(['tools/upload-check.mjs'], { short: true }), { order: 17 }));
 // Taps from files (plan step 4): a saved day's timetable through the files' format and back, offline. A second.
 add(check('taps-check', null, plain(['tools/taps-check.mjs', '--format'], { short: true })));
@@ -436,7 +436,7 @@ const formatJob = check('file formats', FORMAT_FILES, async () => {
 }, { wait: true });
 // The site's files too (the code running on the Linux PC; tap files only there): the site not answering is a note.
 add(check('site formats', null, async () => {
-  const fmt = await tool(['tools/format-check.mjs', '--files', 'https://sparat.rangner.com/data/']);
+  const fmt = await tool(['tools/format-check.mjs', '--files', 'https://data.xn--sprat-nra.app/']);
   console.log(fmt.status === 2 ? `note ${fmt.out}` : fmt.out);
   return fmt.status !== 1;
 }));

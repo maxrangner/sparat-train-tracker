@@ -16,14 +16,14 @@
 // Types only: whether the values still MEAN the same to the released readers is tools/format-read-check.mjs.
 // Run: node tools/format-check.mjs --files <address of the files> [--strict] [--wait <s>] [--write]
 //   tools/check.mjs runs it against its own replaying fetcher (every kind, tap files from the recording's timetable;
-//   --strict) and against the site (https://sparat.rangner.com/data/: the code running there; the site not answering
+//   --strict) and against the site (https://data.xn--sprat-nra.app/: the code running there; the site not answering
 //   is a note).
 // Exit code 0: compatible; 1: not; 2: no files found.
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { LIVE_MS, HISTORY_MS } from '../src/live-file.js';
 
 const arg = n => { const i = process.argv.indexOf(n); return i < 0 ? null : process.argv[i + 1]; };
-const BASE = (arg('--files') ?? 'https://sparat.rangner.com/data/').replace(/\/?$/, '/');
+const BASE = (arg('--files') ?? 'https://data.xn--sprat-nra.app/').replace(/\/?$/, '/');
 const WRITE = process.argv.includes('--write');
 const STRICT = process.argv.includes('--strict');
 const WAIT_MS = Number(arg('--wait') ?? 0) * 1000;

@@ -1,5 +1,5 @@
 // Hands the fetcher's files from memory over plain HTTP on this computer (for working on the page: public-plan step 3
-// and 4). The public is served by one.com, not by this. Same rules as there: any site may read (the apps need it), a
+// and 4). The public is served by Cloudflare (R2, data.spårat.app), not by this. Same rules as there: any site may read (the apps need it), a
 // missing name is never kept (it may exist a second later), and a name never changes content, so it may be kept.
 // Both answer only on this computer (127.0.0.1), and a malformed address gets "400" instead of stopping the fetcher
 // (Codex's review, 2026-11-17).

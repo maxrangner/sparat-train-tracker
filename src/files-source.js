@@ -1,5 +1,5 @@
 // The public page's data: the fetcher's files (public-plan step 3; fetcher/files.mjs makes them, src/live-file.js is
-// their format), from one.com (or the fetcher's own --serve on this computer for tests). No key, no Trafikverket.
+// their format), from the site (data.spårat.app; one.com until 2026-12) (or the fetcher's own --serve on this computer for tests). No key, no Trafikverket.
 //   - Every 5 s the newest finished live file (live-<slot>.json, slot = time / 5 s): every train's latest position,
 //     the passings of the last 30 s, how the fetcher's two streams are doing, and the names of the other files.
 //   - On opening, and when files were missed for more than 30 s (a sleeping phone, lost signal): the passings of the

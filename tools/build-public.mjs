@@ -8,7 +8,7 @@
 //   e.g. --data http://localhost:8090/ (the fetcher's --serve here) or https://data.xn--sprat-nra.app/ (tools/deploy.mjs).
 // --base /dev/: a page that lives in a folder of the site (the redesign's test page, tools/deploy.mjs --sub; Max,
 // 2026-11-24); the page's own files (rail-net.json, map/, glyphs/, fonts/) are read beside it.
-// --site <the page's own address, e.g. https://sparat.rangner.com/>: the link preview (soft launch, 2026-12-03; Max:
+// --site <the page's own address, e.g. https://xn--sprat-nra.app/>: the link preview (soft launch, 2026-12-03; Max:
 // "Keep. Go all"): what a chat shows under a shared link (og:*, the picture public/og.jpg from tools/og-image.mjs), the
 // iPhone's home-screen icon, and "don't list it" for search engines (noindex: robots.txt no longer shuts everything,
 // or the chats' preview readers that obey it could read nothing). Only the public build: the dev page and the app don't.
@@ -28,7 +28,7 @@ if (base && !/^\/([a-z0-9-]+\/)+$/.test(base)) { console.log(`--base must look l
 // (tools/deploy.mjs page), so test builds never count.
 const countUrl = arg('count') ?? '';
 const site = arg('site');
-if (site && !/^https:\/\/[^/]+\/([a-z0-9-]+\/)*$/.test(site)) { console.log(`--site must look like https://sparat.rangner.com/ (got ${site})`); process.exit(2); }
+if (site && !/^https:\/\/[^/]+\/([a-z0-9-]+\/)*$/.test(site)) { console.log(`--site must look like https://xn--sprat-nra.app/ (got ${site})`); process.exit(2); }
 if (!data) { console.log('build:public needs --data <address of the fetcher\'s files> (and --tiles <address template of the map tiles>)'); process.exit(2); }
 
 // Values already in the environment win over .env (Vite), so the key is empty in this build. And not only the key

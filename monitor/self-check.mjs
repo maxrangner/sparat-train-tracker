@@ -1,7 +1,7 @@
 // The monitor's self-check (plan to beta step 2, 2026-11-17; Codex's review: "exercise both services"), like the
 // fetcher's (fetcher/self-check.mjs): run once as yourself (outside) and once inside the real service (the file
 // /etc/sparat/self-check present, then restart), and compare. Exit code 78: all as expected; 79: not.
-// Inside, a device at home must be blocked; the fetcher's status, the one.com page and the mail server must work.
+// Inside, a device at home must be blocked; the fetcher's status, the site's data and the mail server must work.
 // (The monitor may reach 127.0.0.1, where its own page is opened, so that is not tried.)
 import { connect } from 'node:net';
 import { mailCheck } from './mail.mjs';
@@ -33,14 +33,14 @@ export async function selfCheck(where, cfg, { args, readStatus, dataUrl }) {
   row('the fetcher\'s status', st, st.startsWith('answers'));
   if (dataUrl) {
     // The newest file is read as the monitor reads it each minute (monitor/site-read.mjs; 2026-12-05: until then only
-    // the folder's headers were asked for, and anything that answered counted). As before any answer says one.com can
+    // the folder's headers were asked for, and anything that answered counted). As before any answer says the site can
     // be reached from here; new: "found" with something that is not the map's data is a FAIL, saying why.
     const r = await readNewest(dataUrl);
     const one = r.status === 'error' ? `no answer (${r.why ?? 'error'})`
       : r.status === 200 ? (r.bad ? `answers "found" (HTTP 200), but the map's data cannot be read: ${r.bad}` : `answers, and the newest file is the map's data (HTTP 200, ${r.age} s old)`)
       : r.status === 404 ? 'answers (HTTP 404: no file from the last 20 s there; fine while the fetcher is not uploading)' : `answers (HTTP ${r.status})`;
-    row(`one.com (${dataUrl})`, one, r.status !== 'error' && !(r.status === 200 && r.bad));
-  } else console.log('self-check      one.com: skipped (no MONITOR_DATA_URL readable here)');
+    row(`the site (${dataUrl})`, one, r.status !== 'error' && !(r.status === 200 && r.bad));
+  } else console.log('self-check      the site: skipped (no MONITOR_DATA_URL readable here)');
   // The outside warning (2026-11-23): its address answers (a call here counts as one of the minute's calls).
   if (cfg.MONITOR_PING_URL) {
     let p;

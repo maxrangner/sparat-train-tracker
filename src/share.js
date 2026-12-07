@@ -1,4 +1,4 @@
-// Share a train (Max's idea 1, build plan part 6): a link https://sparat.rangner.com/?train=<public number> that opens
+// Share a train (Max's idea 1, build plan part 6): a link https://xn--sprat-nra.app/?train=<public number> that opens
 // Spårat on that train (today's run: src/main.js openShared). In the app the phone's own share sheet (Capacitor's Share
 // plugin, @capacitor/share 6.0.4); in a browser navigator.share where there is one; else the link is copied, with a
 // short note. shareLink(number), shareTrain({ number, title, note }) -> Promise of how it went ('app' | 'browser' |
@@ -10,7 +10,7 @@
 // by every chat and link checker, and the same link opened again loads the page anew (the address was cleaned of it).
 import { isNative as native } from './layout.js';
 
-export const PUBLIC_BASE = 'https://sparat.rangner.com/';
+export const PUBLIC_BASE = 'https://xn--sprat-nra.app/';
 // The page's own address on the web (/dev/ shares /dev/ links, so a fix can be tried there before it is online; the
 // PC's page its own); the app's page is local, so the public one there.
 export const shareBase = () => (native() || !/^https?:$/.test(location.protocol)
