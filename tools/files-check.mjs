@@ -183,7 +183,7 @@ const handlers = (extra = {}) => ({ onRecords() {}, onStatus() {}, onPassings() 
     await sleep(60000);
     stop();
   });
-  ok(firstAt !== null && firstAt <= 25000, `a page opened 8 s before the first file: it read one after ${firstAt === null ? 'never' : `${Math.round(firstAt / 1000)} s`} (at most 25)`);
+  ok(firstAt !== null && firstAt <= 35000, `a page opened 8 s before the first file: it read one after ${firstAt === null ? 'never' : `${Math.round(firstAt / 1000)} s`} (at most 35: the looks 10 then 20 s apart, ±15 %; before the fix 150)`);
 }
 // 3f. a right clock asks no name that can't be there yet (the review of the move: once a minute, a billed 404): in 15
 // minutes, the live requests against the files read; and the data's address blocked (an ad blocker): said so.

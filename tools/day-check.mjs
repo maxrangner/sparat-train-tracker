@@ -640,12 +640,17 @@ try {
   // (the files on both sides read first: read 0.6 s after the seek, the next file had sometimes not come, and only the
   // trains of the one before were counted, "4 drawn, 19 known"; the same code passed or failed by the minute, 2026-12-03)
   await until(page, () => !window.__day.state().waiting, 8000);
+  // (and both files in, then the map drawn with them: on a busy PC the next file came after the 600 ms and only the
+  // trains of the one before were counted, "4 drawn, 19 known", again in the check before main of 2026-12-08)
+  await until(page, ([a, b]) => window.__day.state().slots[a] === 'ok' && window.__day.state().slots[b] === 'ok', 8000, [slots[0], slots[2]]);
   await sleep(600);
   // (only the trains the next file has on the map from a report older than this moment: standing with no new report)
-  const gapT = GAP * HISTORY_MS + 7 * 60000, inGap = await page.evaluate(() => (window.__last3d ?? []).length);
+  const gapT = GAP * HISTORY_MS + 7 * 60000;
   const before = fileOf(slots[0]), next = fileOf(slots[2]);
   const around = [...before.trains.map(r => historyOf(r, before.t)).filter(h => h.until + 60000 >= gapT),
     ...next.trains.map(r => historyOf(r, next.t)).filter(h => Math.min(h.from, h.points[0]?.time ?? h.from) <= gapT)].length;
+  await until(page, n => (window.__last3d ?? []).length === n, 3000, around);
+  const inGap = await page.evaluate(() => (window.__last3d ?? []).length);
   expect(inGap === around && inGap < count / 5, `${inGap} trains drawn in the gap (no file), ${around} known there from the files around it`);
 
   // ---- "Only live" on a train's page ----
