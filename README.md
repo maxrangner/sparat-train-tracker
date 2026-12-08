@@ -96,7 +96,7 @@ The map runs half a minute behind real time, so every train glides instead of ju
 
 - **One fetcher** ([`fetcher/`](fetcher)) reads Trafikverket's live stream and writes a small file every 5 s.
 - **Static files only**: no API key in the page, no server per visitor, Cloudflare's free plan. Cost guards and a monitor keep watch.
-- **Stack**: plain JavaScript, Vite, MapLibre GL JS, three.js, PMTiles and Capacitor.
+- **Stack**: plain JavaScript, Vite, MapLibre GL JS, three.js, Sweden's own map tiles (cut from OpenFreeMap) and Capacitor.
 
 ### How it's built
 
