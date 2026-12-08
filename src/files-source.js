@@ -1,5 +1,5 @@
 // The public page's data: the fetcher's files (public-plan step 3; fetcher/files.mjs makes them, src/live-file.js is
-// their format), from one.com (or the fetcher's own --serve on this computer for tests). No key, no Trafikverket.
+// their format), from the site (data.spårat.app; one.com until 2026-12) (or the fetcher's own --serve on this computer for tests). No key, no Trafikverket.
 //   - Every 5 s the newest finished live file (live-<slot>.json, slot = time / 5 s): every train's latest position,
 //     the passings of the last 30 s, how the fetcher's two streams are doing, and the names of the other files.
 //   - On opening, and when files were missed for more than 30 s (a sleeping phone, lost signal): the passings of the
@@ -447,7 +447,10 @@ export function filesTapAsker(latest, at) {
       return { asOf: Number.isFinite(f.at) && f.at < f.t ? f.at : f.t, TrainStationMessage: f.messages.filter(m => m[0] === p.sig && (!m[2] || Date.parse(m[2]) < now) && (!m[3] || Date.parse(m[3]) > now))
         .map(m => ({ LocationCode: m[0], FreeText: m[1], StartDateTime: m[2], EndDateTime: m[3], Status: m[4] })) };
     }
-    const add = await latest('taps-add');
+    // The changes file is asked for at once, beside the kind's own file, not before it (Max's pick, 2026-12-08: a card
+    // waited for the two one after the other; on Cloudflare a file's first fetch takes ~150 ms, so ~0.3 s and a flicker
+    // of the loading tile). Its failure still fails the answer, as before (the catch only keeps it from being unheard).
+    const addP = latest('taps-add'); addP.catch(() => {});
     if (kind === 'day') {
       // A station's whole day (fetchStationDay): its group's day file (since 2026-11-21); from a server that makes none
       // yet, its board file (the next trains only: partial).
@@ -460,7 +463,7 @@ export function filesTapAsker(latest, at) {
       const act = p.act === 'Avgang' ? 'D' : 'A';
       const dayFile = await latest(`day-${groupOf(p.sig)}`).catch(() => null);
       const board = dayFile ? (p.over ? await latest(`board-${groupOf(p.sig)}`).catch(() => null) : null) : await need(`board-${groupOf(p.sig)}`);
-      const g = dayFile ?? board;
+      const g = dayFile ?? board, add = await addP;
       const files = [dayFile, board].filter(Boolean).sort((a, b) => (a.t ?? 0) - (b.t ?? 0));
       const rows = overlay([...files, add], r => r[3] === p.sig && r[4] === act).filter(a => a.Advertised && !a.Deleted).sort(byPlanned);
       return { asOf: asOfOf(add, g), partial: !dayFile, TrainAnnouncement: rows };
@@ -470,7 +473,7 @@ export function filesTapAsker(latest, at) {
       // (src/trafikverket.js) drops the trains that are gone and then takes the next n. (Cut to n × 4 here first, a busy
       // station's board could come out empty: Codex's beta review point 2; Malmö C at midday 2026-11-18 showed 8 of 12,
       // and 0 with the board set to 8 or 4 rows.)
-      const g = await need(`board-${groupOf(p.sig)}`), act = p.act === 'Avgang' ? 'D' : 'A';
+      const [g, add] = await Promise.all([need(`board-${groupOf(p.sig)}`), addP]), act = p.act === 'Avgang' ? 'D' : 'A';
       const rows = withChanges(g, add, r => r[3] === p.sig && r[4] === act)
         .filter(a => a.Advertised && !a.Deleted && Date.parse(a.AdvertisedTimeAtLocation) > now - BOARD_BACK_MS).sort(byPlanned);
       return { asOf: asOfOf(add, g), TrainAnnouncement: rows };
@@ -480,7 +483,7 @@ export function filesTapAsker(latest, at) {
     const day = p.date ?? p.day;
     let number = kind === 'train' || p.by === 'number' ? String(p.number ?? p.value) : null, op = number ? null : String(p.value);
     const groupKey = number ?? (await latest('taps-index'))?.ops?.[op] ?? op;
-    const g = await need(`card-${groupOf(groupKey)}`);
+    const [g, add] = await Promise.all([need(`card-${groupOf(groupKey)}`), addP]);
     const rows = withChanges(g, add, (r, f) => (number ? r[1] === number : r[0] === op) && String(f.d[r[2]] ?? '').slice(0, 10) === day).sort(byPlanned);
     return { asOf: asOfOf(add, g), TrainAnnouncement: rows };
   };

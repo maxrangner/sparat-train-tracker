@@ -8,6 +8,7 @@
 //   node tools/map-file.mjs assets            OpenFreeMap's two styles (light: positron, dark: dark), their icons and
 //                                             the Noto Sans lettering into public/map/
 //   node tools/map-file.mjs show <file>       what a map file holds, and its size per zoom level
+//   node tools/map-file.mjs tiles --env <f>   the newest map file's pieces into R2 as single tiles (tilesUp below)
 //
 // The world file (~87 GB) is "clustered": the pmtiles tool reads only Sweden's parts of it over the internet.
 // The pmtiles tool: go-pmtiles v1.31.2 for Windows, from github.com/protomaps/go-pmtiles/releases (checked against the
@@ -241,8 +242,93 @@ async function inside(file) {
   fs.writeFileSync(`${OUT}/fonts/ranges.json`, JSON.stringify({ map: path.basename(file), ranges: list }, null, 1));
 }
 
+// The map file's pieces into R2 as single tiles (docs/cloudflare-move.md step 5, 2026-12-07; src/map-tiles.js says
+// why): the newest data/map/sweden-<date>.pmtiles, every piece as tiles/<date>/<z>/<x>/<y>.pbf in the page's bucket,
+// its bytes as they are in the file (gzip: Content-Encoding gzip; a browser unpacks it), kept a week.
+//   node tools/map-file.mjs tiles --env D:/dev/sparat-site.env [--parallel 32] [--dry]
+// The file is read here, not with pmtiles' getZxy (which unpacks): its directories through the library's own reader
+// (root, then each leaf), each piece's bytes at tileDataOffset + its offset; a run of equal pieces (runLength, open sea)
+// is one entry, put up under each of its addresses. The header must match src/map-tiles.js (zoom, the box) before
+// anything goes up. Resumable: every piece put up is written to data/map/tiles-<date>.done (every 500, and on Ctrl-C);
+// a new run skips those. Line trouble is tried again (fetcher/r2.mjs withTries); anything else stops the run.
+// The count check: pieces put up = the header's addressed tiles = Σ runLength, entries = the header's, or exit 1.
+// Last it puts tiles/<date>/done.json ({ tiles, entries, at }), which tools/deploy.mjs page waits for.
+// --dry: the header and the counts only, nothing sent.
+async function tilesUp() {
+  const { PMTiles, tileIdToZxy } = await import('pmtiles');
+  const { TILE_SOURCE, tileKey } = await import('../src/map-tiles.js');
+  const name = fs.readdirSync(MAP_DIR).filter(f => /^sweden-\d{4}-\d\d-\d\d\.pmtiles$/.test(f)).sort().at(-1);
+  if (!name) throw new Error('no data/map/sweden-<date>.pmtiles (node tools/map-file.mjs cut)');
+  const date = name.slice(7, 17), file = `${MAP_DIR}/${name}`;
+  const fd = fs.openSync(file, 'r');
+  const read = (offset, length) => { const b = Buffer.alloc(length); fs.readSync(fd, b, 0, length, offset); return b; };
+  const src = { getKey: () => file, getBytes: async (offset, length) => { const b = read(offset, length); return { data: b.buffer.slice(b.byteOffset, b.byteOffset + length) }; } };
+  const p = new PMTiles(src);
+  const h = await p.getHeader();
+  const [w, s, e, n] = TILE_SOURCE.bounds;
+  const close = (a, b) => Math.abs(a - b) < 1e-6;
+  if (h.specVersion !== 3 || h.tileType !== 1 || h.tileCompression !== 2 || h.minZoom !== TILE_SOURCE.minzoom || h.maxZoom !== TILE_SOURCE.maxzoom
+    || !close(h.minLon, w) || !close(h.minLat, s) || !close(h.maxLon, e) || !close(h.maxLat, n)) {
+    throw new Error(`${name}'s header doesn't match src/map-tiles.js (spec ${h.specVersion}, type ${h.tileType}, compression ${h.tileCompression}, zoom ${h.minZoom}-${h.maxZoom}, box ${[h.minLon, h.minLat, h.maxLon, h.maxLat].join(',')})`);
+  }
+  // Every tile entry, leaves followed (an entry with runLength 0 points to a leaf directory).
+  const entries = [];
+  const walk = async (offset, length) => {
+    for (const en of await p.cache.getDirectory(src, offset, length, h)) {
+      if (en.runLength === 0) await walk(h.leafDirectoryOffset + en.offset, en.length); else entries.push(en);
+    }
+  };
+  await walk(h.rootDirectoryOffset, h.rootDirectoryLength);
+  const total = entries.reduce((a, en) => a + en.runLength, 0);
+  console.log(`${name}: ${entries.length} entries, ${total} tiles (header: ${h.numTileEntries} entries, ${h.numAddressedTiles} tiles)`);
+  if (entries.length !== h.numTileEntries || total !== h.numAddressedTiles) throw new Error('the counts differ from the header: nothing sent');
+  if (process.argv.includes('--dry')) { fs.closeSync(fd); return; }
+
+  const { settingsIn } = await import('./key-search.mjs');
+  const { createR2, withTries, SITE_BUCKET } = await import('../fetcher/r2.mjs');
+  const env = arg('--env');
+  if (!env) throw new Error('--env <settings file> is missing');
+  const r2 = createR2(Object.fromEntries(settingsIn(fs.readFileSync(env, 'utf8'))), SITE_BUCKET);
+  if ((await withTries(() => r2.head('.sparat-site'))).status !== 200) throw new Error(`the bucket ${SITE_BUCKET} has no .sparat-site: node tools/deploy.mjs mark first`);
+  const donePath = `${MAP_DIR}/tiles-${date}.done`;
+  const done = new Set(fs.existsSync(donePath) ? fs.readFileSync(donePath, 'utf8').split('\n').filter(Boolean).map(Number) : []);
+  const fresh = [];
+  const flush = () => { if (fresh.length) { fs.appendFileSync(donePath, fresh.join('\n') + '\n'); fresh.length = 0; } };
+  process.on('SIGINT', () => { flush(); console.log(`\nstopped: ${done.size} of ${total} done (run again to go on)`); process.exit(130); });
+  const jobs = [];
+  for (const en of entries) for (let i = 0; i < en.runLength; i++) if (!done.has(en.tileId + i)) jobs.push([en.tileId + i, en]);
+  console.log(`${done.size} already up, ${jobs.length} to put up`);
+  const headers = { 'Content-Type': 'application/x-protobuf', 'Content-Encoding': 'gzip', 'Cache-Control': 'public, max-age=604800' };
+  const t0 = Date.now();
+  let stop = null, sent = 0, bytes = 0, lastSay = Date.now();
+  const worker = async () => {
+    while (jobs.length && !stop) {
+      const [id, en] = jobs.shift();
+      const [z, x, y] = tileIdToZxy(id);
+      const body = read(h.tileDataOffset + en.offset, en.length);
+      try { await withTries(() => r2.put(tileKey(date, z, x, y), body, headers)); } catch (err) { stop ??= err; return; }
+      done.add(id); fresh.push(id); sent++; bytes += en.length;
+      if (fresh.length >= 500) flush();
+      if (Date.now() - lastSay > 60000) {
+        lastSay = Date.now();
+        const rate = sent / ((Date.now() - t0) / 1000);
+        console.log(`${new Date().toLocaleTimeString('sv-SE')} ${done.size} of ${total} (${(bytes / 1e6).toFixed(0)} MB this run, ${rate.toFixed(0)}/s, about ${Math.round(jobs.length / rate / 60)} min left)`);
+      }
+    }
+  };
+  await Promise.all(Array.from({ length: Number(arg('--parallel') ?? 32) }, worker));
+  flush();
+  fs.closeSync(fd);
+  if (stop) throw new Error(`stopped at ${done.size} of ${total}: ${stop.message} (run again to go on)`);
+  if (done.size !== total) throw new Error(`${done.size} put up, the file has ${total}: not marked done`);
+  await withTries(() => r2.put(`tiles/${date}/done.json`, JSON.stringify({ map: name, tiles: total, entries: entries.length, at: new Date().toISOString() }),
+    { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }));
+  console.log(`tiles/${date}: all ${total} tiles up (${((Date.now() - t0) / 60000).toFixed(0)} min this run); done.json put`);
+}
+
 const cmd = process.argv[2];
 if (cmd === 'inside') await inside(process.argv[3]);
+else if (cmd === 'tiles') await tilesUp();
 else if (cmd === 'region') region();
 else if (cmd === 'cut') await cut();
 else if (cmd === 'assets') await assets();

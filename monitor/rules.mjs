@@ -15,20 +15,23 @@ import { summaryHtml } from './summary-mail.mjs';
 //          fetcher/timetable.mjs stats goodAgo; null: not told, a fetcher before 2026-12-05, not up, or none loaded yet)
 //   one: { status: 200 | 404 | 429 | 'error' | 'off' (not set), age (s, null: no file found),
 //          bad (only with 200: why what came is not the live file, liveFileProblem below) }
-//   offline (the monitor couldn't reach the internet: its read of one.com failed with no answer at all)
+//   offline (the monitor couldn't reach the internet: its read of the site's data failed with no answer at all)
+//   writeCap (the fetcher reached its daily write cap: since when, fetcher/upload.mjs; null: not)
+//   guard: { state: 'open' | 'shut', writesHigh, why, at } (the cost guard, read from MONITOR_GUARD_URL; null: not set or not read)
 //   sizes { kind: gzip bytes }, memMB, cpuPct
-// The home internet counts as out only when both ways out fail: the monitor gets no answer at all from one.com AND the
+// The home internet counts as out only when both ways out fail: the monitor gets no answer at all from the site AND the
 // running fetcher can't reach Trafikverket either (failed questions, or its streams not live: a dead stream is noticed
-// within a minute). one.com alone not answering is one.com's trouble, judged by the other rules ("the website does not
-// answer"; "uploads failing" when its SFTP side is out too).
+// within a minute). The site alone not answering is the site's trouble, judged by the other rules ("the website does not
+// answer"; "uploads failing" when R2's upload side is out too).
 export function isOffline(r) {
   return r.one?.status === 'error' && r.up && (r.trvFailed > 0 || r.feeds !== 'stream/stream');
 }
-// The website not answering the monitor's read (2026-12-04, v1 review r7-1, Max: all ticked): one.com's web side
-// answered neither 200 nor 404 (500/503/403: a host fault, a suspended account, a broken .htaccess, the site paused),
+// The website not answering the monitor's read (2026-12-04, v1 review r7-1, Max: all ticked): the site (Cloudflare and R2;
+// one.com until the move) answered neither 200 nor 404 (500/503/403: a host fault, a suspended account, a rule wrong,
+// the site paused or shut by the cost guard),
 // or nothing at all ('error': a certificate expired, the name not found) while the internet works (the fetcher answers
-// and reaches Trafikverket, so not offline). Uploads go over SFTP to another machine and may still work, so no other
-// rule saw it. "Too many requests" (429) has its own rule; 'off' is no address set.
+// and reaches Trafikverket, so not offline). Uploads go to R2 another way (its S3 address with a key) and may still work, so
+// no other rule saw it. "Too many requests" (429) has its own rule; 'off' is no address set.
 const siteDown = x => x.one?.status === 'error' ? x.up && !isOffline(x)
   : typeof x.one?.status === 'number' && ![200, 404, 429].includes(x.one.status);
 
@@ -53,14 +56,14 @@ export const LIMITS = {
   crashes: 3, crashRows: 15,   // 3 restarts within 15 minutes
   asksPerMin: 20, asksRows: 2, // more than 20 questions a minute, 2 minutes running (normal: 2-4; a start ~10)
   uploadS: 120,            // no good upload for 2 minutes
-  fileS: 60,               // the newest file on one.com older than 60 s
+  fileS: 60,               // the newest file on the site older than 60 s
   siteRows: 3,             // the website answering neither 200 nor 404, 3 minutes running
   reportS: 600, dayFrom: 6, dayTo: 23,   // no new train report for 10 minutes, 06:00-23:00
   tapsS: 600,              // the timetable not heard of for 10 minutes (day and night)
   offlineRows: 3,          // an internet loss is mailed (afterwards) from 3 minutes
   settleRows: 3,           // after an internet loss, the network rules wait 3 minutes (streams come back after ~1)
   clearRows: 10,           // "too many requests" counts as over after 10 quiet minutes
-  clockS: 30, clockRows: 3, // the Linux PC's clock more than 30 s off one.com's, 3 minutes running (over: within 10 s)
+  clockS: 30, clockRows: 3, // the Linux PC's clock more than 30 s off the site's, 3 minutes running (over: within 10 s)
 };
 
 const hm = t => new Date(t).toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Stockholm' });
@@ -72,7 +75,7 @@ const LOOK = {
 };
 
 // The problems: key -> [test(row, history) true while it is a problem, test true when it is over, subject, what to do].
-// A problem judged from what the fetcher tells (uploads, the file on one.com, reports) is over only while the fetcher
+// A problem judged from what the fetcher tells (uploads, the file on the site, reports) is over only while the fetcher
 // answers (until 2026-11-22 a fetcher that stopped answering closed it with an "OK again": the code review of
 // 2026-11-21, finding 5; "the fetcher is not running" has its own mail).
 // history = the rows so far, newest last. "net" problems are not judged while the internet is out or just back.
@@ -94,42 +97,61 @@ const PROBLEMS = {
     off: (r, h) => h.slice(-5).every(x => x.asks <= LIMITS.asksPerMin),
     subject: 'the fetcher asks Trafikverket far more than normal', ok: 'the fetcher asks Trafikverket normally', look: 'Something may be looping (normal is 2-4 questions a minute). ' + LOOK.fetcher + '; stopping it: sudo systemctl stop sparat-fetcher' },
   'uploads-failing': { net: true,
-    // (not while the fetcher says one.com refuses every write: that has its own mail, the next rule)
-    on: r => r.up && r.uploads && !r.writesRefused && (r.upAgo === null ? r.upFor >= LIMITS.uploadS : r.upAgo >= LIMITS.uploadS),
+    // (not while the fetcher says R2 refuses every write, nor at its write cap: those have their own mails)
+    on: r => r.up && r.uploads && !r.writesRefused && !r.writeCap && (r.upAgo === null ? r.upFor >= LIMITS.uploadS : r.upAgo >= LIMITS.uploadS),
     off: r => r.up && (!r.uploads || (r.upAgo !== null && r.upAgo < 30)),
-    subject: 'uploads to one.com are failing', ok: 'uploads to one.com work', look: 'The fetcher\'s error above says what (one.com down, the login refused, the web space full). ' + LOOK.network },
-  // The fetcher is connected to one.com and every write is refused, for a minute or more (2026-12-05, v1 review r7-9;
-  // fetcher/upload.mjs writesRefused, the row's writesRefused: one.com's answer). Most likely the web space is full.
+    subject: 'uploads to R2 are failing', ok: 'uploads to R2 work', look: 'The fetcher\'s error above says what (R2 not answering, the keys refused). ' + LOOK.network },
+  // The fetcher reaches R2 and every write is refused, for a minute or more (2026-12-05, v1 review r7-9, then at
+  // one.com: its web space full; fetcher/upload.mjs writesRefused, the row's writesRefused: R2's answer).
   // Until then the fetcher restarted itself every 10 minutes for as long as it lasted, and the only mail said
   // "uploads are failing". It no longer restarts for this; it tries one file a minute and goes on when writes work.
   'writes-refused': { net: true,
     on: r => r.up && r.uploads && Boolean(r.writesRefused),
     off: r => r.up && (!r.uploads || !r.writesRefused),
-    subject: 'one.com refuses every write (the web space may be full)', ok: 'one.com takes writes again',
-    look: 'Look at one.com\'s control panel: how full the web space is (every site on the account shares it). Free some space there, or tell Claude. Nothing to do on the Linux PC: the fetcher does not restart for this, tries one file a minute, and goes on by itself when writes work again.' },
-  'onecom-refused': { net: true,
+    subject: 'R2 refuses every write', ok: 'R2 takes writes again',
+    look: 'Tell Claude, with this mail (R2\'s answer is above). Nothing to do on the Linux PC: the fetcher does not restart for this, tries one file a minute, and goes on by itself when writes work again.' },
+  // The fetcher's write cap (cost guard 4, docs/cloudflare-move.md; fetcher/upload.mjs WRITE_CAP, the row's writeCap:
+  // since when): far more writes than normal in a Swedish day, so nothing more is written until midnight.
+  'write-cap': { net: false,
+    on: r => r.up && r.uploads && Boolean(r.writeCap),
+    off: r => r.up && (!r.uploads || !r.writeCap),
+    subject: 'the fetcher reached its daily write cap', ok: 'the fetcher writes again',
+    look: 'Nothing more reaches the site until midnight: viewers see "live data paused". Something wrote far more than normal: tell Claude, with this mail. ' + LOOK.fetcher },
+  // The cost guard (guard/worker.mjs, cost guard 1; the row's guard, read from its address once a minute): it shut the
+  // site's doors (too many reads: Cloudflare blocks every request to the page and the data), or it marks "writes high".
+  'guard-shut': { net: true,
+    on: r => r.guard?.state === 'shut',
+    off: r => r.guard?.state === 'open',
+    subject: 'the cost guard shut the site', ok: 'the site is open again',
+    look: 'Viewers are blocked by Cloudflare (so no bill grows). Nothing to do on the Linux PC. Tell Claude, with this mail; the site opens again only by hand (on the Windows PC: node tools/cloudflare.mjs guard open).' },
+  'writes-high': { net: true,
+    on: r => r.guard?.writesHigh === true,
+    off: r => r.guard?.writesHigh === false,
+    subject: 'many writes to R2 (the cost guard marks it)', ok: 'writes to R2 are normal again',
+    look: 'Nothing is shut (writes come with a key: blocking the addresses would not stop them). Tell Claude, with this mail. ' + LOOK.fetcher },
+  'site-refused': { net: true,
     on: r => r.one.status === 429,
     off: (r, h) => h.slice(-LIMITS.clearRows).every(x => x.one.status !== 429),
-    subject: 'one.com answers "too many requests"', ok: 'one.com answers normally', look: 'Viewers may be refused too. Nothing to do at home; tell Claude (it is one.com\'s limit).' },
+    subject: 'the site answers "too many requests"', ok: 'the site answers normally', look: 'Viewers may be refused too. Nothing to do at home; tell Claude (it is Cloudflare\'s limit).' },
   'site-down': { net: true,
     on: (r, h) => h.slice(-LIMITS.siteRows).length === LIMITS.siteRows && h.slice(-LIMITS.siteRows).every(siteDown),
     off: r => [200, 404].includes(r.one?.status),
     subject: 'the website does not answer', ok: 'the website answers',
-    look: 'Open the site in a browser. If you paused it (tools/deploy.mjs pause), this is expected until resume. Otherwise look at one.com\'s control panel (the account, the site, its certificate) and tell Claude.' },
+    look: 'Open the site in a browser. If you paused it (tools/deploy.mjs pause) or the cost guard shut it (its own mail), this is expected until it opens. Otherwise look at Cloudflare\'s dashboard (the domain spårat.app, R2) and tell Claude.' },
   // The website answers "found" and what comes is not the live file (liveFileProblem above), 3 minutes running. The
   // file's age is not judged by this (it is the name's, and the name was found): 'stale-file' goes on as before.
   'site-unreadable': { net: true,
     on: (r, h) => h.slice(-LIMITS.siteRows).length === LIMITS.siteRows && h.slice(-LIMITS.siteRows).every(x => x.one?.status === 200 && Boolean(x.one.bad)),
     off: r => r.one?.status === 200 && !r.one.bad,
-    subject: 'the map\'s data on one.com cannot be read', ok: 'the map\'s data on one.com can be read',
-    look: 'Open the site in a browser: do the trains show and move? Then tell Claude, with this mail (one.com may be sending an error page as "found", or the files in a form that cannot be unpacked, or the fetcher uploads a broken file).' },
+    subject: 'the map\'s data on the site cannot be read', ok: 'the map\'s data on the site can be read',
+    look: 'Open the site in a browser: do the trains show and move? Then tell Claude, with this mail (the site may be sending an error page as "found", or the files in a form that cannot be unpacked, or the fetcher uploads a broken file).' },
   'stale-file': { net: true,
     // Two reads running found no file younger than 60 s (a 404 or an old one; a refused or failed read says nothing).
     on: (r, h) => h.slice(-2).length === 2 && h.slice(-2).every(x => x.up && x.upFor >= 180 && [200, 404].includes(x.one.status) && (x.one.age === null || x.one.age > LIMITS.fileS)),
     off: r => r.up && r.one.age !== null && r.one.age <= LIMITS.fileS,
-    subject: 'the map\'s data on one.com is stale', ok: 'the map\'s data on one.com is fresh', look: 'Viewers see "live data paused". ' + LOOK.network },
+    subject: 'the map\'s data on the site is stale', ok: 'the map\'s data on the site is fresh', look: 'Viewers see "live data paused". ' + LOOK.network },
   // The Linux PC's clock (2026-11-22, TODO 62): a clock 15 minutes fast left the live file empty; slow, the newest
-  // reports looked old; every viewer's page sets its clock by the files. r.one.clockOff: seconds ahead of one.com's.
+  // reports looked old; every viewer's page sets its clock by the files. r.one.clockOff: seconds ahead of the site's.
   'clock-off': { net: true,
     on: (r, h) => h.slice(-LIMITS.clockRows).length === LIMITS.clockRows && h.slice(-LIMITS.clockRows).every(x => x.one?.clockOff != null && Math.abs(x.one.clockOff) > LIMITS.clockS),
     off: (r, h) => h.slice(-LIMITS.clockRows).every(x => x.one?.clockOff != null && Math.abs(x.one.clockOff) <= 10),
@@ -174,7 +196,7 @@ export function createRules({ summaryAt = '07:00', context = () => ({}) } = {}) 
     const mail = m => { const x = { t: row.t, ...m }; out.push(x); sent.push(x); if (sent.length > 500) sent.shift(); };
     const problemMail = (key, p, r, since) => {
       lastMail.set(key, r.t);
-      mail({ key, kind: 'problem', subject: p.subject, text: `${p.subject.startsWith('one.com') ? p.subject : p.subject[0].toUpperCase() + p.subject.slice(1)} (since about ${hm(since)}).\n\n${detail(key, r)}\n\nWhat to do: ${p.look}` });
+      mail({ key, kind: 'problem', subject: p.subject, text: `${/^(R2|one\.com) /.test(p.subject) ? p.subject : p.subject[0].toUpperCase() + p.subject.slice(1)} (since about ${hm(since)}).\n\n${detail(key, r)}\n\nWhat to do: ${p.look}` });
     };
 
     // The internet: lost from the first offline row; mailed when it is back, if it lasted 3 minutes or more.
@@ -264,11 +286,11 @@ function detail(key, r) {
       const since = r.upAgo === null ? null : r.t - r.upAgo * 1000;
       const fresh = r.upError && (since === null || (r.upErrorAt ?? 0) >= since);
       const why = !r.upError ? ' The fetcher reports no error: it may be stuck (it restarts itself after 10 minutes of this).'
-        : fresh ? ` The fetcher's last error (${r.upErrorAt ? hm(r.upErrorAt) : 'time unknown'}): ${r.upError}${/(^|: )Failure$/.test(r.upError) ? ' ("Failure" alone may mean the web space on one.com is full: look at its control panel.)' : ''}`
+        : fresh ? ` The fetcher's last error (${r.upErrorAt ? hm(r.upErrorAt) : 'time unknown'}): ${r.upError}${/(^|: )Failure$/.test(r.upError) ? '' : ''}`
         : ` No error since the last good upload: it may be stuck (it restarts itself after 10 minutes of this). Its last error, from before (${hm(r.upErrorAt)}): ${r.upError}`;
-      return `No file has reached one.com for ${r.upAgo === null ? r.upFor : r.upAgo} s (${r.upFailed} failed, ${r.reconnects} reconnects in the last minute).${why}`;
+      return `No file has reached R2 for ${r.upAgo === null ? r.upFor : r.upAgo} s (${r.upFailed} failed, ${r.reconnects} reconnects in the last minute).${why}`;
     }
-    case 'writes-refused': return `The fetcher is connected to one.com, but every file it tries to write is refused${r.writesRefusedSince ? ` (refused since ${hm(r.writesRefusedSince)})` : ''}. one.com's answer: "${r.writesRefused}". Nothing new reaches the site: viewers see "live data paused".`;
+    case 'writes-refused': return `The fetcher reaches R2, but every file it tries to write is refused${r.writesRefusedSince ? ` (refused since ${hm(r.writesRefusedSince)})` : ''}. R2's answer: "${r.writesRefused}". Nothing new reaches the site: viewers see "live data paused".`;
     // (never: none made since the fetcher started, fetcher/files.mjs lateKinds; its age is the time since the start.
     // 2026-12-05, v1 review, Codex's point 4: such a kind was not told at all)
     // (of the stations and the day's overview the file from before the restart is named again by the new run, fetcher/
@@ -280,12 +302,15 @@ function detail(key, r) {
         never.length > old.length ? ` A part with none made since the start is missing for viewers who open the page now${old.length ? ` (not ${old.join(' and ')})` : ''}.` : ''}${
         old.length ? ` Of ${old.join(' and ')}, viewers who open the page now get the last file from before the restart, when there was one.` : ''}`;
     }
-    case 'onecom-refused': return 'one.com refused the monitor\'s read of the newest file.';
-    case 'site-down': return `${r.one.status === 'error' ? 'The monitor\'s read of the newest file on one.com got no answer at all (status: none)'
-      : `one.com's website answered the monitor's read of the newest file with an error (status ${r.one.status})`} for ${LIMITS.siteRows} minutes running, while the home internet works. Viewers see "live data paused" or no page at all.`;
-    case 'site-unreadable': return `one.com's website answered the monitor's read of the newest file with "found" (status 200), but what came is not the map's data (${r.one.bad}), for ${LIMITS.siteRows} minutes running. Viewers' pages most likely cannot read it either.`;
-    case 'stale-file': return r.one.age === null ? 'No recent file is found on one.com.' : `The newest file on one.com is ${r.one.age} s old.`;
-    case 'clock-off': return `The Linux PC's clock is ${Math.abs(r.one.clockOff)} s ${r.one.clockOff > 0 ? 'ahead of' : 'behind'} one.com's.`;
+    case 'site-refused': return 'The site refused the monitor\'s read of the newest file ("too many requests").';
+    case 'write-cap': return `The fetcher has written its cap of writes for today (since ${hm(r.writeCap)}); nothing more is written until midnight (deletes go on). Normal is about 38,000 a day.`;
+    case 'guard-shut': return `The cost guard shut the site's doors${r.guard?.why ? `: ${r.guard.why}` : ''}. Every request to the page and the data is blocked by Cloudflare before it reaches R2.`;
+    case 'writes-high': return `The cost guard counts many writes to R2${r.guard?.why ? `: ${r.guard.why}` : ''}.`;
+    case 'site-down': return `${r.one.status === 'error' ? 'The monitor\'s read of the newest file on the site got no answer at all (status: none)'
+      : `The site answered the monitor's read of the newest file with an error (status ${r.one.status})`} for ${LIMITS.siteRows} minutes running, while the home internet works. Viewers see "live data paused" or no page at all.`;
+    case 'site-unreadable': return `The site answered the monitor's read of the newest file with "found" (status 200), but what came is not the map's data (${r.one.bad}), for ${LIMITS.siteRows} minutes running. Viewers' pages most likely cannot read it either.`;
+    case 'stale-file': return r.one.age === null ? 'No recent file is found on the site.' : `The newest file on the site is ${r.one.age} s old.`;
+    case 'clock-off': return `The Linux PC's clock is ${Math.abs(r.one.clockOff)} s ${r.one.clockOff > 0 ? 'ahead of' : 'behind'} the site's.`;
     case 'timetable-stuck': return `The fetcher last heard from Trafikverket about the timetable (changed times, tracks, cancellations) ${Math.round(r.tapsAgo / 60)} min ago. Station boards and train cards show what was known then, and say "updated" with that time.`;
     case 'no-reports': return r.reportAge === null ? 'No position report since the fetcher started.' : `The newest position report is ${Math.round(r.reportAge / 60)} min old.`;
     default: return '';
@@ -350,7 +375,7 @@ export function viewersLine(v, end) {
   if (!v || !v.days?.length) return null;
   const today = end ? new Date(end).toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm' }) : null;
   const y = v.days.filter(x => x.day < today).at(-1), t = v.days.find(x => x.day === today);
-  // "at least": the fetcher stopped counting new ids at its limit for a day, or the day's file on one.com was full
+  // "at least": the fetcher stopped counting new ids at its limit for a day, or the count's day was full
   // (fetcher/viewers.mjs atLeast; 2026-12-05, v1 review r7-6: such a day read low without a word).
   const n = x => `${x.atLeast ? 'at least ' : ''}${x.people}`;
   return `Viewers: ${y ? `${y.day} ${n(y)} people (app ${y.app}, site ${y.site}), most at once ${y.peak}${y.peakAt ? ` at ${hm(y.peakAt)}` : ''}` : 'none counted yesterday'}${t ? `; today so far ${n(t)}` : ''}.`;
@@ -369,7 +394,7 @@ export function summary(rows, mails, openKeys, ctx = {}) {
     '',
     `Fetcher: running ${d.upPct} % of the time, ${d.restarts} restart(s)${d.offlineMin ? `; internet out ${d.offlineMin} min in all` : ''}${d.historyMissing ? `; Rewind has no history for ${d.historyMissing} quarter(s) of an hour${d.historyQuarters ? ` of the last ${d.historyQuarters}` : ''}` : ''}.`,
     `Trafikverket: ${d.asks} questions (${(d.asks / Math.max(1, d.minutes)).toFixed(1)} a minute, most ${d.asksMax} in one minute), ${d.streamsOpened} stream(s) opened, ${d.refused} "too many requests", ${d.trvFailed} failed, ${MB(d.bytesIn)} received.`,
-    `one.com: ${d.upOk} uploads, ${d.upFailed} failed, ${d.reconnects} reconnects, ${MB(d.bytesOut)} sent; the file viewers read was ${d.fileAgeMed ?? '-'} s old in the middle, ${d.fileAgeMax ?? '-'} s at worst when found${d.fileMissingMin ? `, none recent in ${d.fileMissingMin} minute(s)` : ''}${d.siteDownMin ? `, the website did not answer in ${d.siteDownMin} minute(s)` : ''}${d.siteUnreadableMin ? `, the map's data could not be read in ${d.siteUnreadableMin} minute(s)` : ''}${d.oneRefused ? `; "too many requests" ${d.oneRefused} time(s)` : ''}.`,
+    `R2: ${d.upOk} uploads, ${d.upFailed} failed, ${d.reconnects} reconnects, ${MB(d.bytesOut)} sent; the file viewers read was ${d.fileAgeMed ?? '-'} s old in the middle, ${d.fileAgeMax ?? '-'} s at worst when found${d.fileMissingMin ? `, none recent in ${d.fileMissingMin} minute(s)` : ''}${d.siteDownMin ? `, the website did not answer in ${d.siteDownMin} minute(s)` : ''}${d.siteUnreadableMin ? `, the map's data could not be read in ${d.siteUnreadableMin} minute(s)` : ''}${d.oneRefused ? `; "too many requests" ${d.oneRefused} time(s)` : ''}.`,
     `Train positions: the newest report ${d.reportAgeMed ?? '-'} s old in the middle, ${d.reportAgeMax === null ? '-' : d.reportAgeMax < 120 ? d.reportAgeMax + ' s' : Math.round(d.reportAgeMax / 60) + ' min'} at worst; up to ${d.trainsMax ?? '-'} trains at once.`,
     `File sizes (as viewers get them): ${Object.entries(d.sizes).map(([k, s]) => `${k} ${kB(s.med)} (max ${kB(s.max)})`).join(', ')}.`,
     `Fetcher memory: up to ${d.memMax ?? '-'} MB; CPU ${cpuAvg ?? '-'} % on average.`,

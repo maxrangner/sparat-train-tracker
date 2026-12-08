@@ -1,12 +1,12 @@
 // Spårat's monitor: runs beside the fetcher on the Linux PC (Max, 2026-11-16). It watches the fetcher (running,
-// restarts, its traffic to Trafikverket and one.com, the data's health, file sizes), mails Max when something goes wrong
+// restarts, its traffic to Trafikverket and R2, the data's health, file sizes), mails Max when something goes wrong
 // and once a day a summary (monitor/rules.mjs, monitor/mail.mjs), and shows it all on a page and in a terminal on that
 // PC only (127.0.0.1: no other device can reach it).
 //
 // Run (Node 22 or newer):  node monitor/main.mjs --env <settings file>   (monitor/example.env shows the lines)
 // On Linux as a service: monitor/sparat-monitor.service. The terminal view: node monitor/top.mjs
 // Test options: --minutes N (stop after N minutes), --test-offline A,AxL (from minute A pretend no internet for 1 or L
-// minutes: the read of one.com and mails fail), --summary-at HH:MM (instead of 07:00).
+// minutes: the read of the site and mails fail), --summary-at HH:MM (instead of 07:00).
 //
 // What it keeps, in the service's own folder (STATE_DIRECTORY, or DAY_DIR): a row a minute for 25 hours in rows.jsonl
 // and the mail rules' memory in state.json (since 2026-11-23: an update or a restart kept nothing, and the next summary
@@ -36,12 +36,15 @@ function readEnv(path) {
 }
 const cfg = { ...readEnv(envPath), ...Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(MAIL_|MONITOR_)/.test(k))) };
 const FETCHER = cfg.MONITOR_FETCHER ?? 'http://127.0.0.1:8091/status';
-const DATA_URL = cfg.MONITOR_DATA_URL ? cfg.MONITOR_DATA_URL.replace(/\/?$/, '/') : '';   // where viewers read the files (one.com)
+const DATA_URL = cfg.MONITOR_DATA_URL ? cfg.MONITOR_DATA_URL.replace(/\/?$/, '/') : '';   // where viewers read the files (data.spårat.app)
 const PAGE_PORT = Number(cfg.MONITOR_PORT ?? 8092);
 const DAY_DIR = process.env.STATE_DIRECTORY ?? cfg.MONITOR_DAY_DIR ?? 'monitor-days';
 const summaryAt = arg('--summary-at', cfg.MONITOR_SUMMARY_AT ?? '07:00');
 // The outside warning while home is dark (deploy.md section 10; Max, 2026-11-23): an address called once a minute
 // (healthchecks.io); it mails Max when the calls stop. Empty: off.
+// The cost guard's state (guard/worker.mjs; answered by the count's Worker, count/worker.mjs GET /guard), read once a
+// minute with the site; mailed by monitor/rules.mjs ('guard-shut', 'writes-high'). Empty: not watched.
+const GUARD_URL = /^https?:\/\/[^\s]+$/.test(cfg.MONITOR_GUARD_URL ?? '') ? cfg.MONITOR_GUARD_URL : '';
 const PING_URL = /^https?:\/\/[^\s]+$/.test(cfg.MONITOR_PING_URL ?? '') ? cfg.MONITOR_PING_URL : '';
 const log = (...a) => console.log(new Date(Date.now()).toLocaleString('sv-SE', { timeZone: 'Europe/Stockholm' }), ...a);
 // The version running (Max, 2026-11-23: the mails didn't tell; it had to be worked out from the restarts): the
@@ -79,7 +82,7 @@ function readStatus() {
   }
 }
 
-// --test-offline: pretend lost internet for the monitor (its read of one.com and its mails).
+// --test-offline: pretend lost internet for the monitor (its reads of the site and the guard, and its mails).
 const offlineSpans = (arg('--test-offline') ?? '').split(',').filter(Boolean).map(p => { const [a, l = 1] = p.split('x').map(Number); return [a * MIN, (a + l) * MIN]; });
 const startT = Date.now();
 const testOffline = () => offlineSpans.some(([a, b]) => Date.now() - startT >= a && Date.now() - startT < b);
@@ -104,9 +107,9 @@ function cleanStatus(s) {
     feeds: { positions: feed(F.positions), passings: feed(F.passings), lastRecordAt: num(F.lastRecordAt), newestReport: num(F.newestReport) },
     state: Object.fromEntries(Object.entries(obj(s.state)).filter(([k]) => /^[a-zA-Z]{1,20}$/.test(k)).map(([k, v]) => [k, num(v)])),
     load: pick(obj(s.load), ['asks', 'streams', 'since', 'askBytes', 'refused', 'failed', 'streamBytes']),
-    upload: U && { ...pick(U, ['ok', 'failed', 'removed', 'reconnects', 'lastOkAt', 'lastMs', 'swept', 'bytes', 'lastErrorAt', 'waiting', 'writesRefusedSince']),
+    upload: U && { ...pick(U, ['ok', 'failed', 'removed', 'reconnects', 'lastOkAt', 'lastMs', 'swept', 'bytes', 'lastErrorAt', 'waiting', 'writesRefusedSince', 'writeCap', 'writesToday']),
       connected: U.connected === true, lastError: text(U.lastError), refused: text(U.refused),
-      writesRefused: text(U.writesRefused) },   // one.com refusing every write: its answer (fetcher/upload.mjs; 2026-12-05, v1 review r7-9)
+      writesRefused: text(U.writesRefused) },   // R2 refusing every write: its answer (fetcher/upload.mjs; 2026-12-05, v1 review r7-9)
     sizes: Object.fromEntries(Object.entries(obj(s.sizes)).filter(([k]) => /^[a-z-]{1,20}$/.test(k))
       .map(([k, v]) => [k, { name: /^[a-z0-9.-]{1,60}$/.test(obj(v).name ?? '') ? v.name : null, bytes: num(obj(v).bytes), gz: num(obj(v).gz) }])),
     cpu: pick(obj(s.cpu), ['user', 'system']),
@@ -114,6 +117,10 @@ function cleanStatus(s) {
     // Rewind: the last day's quarters and how many of them have no history file (fetcher/history.mjs status;
     // 2026-12-05, v1 review r7-10: a restart longer than a quarter leaves a hole in the day; the daily mail says it)
     history: pick(obj(s.history), ['quarters', 'missing']),
+    // The rhythms the fetcher runs with (fetcher/tuning.mjs, 2026-12-07): shown on the page; names only of the TUNE_ kind.
+    tuning: s.tuning && typeof s.tuning === 'object' ? { ...pick(s.tuning, ['tapRoundS', 'addsS', 'writeCap']),
+      set: (Array.isArray(s.tuning.set) ? s.tuning.set : []).filter(n => /^TUNE_[A-Z_]{1,30}$/.test(n)),
+      refused: (Array.isArray(s.tuning.refused) ? s.tuning.refused : []).filter(n => /^TUNE_[A-Z_]{1,30}$/.test(n)) } : null,
     // The timetable (fetcher/timetable.mjs stats): goodAgo, s since it was last known good. Until 2026-12-05 this part
     // of the status was dropped here, so a timetable stuck while positions still came was mailed by nothing (v1
     // review, Codex's point 3).
@@ -145,7 +152,7 @@ async function poll() {
   } catch { /* not answering: counted by the minute row */ }
 }
 
-// ---------- reading the newest file on one.com, as a viewer (once a minute) ----------
+// ---------- reading the newest file on the site, as a viewer (once a minute) ----------
 // The read itself: monitor/site-read.mjs (shared with the self-check since 2026-12-05). The file is read, not only asked
 // for; bad: why what came is not the live file of that name, mailed by its own rule (monitor/rules.mjs).
 async function readOne() {
@@ -153,6 +160,17 @@ async function readOne() {
   if (testOffline()) return { status: 'error', age: null };
   const { why, ...one } = await readNewest(DATA_URL);   // (why: an error's short name, for the self-check only)
   return one;
+}
+// The cost guard's answer: { state, writesHigh, why, at }, or null (not set, no answer, or not its form: not judged).
+async function readGuard() {
+  if (!GUARD_URL || testOffline()) return null;
+  try {
+    const res = await fetch(GUARD_URL, { signal: AbortSignal.timeout(10000), redirect: 'error' });
+    if (res.status !== 200) { res.body?.cancel().catch(() => {}); return null; }
+    const g = obj(JSON.parse((await res.text()).slice(0, 2000)));
+    if (!['open', 'shut'].includes(g.state)) return null;
+    return { state: g.state, writesHigh: g.writesHigh === true, why: text(g.why) ?? '', at: num(g.at) };
+  } catch { return null; }
 }
 
 // ---------- the minute row ----------
@@ -165,7 +183,7 @@ function localParts(t) {
   return swedishParts(t);
 }
 async function minuteRow() {
-  const one = await readOne();
+  const [one, guard] = await Promise.all([readOne(), readGuard()]);
   const t = Date.now();
   const fresh = cur && t - cur.seenAt < MIN / 2 ? cur : null;
   const up = minuteUp > 0 && fresh !== null;
@@ -183,13 +201,13 @@ async function minuteRow() {
     uploads: Boolean(U), upOk: diff(U?.ok, BU.ok), upFailed: diff(U?.failed, BU.failed), reconnects: diff(U?.reconnects, BU.reconnects),
     bytesOut: diff(U?.bytes, BU.bytes), upAgo: U?.lastOkAt ? Math.round((fresh.now - U.lastOkAt) / 1000) : null,
     upError: U?.lastError ?? null, upErrorAt: U?.lastErrorAt ?? null,
-    writesRefused: U?.writesRefused ?? null, writesRefusedSince: U?.writesRefusedSince ?? null,
+    writesRefused: U?.writesRefused ?? null, writesRefusedSince: U?.writesRefusedSince ?? null, writeCap: U?.writeCap ?? null,
     late: (fresh?.late ?? []).filter(k => typeof k?.kind === 'string').map(k => ({ kind: k.kind, age: Number(k.age) || 0, every: Number(k.every) || 0, ...(k.never === true ? { never: true } : {}) })),
     reportAge: fresh?.feeds.newestReport ? Math.max(0, Math.round((fresh.now - fresh.feeds.newestReport) / 1000)) : null,
     trains: fresh?.state.trains ?? null,
     historyMissing: fresh?.history.missing ?? null, historyQuarters: fresh?.history.quarters ?? null,
     tapsAgo: fresh?.taps.goodAgo ?? null,
-    one,
+    one, guard,
     sizes: fresh ? Object.fromEntries(Object.entries(fresh.sizes ?? {}).map(([k, s]) => [k, s.gz])) : {},
     memMB: fresh?.memoryMB ?? null, cpuPct: elapsed > 0 ? Math.round(1000 * cpuMs / elapsed) / 10 : null,
     ver: VERSION.version,
@@ -298,7 +316,7 @@ const data = () => ({
   now: Date.now(), startedAt: startT, summaryAt, dataUrl: DATA_URL, mailTo: cfg.MAIL_TO ?? null, mail: mailer?.stats() ?? null,
   version: versionText, ping: PING_URL ? { ...ping } : null,
   fetcher: cur ? { up: Date.now() - cur.seenAt < 30000, pid: cur.pid, startedAt: cur.startedAt, feeds: cur.feeds, state: cur.state,
-    upload: cur.upload, sizes: cur.sizes, memoryMB: cur.memoryMB, seenAt: cur.seenAt } : null,
+    upload: cur.upload, sizes: cur.sizes, memoryMB: cur.memoryMB, seenAt: cur.seenAt, tuning: cur.tuning } : null,
   open: rules.open(), mails: mails.slice(-50), rows, days: readDays(),
 });
 const server = createServer((req, res) => {
@@ -339,4 +357,4 @@ process.on('SIGINT', () => stop('SIGINT'));
 process.on('SIGTERM', () => stop('SIGTERM'));
 const minutes = arg('--minutes') ? Number(arg('--minutes')) : null;
 if (minutes) setTimeout(() => stop(`${minutes} minutes`), minutes * MIN);
-log(`started (${versionText}; ${envPath}; outside warning ${PING_URL ? 'on' : 'off'}; fetcher ${FETCHER}; one.com ${DATA_URL || 'not set'}; mail ${mailer ? `to ${cfg.MAIL_TO}` : 'off'}; page http://127.0.0.1:${PAGE_PORT}/; days in ${DAY_DIR}; Node ${process.version})`);
+log(`started (${versionText}; ${envPath}; outside warning ${PING_URL ? 'on' : 'off'}; fetcher ${FETCHER}; site ${DATA_URL || 'not set'}; guard ${GUARD_URL || 'not set'}; mail ${mailer ? `to ${cfg.MAIL_TO}` : 'off'}; page http://127.0.0.1:${PAGE_PORT}/; days in ${DAY_DIR}; Node ${process.version})`);

@@ -1,7 +1,7 @@
 // Spårat's fetcher: the one program that talks to Trafikverket for the public version. It follows the two live
 // streams (positions, passings), asks the slower lists itself (planned routes, disruptions, stats, stations) once for
 // everyone, keeps it all in memory, and every 5 s makes a small file for the pages (fetcher/files.mjs). The files go to
-// one.com (--upload, fetcher/upload.mjs) and/or are handed out on this computer (--serve). Nothing is written to disk
+// Cloudflare R2 (--upload, fetcher/upload.mjs; one.com until 2026-12) and/or are handed out on this computer (--serve). Nothing is written to disk
 // but, with --state-dir (below), the stops taken out of trains' plans and the quarter of the day being gathered.
 // It uses the page's own Trafikverket code (src/trafikverket.js, src/trains-source.js), so both ask the same things.
 //
@@ -10,7 +10,7 @@
 // --replay: plays a recording from data/ instead of the two streams, times moved to now (fetcher/replay.mjs), for
 // checking the page that reads the files; no key needed (with one, stations, disruptions and stats are still asked).
 // Settings file (KEY=value lines, never in git; fetcher/example.env shows them): TRV_KEY (or VITE_TRV_KEY), and for
-// --upload SFTP_HOST, SFTP_PORT, SFTP_USER, SFTP_PASS, SFTP_DIR, SFTP_HOSTKEY. On Linux it runs as a service:
+// --upload R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY (a key that opens the bucket sparat-data). On Linux it runs as a service:
 // fetcher/sparat-fetcher.service. Logs go to the console (the service's journal): errors, changes, a status line
 // every 10 minutes.
 import { readFileSync, existsSync } from 'node:fs';
@@ -19,7 +19,8 @@ import { setKey, followPassings, fetchPlannedRoutes, fetchDisruptions, fetchCanc
 import { followPositions } from '../src/trains-source.js';
 import { swedishDay, swedishMidnight } from '../src/clock.js';
 import { createState } from './state.mjs';
-import { createShelf, buildLive, buildPassings, buildPlanned, buildArrivals, lateKinds, LIVE_MS } from './files.mjs';
+import { createShelf, buildLive, buildPassings, buildPlanned, buildArrivals, lateKinds, LIVE_MS, useTuning } from './files.mjs';
+import { readTuning } from './tuning.mjs';
 import { createHistory, KEPT_NAME } from './history.mjs';
 import { serve, serveStatus } from './serve.mjs';
 import { startReplay } from './replay.mjs';
@@ -45,7 +46,7 @@ function readEnv(path) {
   }
   return out;
 }
-const cfg = { ...readEnv(envPath), ...Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(TRV_|SFTP_)/.test(k))) };
+const cfg = { ...readEnv(envPath), ...Object.fromEntries(Object.entries(process.env).filter(([k]) => /^(TRV_|R2_|COUNT_|TUNE_)/.test(k))) };
 // The self-check (fetcher/self-check.mjs) runs first and alone: nothing else starts, then it exits (78 or 79).
 //   --self-check outside|inside, or --self-check-file <path> (the service: inside, when that file exists)
 {
@@ -59,6 +60,9 @@ const KEY = cfg.TRV_KEY ?? cfg.VITE_TRV_KEY;
 const replayName = arg('--replay');
 if (!KEY && !replayName) { console.error(`no key: put TRV_KEY=... in ${envPath} (or give --env <file>)`); process.exit(2); }
 if (KEY) setKey(KEY);
+// The rhythms the settings may change (fetcher/tuning.mjs; TUNE_ lines): taken in once, at the start.
+const tuning = readTuning(cfg, (...a) => console.log(...a));
+useTuning(tuning);
 const servePort = arg('--serve') ? Number(arg('--serve')) : null;
 const minutes = arg('--minutes') ? Number(arg('--minutes')) : null;
 
@@ -90,12 +94,14 @@ const state = createState();
 let uploader = null;
 const shelf = createShelf({ onAdd: (name, f) => uploader?.add(name, f), onRemove: (name, f) => uploader?.remove(name, f) });
 const uploadLib = args.includes('--upload') ? await import('./upload.mjs') : null;
-if (uploadLib) uploader = uploadLib.createUploader(cfg, log, { keep: name => Boolean(shelf.get(name)) });
-// The viewer count (2026-11-23; fetcher/viewers.mjs): count/i.php's day files read over the same connection.
+if (uploadLib) uploader = uploadLib.createUploader(cfg, log, { keep: name => Boolean(shelf.get(name)), writeCap: tuning.writeCap });
+// The viewer count (2026-11-23; fetcher/viewers.mjs): its lines read from the count's Worker (count/worker.mjs,
+// fetcher/count-reader.mjs; since 2026-12-07, until then count/i.php's day files over SFTP), when COUNT_URL is set.
 let viewers = null;
-if (uploader) {
-  const { createViewers } = await import('./viewers.mjs');
-  viewers = createViewers({ read: (name, from) => uploader.readCount(name, from), list: () => uploader.listCount(), log });
+if (cfg.COUNT_URL) {
+  const [{ createViewers }, { createCountReader }] = await Promise.all([import('./viewers.mjs'), import('./count-reader.mjs')]);
+  const reader = createCountReader(cfg);
+  viewers = createViewers({ read: (day, from) => reader.read(day, from), log });
 }
 const feeds = { positions: { mode: 'starting', since: Date.now() }, passings: { mode: 'starting', since: Date.now() }, lastRecordAt: null,
   newestReport: null };   // the newest position report's own time
@@ -112,7 +118,8 @@ const makes = () => ['passings', 'passings-add', 'planned', 'planned-add', 'days
 const status = () => ({ now: Date.now(), up: Math.round(process.uptime()), pid: process.pid, startedAt, feeds, state: state.sizes(),
   load: { ...load, streamBytes: NodeEventSource.bytes }, files: shelf.names(), late: lateKinds(shelf.names(), Date.now(), { since: startedAt, expect: makes() }), sizes: sizes(), upload: uploader?.stats() ?? null,
   memoryMB: Math.round(process.memoryUsage().rss / 1e6), cpu: process.cpuUsage(), taps: timetable?.stats() ?? null, viewers: viewers?.status() ?? null,
-  history: dayHistory.status(Date.now()) });   // (the last day's quarters without a history file: the monitor's daily mail)
+  history: dayHistory.status(Date.now()),
+  tuning: { tapRoundS: tuning.tapRoundS, addsS: tuning.addsS, writeCap: tuning.writeCap, set: tuning.set, refused: tuning.refused } });   // (the last day's quarters without a history file: the monitor's daily mail)
 const server = servePort ? serve(shelf, servePort, status) : null;
 if (server) log(`files on http://localhost:${servePort}/ (status: /status)`);
 // --status 8091: only the status, only on this computer (127.0.0.1), for the monitor (monitor/main.mjs).
@@ -176,7 +183,7 @@ function liveTick() {
   try {
     const t = Date.now();
     try { historyTick(t); } catch (e) { log(`history: ${e.message}`); }
-    // Uploading: only what is on one.com (fetcher/upload.mjs names()); else (--serve) everything on the shelf.
+    // Uploading: only what is in the bucket (fetcher/upload.mjs names()); else (--serve) everything on the shelf.
     const names = uploader ? uploader.names() : shelf.names(); delete names.live;
     const live = buildLive(state, t, names);
     live.feeds = { positions: feeds.positions.mode, passings: feeds.passings.mode, lastRecordAt: feeds.lastRecordAt };
@@ -193,7 +200,7 @@ later(LIVE_MS - (Date.now() % LIVE_MS) + 50, liveTick);
 // Passings: the whole 90 minutes every 10 minutes, and every minute only what came since (fetcher/files.mjs KINDS).
 let passingsBaseAt = null;
 every('passings file', 10 * MIN, 15000, () => { const t = Date.now(); shelf.put('passings', t, buildPassings(state, t)); passingsBaseAt = t; });
-every('passings-add file', MIN, 75000, () => {
+every('passings-add file', tuning.addsS * 1000, 75000, () => {
   const t = Date.now();
   if (passingsBaseAt !== null) shelf.put('passings-add', t, buildPassings(state, t, passingsBaseAt));
 });
@@ -210,7 +217,7 @@ every('planned file', 10 * MIN, 40000, () => {
   shelf.put('planned', t, buildPlanned(state, t, ids, t - MAX_BACK_MS));
   plannedBaseAt = t; plannedBaseIds = new Set(ids);
 });
-every('planned-add file', MIN, 100000, () => {
+every('planned-add file', tuning.addsS * 1000, 100000, () => {
   const t = Date.now();
   if (plannedBaseAt !== null) shelf.put('planned-add', t, buildPlanned(state, t, shownIds(t), t - MAX_BACK_MS, plannedBaseAt, plannedBaseIds));
 });
@@ -262,19 +269,19 @@ if (timetable) {
   stops.push(() => timetable.stop());
   if (replayName) { timetable.add(replayLater.splice(0)); replayAdd = rows => timetable.add(rows); }
   tapRound = createTapRound({ timetable, shelf });
-  every('tap files', 30000, 30000, () => tapRound.tick());
+  every('tap files', tuning.tapRoundS * 1000, 30000, () => tapRound.tick());
   const notReady = () => { throw new Error('the timetable is still loading'); };   // every() tries again in a minute
   every('taps index', 10 * MIN, 45000, () => { if (!timetable.ready()) notReady(); const t = Date.now(); shelf.put('taps-index', t, { v: FORMAT, ...timetable.index(t) }); });
   every('messages file', 2 * MIN, 50000, () => { const t = Date.now(); shelf.put('messages', t, { v: FORMAT, ...timetable.messages(t) }); });
 }
 
 // ---------- the last resort: uploads stuck ----------
-// Nothing reached one.com for 10 minutes although Trafikverket answers and nothing says why (fetcher/upload.mjs
+// Nothing reached R2 for 10 minutes although Trafikverket answers and nothing says why (fetcher/upload.mjs
 // uploadStuck; the hang review, finding 3): stop with code 1, systemd starts the fetcher again 5 s later
 // (Restart=always) and the monitor counts the restart. Catches hangs nobody has found yet.
 if (uploader && !replayName) every('upload watch', MIN, MIN, () => {
   if (!uploadLib.uploadStuck(uploader.stats(), { now: Date.now(), since: startedAt, lastRecordAt: feeds.lastRecordAt })) return;
-  log(`upload: nothing reached one.com for ${uploadLib.STUCK_MS / MIN} minutes while Trafikverket answers: restarting (systemd starts the fetcher again)`);
+  log(`upload: nothing reached R2 for ${uploadLib.STUCK_MS / MIN} minutes while Trafikverket answers: restarting (systemd starts the fetcher again)`);
   stop('uploads stuck', 1);
 });
 
@@ -321,3 +328,4 @@ if (breaks) for (const part of breaks.split(',')) {
   }, m * MIN);
 }
 log(`started (${envPath}; Node ${process.version}, ${process.platform}, process ${process.pid})`);
+log(`rhythms: tap files every ${tuning.tapRoundS} s, passings-add and planned-add every ${tuning.addsS} s, write cap ${tuning.writeCap} a day${tuning.set.length ? ` (set: ${tuning.set.join(', ')})` : ' (the normal ones)'}`);

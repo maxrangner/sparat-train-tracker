@@ -2,10 +2,11 @@
 // Every update gets a NEW name made from the time (one.com, measured 2026-11-15: a file replaced under the same name
 // was sometimes served minutes old; a new name never). A page finds the newest live file from the clock: name =
 // live-<slot>.json, slot = floor(time / 5 s); the live file names the current version of every other file.
-// Each file is kept a while after a newer one exists (KEEP), then removed (from the shelf, and from one.com).
+// Each file is kept a while after a newer one exists (KEEP), then removed (from the shelf, and from the bucket).
 import { gzipSync } from 'node:zlib';
 import { FORMAT, trainRow, passingRow, plannedRow, LIVE_MS, liveName, historyRow, historyName, historySlot, historyUntil,
   HISTORY_MS, HISTORY_EVERY_MS } from '../src/live-file.js';
+import { GROUPS } from '../src/tap-files.js';
 
 export { LIVE_MS };
 const MIN = 60000;
@@ -33,6 +34,21 @@ export const KINDS = {
   // ... and the day's overview, every slot's counts (src/live-file.js daySumOf), with each history file.
   daysum: [HISTORY_MS, 45 * MIN],
 };
+// The rhythms the fetcher's settings change (fetcher/tuning.mjs, 2026-12-07): useTuning() at the start; KINDS above keeps
+// the normal ones. A slower kind keeps its files longer by as much as it is slower, so the time a page has to read a
+// file after a newer one is named stays as it is (a file is never removed while it is its kind's newest: the shelf).
+const GROUP_KEEP = 25 * MIN;   // card-NN, board-NN, day-NN: kept 25 minutes after made (a newer one comes within ~16)
+const NORMAL_ROUND_MS = 30000;
+let tuned = { tapRoundMs: NORMAL_ROUND_MS, addsMs: MIN };
+export function useTuning({ tapRoundS = 30, addsS = 60 } = {}) { tuned = { tapRoundMs: tapRoundS * 1000, addsMs: addsS * 1000 }; }
+// kind -> [how often (ms), kept how long after made (ms)], as tuned; null: not a kind of its own here.
+export function timesOf(kind) {
+  const slower = ([every, keep], now) => [now, keep + (now - every)];
+  if (kind === 'passings-add' || kind === 'planned-add') return slower(KINDS[kind], tuned.addsMs);
+  if (kind === 'taps-add') return slower(KINDS[kind], tuned.tapRoundMs);
+  if (/^(card|board|day)-\d+$/.test(kind)) return slower([NORMAL_ROUND_MS * GROUPS, GROUP_KEEP], tuned.tapRoundMs * GROUPS);
+  return KINDS[kind] ?? null;
+}
 // Kinds whose newest file is late: older than 3 times its period, at least 10 minutes (2026-11-24, the hang review,
 // finding 4: a kind whose question kept failing, or the timetable never loading, froze while the live file went on
 // naming its last file; nobody was told). names: kind -> its newest file name. -> [{ kind, age (s), every (s) }]
@@ -45,7 +61,8 @@ export const KINDS = {
 export const NEVER_MS = 20 * MIN;
 export function lateKinds(names, now, { since = null, expect = [] } = {}) {
   const out = [];
-  for (const [kind, [every]] of Object.entries(KINDS)) {
+  for (const kind of Object.keys(KINDS)) {
+    const [every] = timesOf(kind);
     // (history: named by its 15-minute slot, not its time, so it read as late always; the day's overview, made with each
     // slot's end whether it had trains or not, stands for it: the code review of 2026-11-28, findings 2 and 7)
     if (kind === 'live' || kind === 'history') continue;
@@ -59,8 +76,7 @@ export function lateKinds(names, now, { since = null, expect = [] } = {}) {
   }
   return out;
 }
-const GROUP_KEEP = 25 * MIN;   // card-NN, board-NN, day-NN: kept 25 minutes after made (a newer one comes within ~16)
-export const keepOf = kind => KINDS[kind]?.[1] ?? (/^(card|board|day)-\d+$/.test(kind) ? GROUP_KEEP : 15 * MIN);
+export const keepOf = kind => timesOf(kind)?.[1] ?? 15 * MIN;
 // Until when a file of `kind` made at `at` is kept (a history file: its slot's start; src/live-file.js historyUntil).
 export const keptUntil = (kind, at) => kind === 'history' ? historyUntil(at) : at + keepOf(kind);
 // The live file's name comes from its 5-s slot (a page works it out from the clock); every other file is named by

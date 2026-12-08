@@ -16,12 +16,14 @@
 //      do". After he has updated it: node tools/release.mjs --linux-done (records the package's manifest).
 // Run in the main folder: node tools/release.mjs --feature|--fix [--app] --env <site settings> [--trailer "<line>"]
 //   --dry: only says what it would do (no check, no version, nothing online).
-// The site settings (as tools/deploy.mjs) may also hold LINUX_HOST (e.g. user@address of the Linux PC, for the copy
+// The site settings (as tools/deploy.mjs: R2's keys; CF_API_TOKEN for pause and the paused look) may also hold LINUX_HOST (e.g. user@address of the Linux PC, for the copy
 // command it prints).
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { execFileSync, spawnSync } from 'node:child_process';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
+import { settingsIn } from './key-search.mjs';
+import { SITE_URL } from './deploy.mjs';
 
 const args = process.argv.slice(2);
 const has = n => args.includes(n);
@@ -46,8 +48,8 @@ if (has('--linux-done')) {
 const kind = has('--feature') ? 'feature' : has('--fix') ? 'fix' : null;
 const envPath = arg('--env'), app = has('--app'), dry = has('--dry'), trailer = arg('--trailer');
 if (!kind || !envPath) { console.log('node tools/release.mjs --feature|--fix [--app] --env <site settings> [--trailer "<line>"] [--dry]  |  --linux-done'); process.exit(2); }
-const cfg = Object.fromEntries(readFileSync(envPath, 'utf8').split(/\r?\n/).map(l => /^\s*([A-Z_]+)\s*=\s*(.*)$/.exec(l)).filter(Boolean).map(m => [m[1], m[2].trim()]));
-const SITE = (cfg.SITE_URL ?? '').replace(/\/$/, '');
+const cfg = Object.fromEntries(settingsIn(readFileSync(envPath, 'utf8')));
+const SITE = SITE_URL;   // spårat.app (tools/deploy.mjs; the setting SITE_URL went 2026-12-07 with one.com)
 let n = 0;
 const step = s => console.log(`\n== ${++n}. ${s}`);
 const stop = why => { console.log(`\nrelease STOPPED at step ${n}: ${why}. Nothing after it was done.`); process.exit(1); };

@@ -1,13 +1,14 @@
 // Builds the public page (public-plan step 3) into dist-public/: no key (VITE_TRV_KEY emptied), the data from the
 // fetcher's files (VITE_DATA_URL; taps from them too since plan step 4, 2026-11-17), then searches the build for the key
 // (tools/key-search.mjs) and fails if it is there. dist/ (the phone build, with the key) is not touched.
-// The background map from our own file (public-plan step 5, tools/map-file.mjs): --map <address of the .pmtiles file>
-// (VITE_MAP_URL); without it, OpenFreeMap as on the dev page.
-// Run: npm run build:public -- --data <files address> --map <map file address>
-//   e.g. --data http://localhost:8090/ (the fetcher's --serve here) or the folder on one.com (step 7).
+// The background map from our own tiles (public-plan step 5, tools/map-file.mjs; single tiles in R2 since 2026-12-07,
+// docs/cloudflare-move.md step 5): --tiles <address template ending in {z}/{x}/{y}.pbf> (VITE_TILES_URL); without it,
+// OpenFreeMap as on the dev page. (--map, the one .pmtiles file's address, went with one.com.)
+// Run: npm run build:public -- --data <files address> --tiles <tiles address template>
+//   e.g. --data http://localhost:8090/ (the fetcher's --serve here) or https://data.xn--sprat-nra.app/ (tools/deploy.mjs).
 // --base /dev/: a page that lives in a folder of the site (the redesign's test page, tools/deploy.mjs --sub; Max,
 // 2026-11-24); the page's own files (rail-net.json, map/, glyphs/, fonts/) are read beside it.
-// --site <the page's own address, e.g. https://sparat.rangner.com/>: the link preview (soft launch, 2026-12-03; Max:
+// --site <the page's own address, e.g. https://xn--sprat-nra.app/>: the link preview (soft launch, 2026-12-03; Max:
 // "Keep. Go all"): what a chat shows under a shared link (og:*, the picture public/og.jpg from tools/og-image.mjs), the
 // iPhone's home-screen icon, and "don't list it" for search engines (noindex: robots.txt no longer shuts everything,
 // or the chats' preview readers that obey it could read nothing). Only the public build: the dev page and the app don't.
@@ -18,15 +19,17 @@ import { isSecretName, settingsIn, projectSettingsFiles } from './key-search.mjs
 
 const arg = name => { const i = process.argv.indexOf(`--${name}`); return i < 0 ? null : process.argv[i + 1]; };
 const data = arg('data') ?? process.env.VITE_DATA_URL;
-const mapFile = arg('map') ?? process.env.VITE_MAP_URL ?? '';
+const tiles = arg('tiles') ?? process.env.VITE_TILES_URL ?? '';
+if (arg('map')) { console.log('--map went 2026-12-07: --tiles <address template> (tools/map-file.mjs tiles)'); process.exit(2); }
+if (tiles && !/^https?:\/\/\S+\/\{z\}\/\{x\}\/\{y\}\.pbf$/.test(tiles)) { console.log(`--tiles must end in /{z}/{x}/{y}.pbf (got ${tiles})`); process.exit(2); }
 const base = arg('base');
 if (base && !/^\/([a-z0-9-]+\/)+$/.test(base)) { console.log(`--base must look like /dev/ (got ${base})`); process.exit(2); }
-// --count <address of count/i.php>: the viewer count (2026-11-23, src/count.js); only the real site's build has it
+// --count <address of the viewer count, count/worker.mjs: https://count.xn--sprat-nra.app/i>: the viewer count (2026-11-23, src/count.js); only the real site's build has it
 // (tools/deploy.mjs page), so test builds never count.
 const countUrl = arg('count') ?? '';
 const site = arg('site');
-if (site && !/^https:\/\/[^/]+\/([a-z0-9-]+\/)*$/.test(site)) { console.log(`--site must look like https://sparat.rangner.com/ (got ${site})`); process.exit(2); }
-if (!data) { console.log('build:public needs --data <address of the fetcher\'s files> (and --map <address of the map file>)'); process.exit(2); }
+if (site && !/^https:\/\/[^/]+\/([a-z0-9-]+\/)*$/.test(site)) { console.log(`--site must look like https://xn--sprat-nra.app/ (got ${site})`); process.exit(2); }
+if (!data) { console.log('build:public needs --data <address of the fetcher\'s files> (and --tiles <address template of the map tiles>)'); process.exit(2); }
 
 // Values already in the environment win over .env (Vite), so the key is empty in this build. And not only the key
 // (2026-12-05, v1 review r7-7 d): Vite hands the page every VITE_ name it finds, in the environment and in the
@@ -34,7 +37,7 @@ if (!data) { console.log('build:public needs --data <address of the fetcher\'s f
 // have been built into the public page. Every VITE_ name found there is emptied unless key-search.mjs's own list
 // says it is no secret (isSecretName: one list; today the three addresses this build sets itself, just below).
 // Only names are read here, never a value.
-const OWN = { VITE_DATA_URL: data, VITE_MAP_URL: mapFile, VITE_COUNT_URL: countUrl };
+const OWN = { VITE_DATA_URL: data, VITE_TILES_URL: tiles, VITE_MAP_URL: '', VITE_COUNT_URL: countUrl };
 const viteNames = new Set(['VITE_TRV_KEY', ...Object.keys(process.env),
   ...projectSettingsFiles().filter(f => existsSync(f)).flatMap(f => settingsIn(readFileSync(f, 'utf8')).map(([name]) => name))]
   .filter(n => n.startsWith('VITE_')));
@@ -98,7 +101,7 @@ html = stripped.html;
 for (const note of stripped.notes) console.log(`${PAGE}: ${note}`);
 for (const m of html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) if (m[1].includes('/*')) console.log(`${PAGE}: a /* in a style block: not stripped (Vite's packing left it)`);
 writeFileSync(PAGE, html);
-console.log(`built dist-public/: data ${data}, map ${mapFile || 'OpenFreeMap'}${base ? `, in ${base}` : ''}, viewer count ${countUrl || 'off'}`
+console.log(`built dist-public/: data ${data}, map ${tiles || 'OpenFreeMap'}${base ? `, in ${base}` : ''}, viewer count ${countUrl || 'off'}`
   + `; tracks ?v=${OWN.VITE_NET_V}, stopping places ?v=${OWN.VITE_STOPS_V || 'none'}; emptied: ${emptied.join(', ')}; comments out of ${stripped.done} inline script${stripped.done === 1 ? '' : 's'}`);
 // Every secret, and a search that can't run is a failure too (plan to beta phase B, 2026-11-17: exit 2 used to pass).
 const search = spawnSync('node', ['tools/key-search.mjs', 'dist-public'], { stdio: 'inherit' });

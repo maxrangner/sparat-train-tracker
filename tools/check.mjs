@@ -226,7 +226,7 @@ add(check('secrets', null, plain(['tools/key-search.mjs', '--git'], { short: tru
 // Known problems in the libraries the Linux PC runs (npm's own list, asked online; Codex's review, 2026-11-17): high
 // or critical there fails the check; in the page's other libraries it is a note; npm not answering is a note.
 add(check('libraries', null, async () => {
-  const lock = JSON.parse(readFileSync('package-lock.json', 'utf8')).packages, linux = new Set(), todo = ['ssh2', 'nodemailer'];
+  const lock = JSON.parse(readFileSync('package-lock.json', 'utf8')).packages, linux = new Set(), todo = ['aws4fetch', 'nodemailer'];
   while (todo.length) { const n = todo.pop(); if (linux.has(n)) continue; linux.add(n); const e = lock[`node_modules/${n}`] ?? {}; todo.push(...Object.keys(e.dependencies ?? {}), ...Object.keys(e.optionalDependencies ?? {})); }
   const a = spawnSync('npm audit --omit=dev --json', { encoding: 'utf8', shell: true, timeout: 60000 });
   let v = null;
@@ -238,15 +238,15 @@ add(check('libraries', null, async () => {
   if (other.length) console.log(`note the page's libraries: ${other.map(x => `${x.name} (${x.severity})`).join(', ')}`);
   return there.length === 0;
 }));
-// The fetcher writes only in Spårat's own folder on one.com (a pretend connection, no network; plan to beta step 1).
+// The fetcher writes only in Spårat's own bucket in R2 (a pretend bucket, no network; plan to beta step 1).
 add(check('upload-check', depsOf('tools/upload-check.mjs'), plain(['tools/upload-check.mjs'], { short: true }), { order: 17 }));
 // Taps from files (plan step 4): a saved day's timetable through the files' format and back, offline. A second.
 add(check('taps-check', null, plain(['tools/taps-check.mjs', '--format'], { short: true })));
 // The monitor's mail rules on made-up timelines (offline, under a second; in the check since 2026-11-22).
 // monitor-check also runs monitor/main.mjs itself for a few seconds (2026-11-23).
 add(check('monitor-check', depsOf('tools/monitor-check.mjs', 'monitor/main.mjs'), plain(['tools/monitor-check.mjs'], { short: true })));
-// The viewer count (2026-11-23): the page's sending, the fetcher's counting, count/i.php on the portable PHP (data/php).
-add(check('viewers-check', [...depsOf('tools/viewers-check.mjs'), 'count/i.php', '.env'], plain(['tools/viewers-check.mjs'], { short: true })));
+// The viewer count (2026-11-23): the page's sending, the fetcher's counting, the counter (count/worker.mjs on Node's SQLite; count/i.php on PHP until 2026-12-07).
+add(check('viewers-check', [...depsOf('tools/viewers-check.mjs'), '.env'], plain(['tools/viewers-check.mjs'], { short: true })));
 // My trains: direct trains and changes from two whole-day boards, on the saved day of 17 Nov (offline, ~10 s; 2026-11-22).
 // It also reads every code file under src/ (no look-behind anywhere: Safari 16.2-16.3 cannot read one), which the
 // imports don't show: named here, so a change in any of them runs it again (2026-12-05).
@@ -436,7 +436,7 @@ const formatJob = check('file formats', FORMAT_FILES, async () => {
 }, { wait: true });
 // The site's files too (the code running on the Linux PC; tap files only there): the site not answering is a note.
 add(check('site formats', null, async () => {
-  const fmt = await tool(['tools/format-check.mjs', '--files', 'https://sparat.rangner.com/data/']);
+  const fmt = await tool(['tools/format-check.mjs', '--files', 'https://data.xn--sprat-nra.app/']);
   console.log(fmt.status === 2 ? `note ${fmt.out}` : fmt.out);
   return fmt.status !== 1;
 }));
