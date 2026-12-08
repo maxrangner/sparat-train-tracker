@@ -1,9 +1,10 @@
 // The trains on the map: each train's reports, cleaned, and a small simulation per train that is what gets drawn.
 //
-// The map runs DELAY_MS behind real time. To glide without stopping, a train's next report must have arrived by
-// the time the drawing reaches the one before: its lateness plus the gap, which takes 22 s for 90 % of gaps and
-// 27 s for 95 % (measured 2026-11-11, tools/motion-check.mjs). So at "now - 25 s" the next report is usually there,
-// and real stops (stations, red signals) are known before the drawn train gets to them.
+// The map runs about DELAY_MS behind real time (each train on its own elastic clock, below). To glide without
+// stopping, a train's next report must have arrived by the time the drawing reaches the one before: its lateness plus
+// the gap, which takes 22 s for 90 % of gaps and 27 s for 95 % (measured 2026-11-11, tools/motion-check.mjs; one
+// margin of 25 s for all until 2026-12-08). So the next report is usually there, and real stops (stations, red
+// signals) are known before the drawn train gets to them.
 //
 // Each drawn train is a simulation that chases its target: where the reports say the train was at that moment.
 // Its speed changes gently; it catches up or slows down to close the gap, and never drives backwards. With no
@@ -14,15 +15,23 @@
 // coasting train follows the track ahead.
 import { polyAt } from './rail-net.js';
 
-export const DELAY_MS = 25 * 1000;
-// A train seen only at fixed places along the track (its last NO_GPS_RUN reports without a speed) is drawn NO_GPS_EXTRA_MS
-// further behind: the next place (a median 25 s on) has then usually come in, so the drawing knows where the train went
-// instead of guessing, waiting or fast-forwarding (Max, 2026-11-14, changing his "20-30 s behind" for these trains;
-// night of 2026-11-14, docs: night-1114/night.md: with the clock and speed-0 fixes, 90 % within 6.1 -> 5.6 s in the
-// rush hours, the night 11.0 -> 7.6 s). It slides there and back at NO_GPS_SLIDE (0.5 s per second).
+// The map's moment: DELAY_MS behind real time, a typical train's (the page's clock, Rewind's live edge, the connection
+// box's "~21 s" use it). Each train has its own clock beside it, tr.extra (the elastic clock, below).
+export const DELAY_MS = 21 * 1000;
+// The elastic clock (trial, 2026-12-08, Max: "closer to real time"; docs/reviews/2026-12-08-realtime/): each train is
+// drawn at its own moment, t - tr.extra, between MIN_BEHIND_MS and MAX_BEHIND_MS behind real time. Its buffer is how
+// many seconds of its own data lie ahead of that moment (its newest position's time - its moment). Moving, its clock
+// runs at 1 - CLOCK_SLOW while the buffer is under BUFFER_LOW_MS (it falls behind a little instead of running out of
+// data and stopping) and at 1 + CLOCK_FAST while it is over BUFFER_HIGH_MS (it comes closer); standing, at
+// 1 -/+ CLOCK_STAND (unseen). As game netcode and voice calls do with their playout buffers (a few per cent of speed
+// goes unnoticed). Measured on the 5 core recordings (morning rush): 27 -> 21.4 s behind on average, stops while
+// really moving 9.0 -> 8.9 a minute; trains seen only at fixed places 90 % within 40 -> 31.5 s (they had a fixed +15 s,
+// NO_GPS_EXTRA_MS, before). A new train starts at the map's moment.
+const MIN_BEHIND_MS = 10 * 1000, MAX_BEHIND_MS = 45 * 1000;
+const BUFFER_LOW_MS = 2000, BUFFER_HIGH_MS = 8000;
+const CLOCK_SLOW = 0.1, CLOCK_FAST = 0.05, CLOCK_STAND = 0.5;
+// A train seen only at fixed places along the track: its last NO_GPS_RUN reports without a speed.
 const NO_GPS_RUN = 3;
-const NO_GPS_EXTRA_MS = 15 * 1000;
-const NO_GPS_SLIDE = 0.5;
 const RESUME_MS = 2 * 60 * 1000;     // back from the background: how long a train waits for a newer report to be placed (resume)
 const MAX_AGE_MS = 15 * 60 * 1000;   // a report older than this is not shown; a train silent this long is removed
 const KEEP_MS = 3 * 60 * 1000;       // history kept per train
@@ -32,12 +41,14 @@ const STILL_M = 5;                   // a report this close to the last place is
 const COAST_DEFAULT_MS = 30 * 1000;  // with no new position, coast on at the last speed at most this long
 const AHEAD_M = 3000;                // the track ahead worked out for coasting (300 km/h for 30 s is 2.5 km)
 const STOP_BEFORE_M = 200;           // a coasting train waits this far before its next planned stop...
-// ...except a train seen only at fixed places (NO_GPS_RUN): it may drive up to the stop's measured stopping place
-// (src/routes.js stopSnap; public/stop-places.json) and wait there, where trains really stand. Its last fixed place is
+// ...except where the stop's measured stopping place is known (src/routes.js stopSnap; public/stop-places.json): it may
+// drive up to it and wait there, where trains really stand. A train seen only at fixed places has its last fixed place
 // a median 370 m before the platform, and 200 m before the station point is often not where the station is (Bohus:
 // the point is 1.3 km from the platform). Max, 2026-11-14 (point 5 B, docs: night-1114/plan-5b.md): "All rules are
-// removable if it results in a better experience". Trains with GPS keep the 200 m: their own reports show where they
-// stand. STOP_SIDE_M: how far beside the track ahead the stopping place may lie (another platform track) to count.
+// removable if it results in a better experience". Trains with GPS kept the 200 m until 2026-12-08: drawn closer to
+// real time, their next report is more often not in yet, and the 200 m wait became the commonest stop (at 15 s behind,
+// morning rush: 20.2 -> 15.9 stops a minute with the stopping place for all trains; driven through stops unchanged).
+// STOP_SIDE_M: how far beside the track ahead the stopping place may lie (another platform track) to count.
 const STOP_SIDE_M = 30;
 const DWELL_UP_S = 15;               // ...and, held at its stop short of that place, drives up when it gets there this soon
 // A long silence: no new position for this long (Max, 2026-11-12, changing three earlier rules; measured on 18
@@ -237,8 +248,8 @@ export function createTrains(options = {}) {
         const poly = hd === null || hd === undefined ? null
           : NET.ahead(last.snap, hd, AHEAD_M, toward?.snaps ?? toward?.snap ?? null, Math.min(PASSING_MAX_M, 1.5 * straight + 2000));
         const reached = poly?.towardAt !== undefined;
-        // Seen only at fixed places: wait at the stop's stopping place, when the track ahead runs by it.
-        const place = noGps && toward?.stop && toward.stopSnap && poly ? alongPoly(poly, toward.stopSnap, STOP_SIDE_M) : null;
+        // Wait at the stop's stopping place, when the track ahead runs by it (STOP_BEFORE_M).
+        const place = toward?.stop && toward.stopSnap && poly ? alongPoly(poly, toward.stopSnap, STOP_SIDE_M) : null;
         const stopAt = place !== null ? last.s + place
           : toward?.stop && reached ? last.s + Math.max(0, poly.towardAt - STOP_BEFORE_M) : Infinity;
         // towardS / eta: where that next location is along the path, and when it is expected there (for the pace).
@@ -298,7 +309,7 @@ export function createTrains(options = {}) {
   }
 
   // The hold of the stretch of train tr's path drawn at time t (see HOLD_MIN_S): worked out once, when the drawing
-  // first gets there (the passings of the stop are often in by then: such trains are drawn NO_GPS_EXTRA_MS behind).
+  // first gets there (the passings of the stop are often in by then: such trains are drawn further behind, their elastic clock).
   function holdFor(tr, t) {
     const h = tr.hist;
     if (!ROUTES || h.length < 2 || tr.nullRun < NO_GPS_RUN) return;
@@ -697,13 +708,20 @@ export function createTrains(options = {}) {
     // 0.1 s steps, up to 50 each, all in one frame (85 ms for 3 s away, measured 2026-11-15). A normal frame is
     // well under a second, so its steps stay 0.1 s or shorter.
     const dt = (t - from) / 1000, n = Math.max(1, Math.ceil(Math.min(dt, 1) / 0.1));
-    // A train seen only at fixed places is drawn further behind (NO_GPS_EXTRA_MS), sliding there and back.
-    const goal = tr.nullRun >= NO_GPS_RUN ? NO_GPS_EXTRA_MS : 0;
-    tr.extra = tr.extra === undefined || dt > 5 ? goal : tr.extra + Math.max(-1000 * NO_GPS_SLIDE * dt, Math.min(1000 * NO_GPS_SLIDE * dt, goal - tr.extra));
+    // The train's own clock (the elastic clock, DELAY_MS): its moment is t - tr.extra.
+    const was = tr.extra ?? 0;
+    if (dt > 0 && dt <= 5) {
+      const buffer = tr.hist[tr.hist.length - 1].time - (from - was), standing = !tr.sim || tr.sim.v < 0.5;
+      let ex = was;
+      if (buffer < BUFFER_LOW_MS) ex += 1000 * (standing ? CLOCK_STAND : CLOCK_SLOW) * dt;
+      else if (buffer > BUFFER_HIGH_MS) ex -= 1000 * (standing ? CLOCK_STAND : CLOCK_FAST) * dt;
+      tr.extra = Math.max(MIN_BEHIND_MS - DELAY, Math.min(MAX_BEHIND_MS - DELAY, ex));
+    } else tr.extra = was;
     const ex = tr.extra;
     if (!tr.sim || dt > 5) { step(tr, t - ex, dt); return; }
     if (dt === 0) return;
-    for (let i = 1; i <= n; i++) step(tr, from + (t - from) * i / n - ex, dt / n);
+    // (the moment slides from the frame's start to its end, so a changed clock is no step in time)
+    for (let i = 1; i <= n; i++) step(tr, from - was + (t - ex - from + was) * i / n, dt / n);
   }
 
   // Whether the way behind train tr doubles back toward its front, so its cars behind would be laid over its cars ahead
