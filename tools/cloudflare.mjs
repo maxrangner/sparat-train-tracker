@@ -5,6 +5,7 @@
 //   node tools/cloudflare.mjs pause|resume site|dev|dev-light --env ...   the "paused" page on or off for that part
 //   node tools/cloudflare.mjs guard open|test --env ...              open the doors the guard shut / make it shut them once
 //   node tools/cloudflare.mjs check   --env ...                      step 2's test (test files, removed afterwards)
+//   node tools/cloudflare.mjs www     --env ...                      only the www.spårat.app forward (apply does it too)
 // The settings file holds CF_API_TOKEN ("Spårat setup") and CF_GUARD_TOKEN ("Spårat guard"), put there by Max.
 // apply writes R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY into it: the S3 keys of the setup token
 // (Cloudflare's rule, developers.cloudflare.com/r2/api/tokens: the key id is the token's id, the secret the SHA-256
@@ -24,10 +25,10 @@ import { TABLES as COUNT_TABLES } from '../count/worker.mjs';
 
 const args = process.argv.slice(2);
 const arg = n => { const i = args.indexOf(n); return i < 0 ? null : args[i + 1]; };
-const USAGE = 'usage: node tools/cloudflare.mjs apply|state|check|pause <part>|resume <part>|guard open|test --env <settings file>';
+const USAGE = 'usage: node tools/cloudflare.mjs apply|www|state|check|pause <part>|resume <part>|guard open|test --env <settings file>';
 const mode = args[0];
 const envPath = arg('--env');
-if (!envPath || !['apply', 'state', 'check', 'pause', 'resume', 'guard'].includes(mode)) { console.log(USAGE); process.exit(2); }
+if (!envPath || !['apply', 'www', 'state', 'check', 'pause', 'resume', 'guard'].includes(mode)) { console.log(USAGE); process.exit(2); }
 
 export const ZONE = 'xn--sprat-nra.app';
 export const PAGE_HOST = ZONE, DATA_HOST = `data.${ZONE}`;
@@ -125,6 +126,13 @@ const rateRule = { ref: 'sparat-speed', description: 'Spårat: more than 300 req
   expression: `starts_with(${PATH}, "/")`,
   ratelimit: { characteristics: ['cf.colo.id', 'ip.src'], period: 10, requests_per_period: 300, mitigation_timeout: 10 } };
 
+// www.spårat.app forwards to spårat.app (Max, 2026-12-08: "www forwarding to without"): the path and the ?… kept, a
+// 301. It never reaches a bucket (no R2 read); its address is a proxied AAAA to 100:: (Cloudflare's "nothing behind").
+export const WWW_HOST = `www.${ZONE}`;
+export const wwwRule = { ref: 'sparat-www', description: 'Spårat: www.spårat.app → spårat.app (path and query kept)', action: 'redirect',
+  expression: `http.host eq "${WWW_HOST}"`, action_parameters: { from_value: { status_code: 301, preserve_query_string: true,
+    target_url: { expression: `concat("https://${ZONE}", http.request.uri.path)` } } } };
+
 const entry = phase => `/zones/${Z}/rulesets/phases/${phase}/entrypoint`;
 async function rulesOf(phase) { const r = await api('GET', entry(phase), undefined, { ok: [404] }); return r.status === 404 ? [] : r.result.rules ?? []; }
 const putRules = (phase, rules) => api('PUT', entry(phase), { rules });
@@ -207,6 +215,14 @@ async function putCount(db) {
 }
 
 // ---------- apply ----------
+async function putWww() {
+  const recs = (await api('GET', `/zones/${Z}/dns_records?name=${WWW_HOST}`)).result ?? [];
+  if (!recs.length) await api('POST', `/zones/${Z}/dns_records`, { type: 'AAAA', name: WWW_HOST, content: '100::', proxied: true, comment: 'Spårat: www forwards to spårat.app (redirect rule)' });
+  else if (!recs.every(r => r.proxied)) throw new Error(`${WWW_HOST} has an address that is not proxied: look in the dashboard`);
+  await putRules('http_request_dynamic_redirect', [wwwRule]);
+  say('www.spårat.app → spårat.app: forwarding (301, path and query kept)');
+}
+
 async function apply() {
   // The S3 keys of the setup token.
   const id = (await api('GET', '/user/tokens/verify')).result.id;
@@ -231,6 +247,7 @@ async function apply() {
   await putRules('http_request_transform', urlRules(paused)); say(`URL rules: index.html${paused.length ? `, paused: ${paused.join(', ')}` : ''}`);
   try { await putRules('http_response_headers_transform', headerRules(true)); say('header rules: safety/CORS on every answer, no-store on a 4xx'); }
   catch (e) { await putRules('http_response_headers_transform', headerRules(false)); say(`header rules without the 4xx one (refused: ${e.message})`); }
+  await putWww();
   await api('PATCH', `/zones/${Z}/settings/always_use_https`, { value: 'on' }); say('Always Use HTTPS: on');
   await api('PATCH', `/zones/${Z}/cache/tiered_cache_smart_topology_enable`, { value: 'on' }); say('Smart Tiered Cache: on');
   const tiered = (await api('GET', `/zones/${Z}/argo/tiered_caching`)).result;
@@ -396,6 +413,7 @@ async function r2Counts(tag) {
 }
 
 if (mode === 'apply') await apply();
+else if (mode === 'www') await putWww();
 else if (mode === 'state') await state();
 else if (mode === 'pause' || mode === 'resume') await setPause(args[1], mode === 'pause');
 else if (mode === 'guard') await guard(args[1]);
