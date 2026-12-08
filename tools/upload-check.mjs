@@ -557,7 +557,8 @@ for (const [what, c] of [['no account id', { ...cfg, R2_ACCOUNT_ID: '' }], ['an 
     const a = start(s, { stateDir: dir, now: () => clock });
     await wait(30);
     for (let i = 1; i <= 150; i++) a.up.add(`stats-${i}.json`, { kind: 'stats', gz: Buffer.from('s') });
-    await wait(200);
+    // (until all 150 are written, at most 10 s: a fixed 200 ms saw 100 of 150 on a busy PC, 2026-12-08)
+    for (let t = 0; t < 200 && a.up.stats().writesToday < 150; t++) await wait(50);
     await a.up.close();
     const b = start(s, { stateDir: dir, now: () => clock });
     const kept = b.up.stats().writesToday; await b.up.close();
