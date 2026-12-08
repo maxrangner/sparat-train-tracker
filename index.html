@@ -39,10 +39,11 @@
     #splash.gone { opacity: 0; pointer-events: none; }
     /* "Beta" (Max, 2026-12-08: "Add beta now"): tucked under the wordmark's right end, in after the drawing; put in by
        vite.config.js (beta) while the version is 0.x, so 1.0.0 drops it by itself. */
-    .splash-beta { justify-self: end; align-self: start; margin: -31px 2px 0 0; padding: 1px 7px; border: 1.5px solid currentColor; border-radius: 99px;
+    /* In the app icon's colours (Max: "the spårat purple, or same as icon"): the purple #5c64e6, white letters. */
+    .splash-beta { justify-self: end; align-self: start; margin: -31px 2px 0 0; padding: 2px 8px; border-radius: 99px; background: #5c64e6; color: #fff;
       font: 700 10.5px/14px var(--font); letter-spacing: .09em; text-transform: uppercase; opacity: 0; animation: beta-in .3s ease 1.05s forwards; }
-    @keyframes beta-in { to { opacity: .7; } }
-    @media (prefers-reduced-motion: reduce) { .splash-beta { animation: none; opacity: .7; } }
+    @keyframes beta-in { to { opacity: 1; } }
+    @media (prefers-reduced-motion: reduce) { .splash-beta { animation: none; opacity: 1; } }
     .splash-loading { font: 500 15px var(--font); opacity: .6; }
     .splash-noscript { text-align: center; line-height: 1.45; }
   </style>
