@@ -28,18 +28,32 @@ const KEEP_SEEN_MS = 3 * 3600 * 1000;
 const ASK_MS = 15000;         // a request's time limit
 const RETRY_MS = 30000;       // a file that failed is asked again after this, doubling each time up to RETRY_MAX_MS
 const RETRY_MAX_MS = 5 * 60000;
-const MISS_WAITS = [10000, 20000, 30000];   // nothing found: wait this long before looking again (then 30 s)
-const FAR_EVERY = 4;          // while nothing is found, every 4th look goes 24 names back (a clock far off)
+// Nothing found (the fetcher stopped, the line down, the write cap reached; 2026-12-08, the review of the move: on
+// Cloudflare every name asked that isn't there is a billed read, and an hour of a stopped fetcher made every open page
+// ask ~1,140 of them, so a few hundred pages tripped the cost guard): wait this long before looking again, then
+// LONG_WAIT_MS from the LONG_MISSES-th look on; each look asks only the names that have come since the last (at most 2).
+const MISS_WAITS = [10000, 20000, 30000, 60000];
+const LONG_MISSES = 10, LONG_WAIT_MS = 120000;
+// Never a file from this phone's clock yet (a clock far off): the far look, 24 names back and FAR_AHEAD ahead, then
+// the site's clock, at the first look and then every FAR_EVERY_MS (until 2026-12-08 every 4th look); the last file of a
+// stopped fetcher (findLast) as often.
+const FAR_EVERY_MS = 20 * 60000;
+// The status's error when the data's address gives no answer at all before any file came, while the phone is online
+// (2026-12-08, the review of the move: an ad blocker or a filtered network blocking data.spårat.app looked like Spårat
+// down, "Something went wrong: Failed to fetch"): src/live/status.js says what to do.
+export const DATA_BLOCKED = 'data blocked';
 // A slow clock (TODO 41, 2026-11-21): the names come from this phone's clock and an older file still exists, so a
 // clock 30 s slow found a 30-s-old file every time and never learnt better. When the newest name asked is there, the
-// next names are tried too (1, 2, 4, 8, 16 ahead, until one is missing): at the start and then once a minute (one
-// extra request a minute for a right clock: a missing name is a 404, never kept by one.com's cache, measured
-// 2026-11-21: `no-store`). While nothing is found, the far look also tries names ahead (a clock up to 2.5 minutes
-// slow; live files are kept a minute, so steps of 6 names can't jump over them).
-const AHEAD_EVERY_MS = 60000;
-// A stopped fetcher's last file (findLast): looked for at most every 5 minutes, back up to a day of history slots
-// (the probes: slots back from the newest finished one).
-const LAST_TRY_MS = 5 * 60000, LAST_PROBES = [0, 1, 2, 4, 8, 16, 32, 64, 95];
+// next names are tried too (1, 2, 4, 8, 16 ahead, until one is missing): once a minute while the site's clock (an
+// answer's Date header) says this phone is more than AHEAD_BEHIND_MS behind, else every AHEAD_SLOW_MS (until
+// 2026-12-08 once a minute for every clock: a name that can't be there yet, a billed read on Cloudflare, ~60 a
+// viewer-hour; a missing name is a 404, never kept by the cache, tools/cloudflare.mjs). While nothing is found, the
+// far look also tries names ahead (a clock up to 2.5 minutes slow; live files are kept a minute, so steps of 6 names
+// can't jump over them).
+const AHEAD_EVERY_MS = 60000, AHEAD_SLOW_MS = 10 * 60000, AHEAD_BEHIND_MS = 3000;
+// A stopped fetcher's last file (findLast): back up to a day of history slots (the probes: slots back from the newest
+// finished one).
+const LAST_PROBES = [0, 1, 2, 4, 8, 16, 32, 64, 95];
 const AHEAD_STEPS = [1, 2, 4, 8, 16];
 const FAR_AHEAD = [6, 12, 18, 24, 30];
 
@@ -65,15 +79,23 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
   let misses = 0;               // looks in a row that found no live file while none had come for 20 s
   let lead = 0;                 // slots past the clock's own where the newest live file was found (a slow clock), until
                                 // learnClock has moved the page's clock by as much
-  let aheadAt = 0;              // when to try the names ahead of the newest again (0: with the next look)
-  let lastTryAt = 0;            // when findLast last looked
+  let aheadAt = 0;              // when to try the names ahead of the newest again (0: with the next look) ...
+  let aheadSlowAt = Date.now() + AHEAD_SLOW_MS;   // ... and when, whatever the site's clock says
+  let farAt = 0;                // when the far look (and findLast) last looked (0: never)
+  let learnt = false;           // a file found by this phone's clock (not findLast's): the clock is known
+  let topAsked = -Infinity;     // the newest live name asked by the clock (not ahead of it): a look while nothing is
+                                // found asks only newer ones (the names ahead don't count: a page opened just before
+                                // the fetcher's first file then asked nothing for 2.5 minutes; the check before main)
+  const off = () => stopped || paused;   // (checked between requests: a page hidden mid-look asks nothing more)
 
   const status = (m, error = null) => {
     if (m === mode && error === lastError) return;
     mode = m; lastError = error;
     onStatus({ mode: m, error, since: lastFile?.t ?? null });
   };
-  const ask = name => fetch(base + name, { signal: AbortSignal.timeout(ASK_MS) });
+  // (network: no answer at all, fetch's TypeError; a time limit is a TimeoutError)
+  const ask = name => fetch(base + name, { signal: AbortSignal.timeout(ASK_MS) })
+    .catch((e) => { if (e instanceof TypeError) e.network = true; throw e; });
   const fail = name => {
     const f = failed.get(name) ?? { tries: 0, at: 0 };
     failed.set(name, { tries: f.tries + 1, at: Date.now() });
@@ -133,17 +155,18 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
     const p = there.indexOf(true);
     if (p < 0) return null;
     let gone = p ? LAST_PROBES[p - 1] : -1, back = LAST_PROBES[p];   // (gone: missing; back: there)
-    while (back - gone > 1) { const mid = (gone + back) >> 1; if (await has(historyName(done - mid))) back = mid; else gone = mid; }
+    while (back - gone > 1) { if (off()) return null; const mid = (gone + back) >> 1; if (await has(historyName(done - mid))) back = mid; else gone = mid; }
     const hs = done - back;
     const lo = Math.floor(((hs + 1) * HISTORY_MS - 60000) / LIVE_MS);
     const hi = Math.min(Math.floor(nowT / LIVE_MS), Math.floor((hs + 2) * HISTORY_MS / LIVE_MS));
     const probes = [];
     for (let s = hi; s >= lo; s -= 11) probes.push(s);
+    if (off()) return null;
     const got = await Promise.all(probes.map(s => has(`live-${s}.json`)));
     const i = got.indexOf(true);
     if (i < 0) return null;
     let at = probes[i], past = Math.min(at + 12, hi + 1);   // (at: there; past: taken as missing)
-    while (past - at > 1) { const mid = (at + past) >> 1; if (await has(`live-${mid}.json`)) at = mid; else past = mid; }
+    while (past - at > 1) { if (off()) return null; const mid = (at + past) >> 1; if (await has(`live-${mid}.json`)) at = mid; else past = mid; }
     try { return await live(at); } catch { return null; }
   }
 
@@ -158,6 +181,7 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
       // The clock now covers what the names ahead were making up for.
       if (s > skew) lead = Math.max(0, lead - Math.round((s - skew) / LIVE_MS));
       skew = s;
+      topAsked = -Infinity;   // (names by the old clock: a look while nothing is found would skip the right ones)
       setClock(Date.now() + skew);
     }
   }
@@ -235,7 +259,7 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
     if ((file.v ?? 1) > FORMAT) { status('outdated', `files in format ${file.v}, this page reads ${FORMAT}`); return false; }
     const gap = lastFile ? file.t - lastFile.t : Infinity;
     lastFile = { t: file.t, at: frozen ? -Infinity : Date.now() };
-    if (!frozen) learnClock(file.t);
+    if (!frozen) { learnClock(file.t); learnt = true; }
     // (a kind the file doesn't name keeps its last name: a restarted fetcher names only what it has sent itself, so for a
     // minute or two every open page lost cards, boards and the number search; the files are still on the site. The
     // review before version 1, 2026-12-04)
@@ -297,25 +321,36 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
       const at = Date.now() + skew;
       const slot = Math.floor((at - 1500) / LIVE_MS) + lead;
       let file = null, took = null;   // took: the slot of the file found
-      // The newest finished file; on a 404 one and two slots back. With nothing for a while (a clock far off, or a
-      // long break): up to two minutes back on the first look and every FAR_EVERY-th after, 3 names between.
+      // The newest finished file; on a 404 one and two slots back. With nothing for 20 s (lost): the newest two names,
+      // only those not asked before (MISS_WAITS above). The clock not known yet (a clock far off): up to two minutes
+      // back on the first look and every FAR_EVERY_MS after.
       const lost = !lastFile || Date.now() - lastFile.at > 20000;
-      const back = lost && misses % FAR_EVERY === 0 ? 24 : 3;
+      const far = lost && !learnt && Date.now() - farAt >= FAR_EVERY_MS;
+      if (far) farAt = Date.now();
+      const back = far ? 24 : lost ? 2 : 3;
       // (never back to the last file's own name or past it: from 20 s after it, each look asked every name back to it, up
       // to 24 a look every 5 s, 290 requests in 100 s instead of 20, from every open page at once; the review before
       // version 1, 2026-12-04)
-      for (let k = 0; k < back && !file && slot - k > lastSlot; k++) { file = await live(slot - k); if (file) took = slot - k; }
+      for (let k = 0; k < back && !file && slot - k > lastSlot && !off(); k++) {
+        if (lost && !far && slot - k <= topAsked) continue;
+        topAsked = Math.max(topAsked, slot - k);
+        file = await live(slot - k); if (file) took = slot - k;
+      }
       if (file && took < slot && lead) lead = Math.max(0, lead - (slot - took));   // the names ahead went too far
       // The names ahead (a slow clock, see AHEAD_STEPS).
-      if (file && took === slot && Date.now() >= aheadAt) {
+      const behind = siteClock && Date.now() - siteClock.at < 10000 && siteClock.d + 500 - siteClock.at - skew > AHEAD_BEHIND_MS;
+      if (file && took === slot && Date.now() >= aheadAt && (behind || Date.now() >= aheadSlowAt)) {
         for (const j of AHEAD_STEPS) {
+          if (off()) break;
           const f = await live(slot + j);
           if (!f) break;
           file = f; took = slot + j;
         }
         aheadAt = took === slot ? Date.now() + AHEAD_EVERY_MS : 0;   // found newer: on with the next look
-      } else if (!file && back > 3) {
+        if (took === slot) aheadSlowAt = Date.now() + AHEAD_SLOW_MS;
+      } else if (!file && far) {
         for (const j of FAR_AHEAD) {
+          if (off()) break;
           file = await live(slot + j);
           if (file) { took = slot + j; aheadAt = 0; break; }
         }
@@ -324,7 +359,7 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
         // roughly; the files then fine-tune it (learnClock). The fetcher and the site keep the right time.
         if (!file && siteClock && Date.now() - siteClock.at < 10000) {
           const s = siteClock.d + 500 - siteClock.at;
-          if (Math.abs(s - skew) > 60000) { skew = s; skewSamples.length = 0; lead = 0; setClock(Date.now() + skew); misses = 0; }
+          if (Math.abs(s - skew) > 60000) { skew = s; skewSamples.length = 0; lead = 0; setClock(Date.now() + skew); misses = 0; topAsked = -Infinity; }
         }
       }
       if (file && took > slot) lead += took - slot;
@@ -332,8 +367,7 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
       found = Boolean(file && (!lastFile || file.t > lastFile.t));
       if (found) { take(file); lastSlot = took; }
       // Never a live file, and none in the last two minutes: the fetcher has stopped. Its last one, frozen (findLast).
-      else if (!file && !lastFile && back > 3 && Date.now() - lastTryAt > LAST_TRY_MS) {
-        lastTryAt = Date.now();
+      else if (!file && !lastFile && far && !off()) {
         const last = await findLast();
         if (last && !lastFile) take(last, true);
       }
@@ -342,7 +376,8 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
       else if (!lastFile && Date.now() - startedAt > PAUSED_MS) status('paused', 'no live file found');
     } catch (e) {
       console.warn('files:', e.message);
-      if (!lastFile || Date.now() - lastFile.at > PAUSED_MS) status('paused', e.message);
+      const blocked = !lastFile && e.network === true && globalThis.navigator?.onLine !== false;
+      if (!lastFile || Date.now() - lastFile.at > PAUSED_MS) status('paused', blocked ? DATA_BLOCKED : e.message);
     } finally {
       busy = false;
       misses = found || !(!lastFile || Date.now() - lastFile.at > 20000) ? 0 : misses + 1;
@@ -356,7 +391,7 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
     if (stopped || paused) return;
     clearTimeout(timer);
     let wait;
-    if (misses) wait = MISS_WAITS[Math.min(misses, MISS_WAITS.length) - 1] * (0.85 + 0.3 * Math.random());
+    if (misses) wait = (misses >= LONG_MISSES ? LONG_WAIT_MS : MISS_WAITS[Math.min(misses, MISS_WAITS.length) - 1]) * (0.85 + 0.3 * Math.random());
     else {
       const at = Date.now() + skew;
       wait = (LIVE_MS - (at % LIVE_MS) + READ_AT_MS) % LIVE_MS || LIVE_MS;

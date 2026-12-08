@@ -14,6 +14,21 @@ import { liveFileProblem } from './rules.mjs';
 const LIVE_MS = 5000;
 const short = v => String(v).slice(0, 120).replace(/[<>&"'`]/g, '?');   // never page code, wherever it is shown
 
+// The page itself, as a visitor opens it (2026-12-08, the review of the move: only the data was watched, so a page gone
+// from the bucket, a broken URL rule or the page left paused said nothing). 200 with the map in it (id="map"), or why
+// not. -> { status: 200 | another HTTP status | 'error', bad (only with 200: 'paused', the paused page; 'not the map
+// page', something else), why (only with 'error') }
+export async function readPage(pageUrl) {
+  try {
+    const res = await fetch(pageUrl, { signal: AbortSignal.timeout(10000), redirect: 'error' });
+    if (res.status !== 200) { try { res.body?.cancel().catch(() => {}); } catch { /* nothing to let go */ } return { status: res.status }; }
+    const text = (await res.text()).slice(0, 500000);
+    if (/Spårat är pausat|Spårat is paused/.test(text)) return { status: 200, bad: 'paused' };
+    if (!/id="map"/.test(text)) return { status: 200, bad: 'not the map page' };
+    return { status: 200 };
+  } catch (e) { return { status: 'error', why: short(e.cause?.code ?? e.message ?? 'no answer') }; }
+}
+
 export async function readNewest(dataUrl, now = Date.now()) {
   let status = 404, clockOff = null;
   // The Linux PC's clock against the site's: the files are named by this clock, and every viewer's page sets its own by

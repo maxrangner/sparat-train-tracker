@@ -26,6 +26,16 @@
 // - A write cap (cost guard 4, Max 2026-12-07: no surprise bills): past WRITE_CAP writes in a Swedish day nothing
 //   more is written that day (deletes go on: they are free), told in the status (writeCap: since when) and mailed by
 //   the monitor. Normal is about 34,000 a day.
+// Kept over a restart (2026-12-08, the review of the move, Max: all picked), in stateDir (--state-dir, /var/lib/sparat):
+// - writes-today.json: the day's count of writes ({ day, writes }), saved every 100 writes and at the cap, read at the
+//   start: a restart (or a crash loop) no longer gets a fresh cap for the same day;
+// - unsent/<name>: each day's history file until it is in the bucket (they are Rewind's only copy of their quarter):
+//   a restart while R2 was out, or past the cap, no longer loses them; at the start they are sent first thing, those
+//   past their keep time deleted.
+// Fairness (the same review): while R2 is slow (a write taking longer than the 5 s between live files) a live file
+// was always waiting and went first, so nothing else was ever sent: after each live file one other file goes.
+import { readFileSync, writeFileSync, renameSync, mkdirSync, readdirSync, unlinkSync } from 'node:fs';
+import { join } from 'node:path';
 import { HISTORY_MS, historyUntil } from '../src/live-file.js';
 import { swedishDay, midnightOf, addDays } from '../src/clock.js';
 import { createR2, r2Settings, DATA_BUCKET } from './r2.mjs';
@@ -44,8 +54,17 @@ const REFUSED_WAIT = 10 * 60000;
 const REFUSED_MIN = 5, REFUSED_AFTER_MS = 60000, REFUSED_TRY_MS = 60000;
 export const WRITE_CAP = 60000;
 export const MARK = '.sparat-data';
-export const NAME = /^(live|passings|passings-add|planned|planned-add|disruptions|stats|arrivals|arrivals-add|stations|card-\d\d|board-\d\d|day-\d\d|taps-add|taps-index|messages|history|daysum)-\d+\.json$/;
+// The kinds of file the fetcher makes (the name's start; \d\d: a group's two digits). Also the data address's rule at
+// Cloudflare (tools/cloudflare.mjs DATA_PREFIXES): only these names reach the bucket.
+export const KINDS = ['live', 'passings', 'passings-add', 'planned', 'planned-add', 'disruptions', 'stats', 'arrivals', 'arrivals-add',
+  'stations', 'card-\\d\\d', 'board-\\d\\d', 'day-\\d\\d', 'taps-add', 'taps-index', 'messages', 'history', 'daysum'];
+export const NAME = new RegExp(`^(${KINDS.join('|')})-\\d+\\.json$`);
 export const DATA_HEADERS = { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip', 'Cache-Control': 'public, max-age=300' };
+// The day's history files are made once and never change (fetcher/history.mjs: one per 15 minutes, put when it ends),
+// and Rewind reads a day of them: kept a day, by browsers and Cloudflare, not asked again every 5 minutes (2026-12-08,
+// the review of the move).
+export const HISTORY_HEADERS = { ...DATA_HEADERS, 'Cache-Control': 'public, max-age=86400, immutable' };
+export const headersFor = name => (name.startsWith('history-') ? HISTORY_HEADERS : DATA_HEADERS);
 // Every request has a time limit (2026-11-24, TODO 69: one write one.com never answered held the uploads 90 minutes).
 // Past it the line counts as broken: R2 is looked at again, the file waits.
 export const CALL_MS = 30000;
@@ -102,7 +121,7 @@ export function uploadStuck(st, { now, since, lastRecordAt }) {
 }
 
 export function createUploader(cfg, log, { keep = () => false, fetch = globalThis.fetch, tryAgainMs = TRY_AGAIN_MS, callMs = CALL_MS,
-  refusedAfterMs = REFUSED_AFTER_MS, refusedTryMs = REFUSED_TRY_MS, writeCap = WRITE_CAP, now = () => Date.now() } = {}) {
+  refusedAfterMs = REFUSED_AFTER_MS, refusedTryMs = REFUSED_TRY_MS, writeCap = WRITE_CAP, now = () => Date.now(), stateDir = null } = {}) {
   r2Settings(cfg, '--upload');
   const r2 = createR2(cfg, DATA_BUCKET, { fetch, callMs });
   const queue = [];         // [{ op: 'put' | 'rm', name, f }]
@@ -110,6 +129,36 @@ export function createUploader(cfg, log, { keep = () => false, fetch = globalThi
     bytes: 0, lastError: null, lastErrorAt: null, refused: null, loginRefused: false, skipped: 0, forgotten: 0,
     writesRefused: null, writesRefusedSince: null, writeRefusedAt: null, writesToday: 0, writeCap: null };
   let writeDay = swedishDay(now()), capTimer = null;
+
+  // The day's writes from before a restart (the top of this file).
+  const capFile = stateDir ? join(stateDir, 'writes-today.json') : null;
+  let capSaved = 0, capError = null;
+  if (capFile) {
+    try {
+      const k = JSON.parse(readFileSync(capFile, 'utf8'));
+      if (k?.day === writeDay && Number.isInteger(k.writes) && k.writes > 0) { stats.writesToday = capSaved = k.writes; log(`upload: ${k.writes} writes today before this start (${capFile})`); }
+    } catch (e) { if (e.code !== 'ENOENT') log(`upload: ${capFile} not read (${e.message}); counting today's writes from 0`); }
+  }
+  function saveCap(force = false) {
+    if (!capFile || (!force && stats.writesToday - capSaved < 100)) return;
+    try {
+      writeFileSync(`${capFile}.tmp`, JSON.stringify({ day: writeDay, writes: stats.writesToday }));
+      renameSync(`${capFile}.tmp`, capFile);
+      capSaved = stats.writesToday; capError = null;
+    } catch (e) { if (capError !== e.message) log(`upload: today's writes not kept on disk (${e.message})`); capError = e.message; }
+  }
+  // The day's history files until they are in the bucket.
+  const unsentDir = stateDir ? join(stateDir, 'unsent') : null;
+  const isHistory = name => name.startsWith('history-');
+  function keepUnsent(name, gz) {
+    if (!unsentDir || !isHistory(name)) return;
+    try { mkdirSync(unsentDir, { recursive: true }); writeFileSync(join(unsentDir, name), gz); }
+    catch (e) { log(`upload: ${name} not kept on disk until sent (${e.message})`); }
+  }
+  function dropUnsent(name) {
+    if (!unsentDir || !isHistory(name)) return;
+    try { unlinkSync(join(unsentDir, name)); } catch { /* not there */ }
+  }
   // Writes R2 refused in a row with none through between, and since when; refusedOne: the first file of that row,
   // refusedSeveral: files of two names or more are in it; holdUntil: while write after write is refused, when the
   // next file is tried (work() does nothing before it).
@@ -181,9 +230,10 @@ export function createUploader(cfg, log, { keep = () => false, fetch = globalThi
     session = null; stats.connected = false;
     if (e?.kind === 'bucket') return refuse(`the bucket ${DATA_BUCKET} is not there (${e.message})`);
     // Refused keys are looked at every 10 minutes, not every 30 s, and said plainly.
-    const login = e?.kind === 'keys';
+    // (a clock far off is refused as keys are: said as what it is; 2026-12-08, the review of the move)
+    const login = e?.kind === 'keys' || e?.kind === 'clock';
     const wait = login ? REFUSED_WAIT : WAITS[Math.min(tries, WAITS.length - 1)];
-    stats.lastError = login ? `R2 refused the keys (R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY wrong, revoked, or without write right on ${DATA_BUCKET}): ${e.message}` : String(e?.message ?? e);
+    stats.lastError = e?.kind === 'keys' ? `R2 refused the keys (R2_ACCESS_KEY_ID / R2_SECRET_ACCESS_KEY wrong, revoked, or without write right on ${DATA_BUCKET}): ${e.message}` : String(e?.message ?? e);
     stats.lastErrorAt = Date.now(); stats.loginRefused = login;
     if (login || tries === 0 || tries % 10 === 0) log(`upload: ${stats.lastError}; looking again in ${wait / 1000} s`);
     tries++; stats.reconnects++;
@@ -195,12 +245,13 @@ export function createUploader(cfg, log, { keep = () => false, fetch = globalThi
   function capped() {
     const day = swedishDay(now());
     if (day !== writeDay) {
-      writeDay = day; stats.writesToday = 0;
+      writeDay = day; stats.writesToday = 0; saveCap(true);
       if (stats.writeCap) { log(`upload: a new day: writing again (the cap of ${writeCap} was reached at ${new Date(stats.writeCap).toLocaleTimeString('sv-SE')})`); stats.writeCap = null; }
     }
     if (stats.writesToday < writeCap) return false;
     if (!stats.writeCap) {
       stats.writeCap = now();
+      saveCap(true);
       log(`upload: WRITE CAP: ${writeCap} writes today (normal is about 36,600): nothing more is written until midnight. Deletes go on.`);
     }
     if (!capTimer && !closing) {
@@ -218,6 +269,7 @@ export function createUploader(cfg, log, { keep = () => false, fetch = globalThi
     if (Date.now() < holdUntil) return;   // write after write refused: the next try has its own timer (hold() above)
     busyOn = s;
     const mine = () => session === s;
+    let afterLive = false;   // the last file sent was a live file (fairness, the top of this file)
     while (queue.length && mine()) {
       // Every write refused: only the newest live file is tried; the waiting list is left as it is, as while offline.
       const trying = stats.writesRefusedSince !== null;
@@ -225,6 +277,11 @@ export function createUploader(cfg, log, { keep = () => false, fetch = globalThi
         const { jobs, skipped } = order(queue);
         queue.splice(0, queue.length, ...jobs);
         if (skipped) { stats.skipped += skipped; if (skipped >= 10) log(`upload: ${skipped} waiting files out of date, not sent`); }
+      }
+      const isLive = q => q.op === 'put' && q.f.kind === 'live';
+      if (afterLive && !trying && isLive(queue[0])) {
+        const i = queue.findIndex(q => !isLive(q));
+        if (i > 0) queue.unshift(queue.splice(i, 1)[0]);
       }
       let job = queue[0];
       if (trying) {
@@ -246,9 +303,11 @@ export function createUploader(cfg, log, { keep = () => false, fetch = globalThi
       sending = job;
       try {
         if (job.op === 'put') {
-          await r2.put(job.name, job.f.gz, DATA_HEADERS);   // packed: R2 hands it out as it is, saying gzip
+          await r2.put(job.name, job.f.gz, headersFor(job.name));   // packed: R2 hands it out as it is, saying gzip
           if (!mine()) break;                                // the session changed meanwhile: the job waits for the new loop
           stats.ok++; stats.writesToday++; stats.lastOkAt = Date.now(); stats.lastMs = Date.now() - t; stats.bytes += job.f.gz.length;
+          saveCap();
+          dropUnsent(job.name);
           arrived(job.f.kind, job.name);
           if (stats.writesRefusedSince !== null) log(`upload: R2 takes writes again (refused since ${new Date(stats.writesRefusedSince).toLocaleTimeString('sv-SE')}); sending what waits`);
           refusedRun = 0; refusedFrom = null; refusedOne = null; refusedSeveral = false; holdUntil = 0; stats.writesRefused = null; stats.writesRefusedSince = null;
@@ -259,6 +318,7 @@ export function createUploader(cfg, log, { keep = () => false, fetch = globalThi
           left(job.name);
         }
         done(job);
+        afterLive = job.op === 'put' && job.f.kind === 'live';
       } catch (e) {
         stats.failed++; stats.lastError = e.message; stats.lastErrorAt = Date.now();
         if (!mine()) break;                // a break meanwhile: the job waits for the next session
@@ -290,7 +350,7 @@ export function createUploader(cfg, log, { keep = () => false, fetch = globalThi
         if (job.op === 'put' && job.tries <= TRIES && !closing) {
           log(`upload: put ${job.name}: ${e.message}; trying again in ${tryAgainMs / 1000} s`);
           again.set(job.name, setTimeout(() => { again.delete(job.name); queue.push(job); work(); }, tryAgainMs));
-        } else log(`upload: ${job.op} ${job.name}: ${e.message}${job.op === 'put' ? `; given up after ${TRIES} tries` : ''}`);
+        } else { log(`upload: ${job.op} ${job.name}: ${e.message}${job.op === 'put' ? `; given up after ${TRIES} tries` : ''}`); dropUnsent(job.name); }
       } finally { if (sending === job) sending = null; }
     }
     if (busyOn === s) busyOn = null;
@@ -349,14 +409,28 @@ export function createUploader(cfg, log, { keep = () => false, fetch = globalThi
     return false;
   };
 
+  // The day's history files not sent before a restart: first in the waiting list (the top of this file).
+  if (unsentDir) {
+    let back = 0, old = 0;
+    try {
+      for (const name of readdirSync(unsentDir)) {
+        if (!NAME.test(name) || !isHistory(name)) continue;
+        if (Date.now() > historyUntil(madeOf(name) * HISTORY_MS)) { dropUnsent(name); old++; continue; }
+        queue.push({ op: 'put', name, f: { kind: 'history', gz: readFileSync(join(unsentDir, name)) } }); back++;
+      }
+    } catch (e) { if (e.code !== 'ENOENT') log(`upload: ${unsentDir} not read (${e.message})`); }
+    if (back || old) log(`upload: ${back} history file(s) not sent before this start go now${old ? `; ${old} past their keep time deleted` : ''}`);
+  }
+
   check();
   return {
-    add(name, f) { if (ours('write', name)) { queue.push({ op: 'put', name, f }); work(); } },
+    add(name, f) { if (ours('write', name)) { queue.push({ op: 'put', name, f }); keepUnsent(name, f.gz); work(); } },
     // Let go of by the shelf: a file still waiting to be sent (or to be tried again) is forgotten, nothing to delete;
     // one being sent right now, or already sent, is deleted.
     remove(name) {
       if (!ours('delete', name)) return;
       left(name);   // no longer named (its delete may still wait)
+      dropUnsent(name);
       const i = queue.findIndex(q => q.op === 'put' && q.name === name);
       if (i >= 0 && queue[i] !== sending) { queue.splice(i, 1); stats.forgotten++; return; }
       if (again.has(name)) { clearTimeout(again.get(name)); again.delete(name); stats.forgotten++; return; }
@@ -371,6 +445,7 @@ export function createUploader(cfg, log, { keep = () => false, fetch = globalThi
     breakFor(ms) { blockedUntil = Date.now() + ms; if (session) broken(Object.assign(new Error('test break'), { kind: 'line' })); },
     close() {
       closing = true;
+      saveCap(true);
       clearInterval(sweepTimer); clearTimeout(retryTimer); clearTimeout(firstSweep); clearTimeout(sweepAgain); clearTimeout(holdTimer); clearTimeout(capTimer);
       for (const t of again.values()) clearTimeout(t);
       session = null;

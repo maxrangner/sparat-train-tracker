@@ -34,7 +34,10 @@ export async function handle(request, env, now = Date.now()) {
   if (url.pathname === '/i') {
     if (method === 'OPTIONS') return answer(204);
     if (method !== 'POST') return answer(405);
-    if (Number(request.headers.get('content-length') ?? 0) > 200) return answer(400);
+    // (a message without its size is refused too: the whole of it was read before being cut to 200 characters; 2026-12-08,
+    // the review of the move. Cloudflare's rule lets only 14 bytes through: tools/cloudflare.mjs junkExpressions)
+    const size = request.headers.get('content-length');
+    if (size === null || !(Number(size) <= 200)) return answer(400);
     const m = /^([a-z0-9]{12}) ([as])$/.exec((await request.text()).slice(0, 200).trim());
     if (!m) return answer(400);
     const day = swedishDay(now);
@@ -70,8 +73,14 @@ export async function handle(request, env, now = Date.now()) {
   }
   if (url.pathname === '/guard') {
     if (method !== 'GET') return answer(405);
-    const g = await env.DB.prepare('SELECT state, writes_high, why, at FROM guard WHERE id = 1').first();
-    return answer(200, JSON.stringify(g ? { state: g.state, writesHigh: g.writes_high === 1, why: g.why ?? '', at: g.at } : { state: 'unknown' }),
+    // (since 2026-12-08, the review of the move: okAt, when the guard last read both counts, and the kind of its last
+    // run's error, so the monitor can tell a guard that is blind; the error's own text stays in D1: this is public.
+    // writesMonth: writes this month past the limit, apart from the hour's writesHigh; writesWhy apart from why)
+    let g;
+    try { g = await env.DB.prepare('SELECT * FROM guard WHERE id = 1').first(); } catch { return answer(503); }
+    const kinds = g?.error ? [...new Set(String(g.error).split('; ').map(e => e.split(':')[0]).filter(k => ['state', 'counts', 'doors', 'page'].includes(k)))] : [];
+    return answer(200, JSON.stringify(g ? { state: g.state, writesHigh: g.writes_high === 1, writesMonth: g.writes_month === 1, why: g.why ?? '',
+      writesWhy: g.writes_why ?? '', at: g.at, okAt: g.ok_at ?? null, error: g.error ? kinds.join(', ') || 'other' : null } : { state: 'unknown' }),
       { 'Content-Type': 'application/json' });
   }
   return answer(404);

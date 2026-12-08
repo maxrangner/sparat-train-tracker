@@ -17,7 +17,13 @@ import { summaryHtml } from './summary-mail.mjs';
 //          bad (only with 200: why what came is not the live file, liveFileProblem below) }
 //   offline (the monitor couldn't reach the internet: its read of the site's data failed with no answer at all)
 //   writeCap (the fetcher reached its daily write cap: since when, fetcher/upload.mjs; null: not)
-//   guard: { state: 'open' | 'shut', writesHigh, why, at } (the cost guard, read from MONITOR_GUARD_URL; null: not set or not read)
+//   guard: { state: 'open' | 'shut', writesHigh, writesMonth, why, writesWhy, at, okAt, error } (the cost guard, read from
+//          MONITOR_GUARD_URL; okAt: when it last read R2's counts; error: its last run's error's kind) or { failed: true }
+//          (not read: no answer, not its form; since 2026-12-08) or null (not set, or the internet out)
+//   page: { status: 200 | another | 'error' | 'off', bad: 'paused' | 'not the map page' } (the page itself, spårat.app;
+//          since 2026-12-08)
+//   countError, countAgo (the viewer count: the fetcher's last read's error, s since it last read well, null: never;
+//          since 2026-12-08)
 //   sizes { kind: gzip bytes }, memMB, cpuPct
 // The home internet counts as out only when both ways out fail: the monitor gets no answer at all from the site AND the
 // running fetcher can't reach Trafikverket either (failed questions, or its streams not live: a dead stream is noticed
@@ -64,7 +70,18 @@ export const LIMITS = {
   settleRows: 3,           // after an internet loss, the network rules wait 3 minutes (streams come back after ~1)
   clearRows: 10,           // "too many requests" counts as over after 10 quiet minutes
   clockS: 30, clockRows: 3, // the Linux PC's clock more than 30 s off the site's, 3 minutes running (over: within 10 s)
+  guardRows: 15,           // the cost guard not read, or saying its last run failed, 15 minutes running (3 of its runs)
+  guardStaleMs: 20 * 60000, // ... or its counts last read more than 20 minutes ago (4 runs)
+  countS: 3600,            // the viewer count not read for an hour
 };
+// The cost guard blind (2026-12-08, the review of the move: a guard whose every run failed looked healthy): this minute
+// not read, or its last run failed, or it has never read R2's counts; or its counts are older than guardStaleMs.
+const guardBlindNow = x => Boolean(x.guard?.failed || x.guard?.error || x.guard?.okAt === null);
+const guardStale = x => typeof x.guard?.okAt === 'number' && x.t - x.guard.okAt > LIMITS.guardStaleMs;
+// The page itself not there as the map (2026-12-08): not answering 200 with the map; not while the guard has shut the
+// doors and the page shows "paused" (the guard's own mail says it).
+const pageDown = x => Boolean(x.page) && x.page.status !== 'off' && !(x.page.status === 200 && !x.page.bad)
+  && !(x.page.bad === 'paused' && x.guard?.state === 'shut');
 
 const hm = t => new Date(t).toLocaleTimeString('sv-SE', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Stockholm' });
 const span = (a, b) => `${hm(a)}–${hm(b)}`;
@@ -83,7 +100,8 @@ const PROBLEMS = {
   'fetcher-down': { net: false,
     on: (r, h) => h.slice(-LIMITS.downRows).length === LIMITS.downRows && h.slice(-LIMITS.downRows).every(x => !x.up),
     off: r => r.up,
-    subject: 'the fetcher is not running', ok: 'the fetcher runs', look: LOOK.fetcher },
+    subject: 'the fetcher is not running', ok: 'the fetcher runs',
+    look: LOOK.fetcher + '. If it says "start request repeated too quickly" (it crashed at 5 starts in 10 minutes and Linux stopped trying): tell Claude with the journal\'s last lines; once fixed, sudo systemctl reset-failed sparat-fetcher, then sudo systemctl start sparat-fetcher' },
   'crash-loop': { net: false,
     on: (r, h) => h.slice(-LIMITS.crashRows).reduce((n, x) => n + x.restarts, 0) >= LIMITS.crashes,
     off: (r, h) => h.slice(-LIMITS.crashRows).every(x => !x.restarts),
@@ -119,7 +137,9 @@ const PROBLEMS = {
     look: 'Nothing more reaches the site until midnight: viewers see "live data paused". Something wrote far more than normal: tell Claude, with this mail. ' + LOOK.fetcher },
   // The cost guard (guard/worker.mjs, cost guard 1; the row's guard, read from its address once a minute): it shut the
   // site's doors (too many reads: Cloudflare blocks every request to the page and the data), or it marks "writes high".
-  'guard-shut': { net: true,
+  // (mailed at once even within 30 minutes of the last such mail: a shutting again soon after an opening, at night, waited
+  // up to 30 minutes; 2026-12-08)
+  'guard-shut': { net: true, quietMs: 0,
     on: r => r.guard?.state === 'shut',
     off: r => r.guard?.state === 'open',
     subject: 'the cost guard shut the site', ok: 'the site is open again',
@@ -129,6 +149,32 @@ const PROBLEMS = {
     off: r => r.guard?.writesHigh === false,
     subject: 'many writes to R2 (the cost guard marks it)', ok: 'writes to R2 are normal again',
     look: 'Nothing is shut (writes come with a key: blocking the addresses would not stop them). Tell Claude, with this mail. ' + LOOK.fetcher },
+  // This month's writes past the guard's month limit, 900,000, below R2's free million (2026-12-08, the review of the move:
+  // the limit was 1.5 million, and nothing told that the free part was passed).
+  'writes-month': { net: true,
+    on: r => r.guard?.writesMonth === true,
+    off: r => r.guard?.writesMonth === false,
+    subject: 'writes to R2 this month are past 900,000', ok: 'writes to R2 this month are under the limit again',
+    look: 'Nothing is shut. R2 writes are free up to a million a month, then 4.50 USD a million (normal running is about a million a month; a map upload adds more). Tell Claude, with this mail.' },
+  // The cost guard blind (guardBlindNow above): it can't shut the site when it should.
+  'guard-blind': { net: true,
+    on: (r, h) => guardStale(r) || (h.slice(-LIMITS.guardRows).length === LIMITS.guardRows && h.slice(-LIMITS.guardRows).every(guardBlindNow)),
+    off: r => Boolean(r.guard) && !r.guard.failed && !r.guard.error && typeof r.guard.okAt === 'number' && r.t - r.guard.okAt < 10 * 60000,
+    subject: 'the cost guard is not working', ok: 'the cost guard works again',
+    look: 'Nothing to do on the Linux PC. Tell Claude, with this mail; on the Windows PC: node tools/cloudflare.mjs state shows its last error. Until it works, nothing shuts the site if reads run away.' },
+  // The page itself (pageDown above), 3 minutes running.
+  'page-down': { net: true,
+    on: (r, h) => h.slice(-LIMITS.siteRows).length === LIMITS.siteRows && h.slice(-LIMITS.siteRows).every(pageDown),
+    off: r => r.page?.status === 200 && !r.page.bad,
+    subject: 'the page (spårat.app) does not open', ok: 'the page opens',
+    look: 'Open https://spårat.app in a browser. If you paused it (tools/deploy.mjs pause), this is expected until it is resumed. Otherwise tell Claude, with this mail.' },
+  // The viewer count not read for an hour (2026-12-08: a wrong key, the count down: no mail, and the morning mail showed
+  // the last counts as if new).
+  'count-unreadable': { net: true,
+    on: r => r.up && Boolean(r.countError) && (r.countAgo === null ? r.upFor >= LIMITS.countS : r.countAgo >= LIMITS.countS),
+    off: r => r.up && !r.countError,
+    subject: 'the viewer count cannot be read', ok: 'the viewer count is read again',
+    look: 'The map itself is not affected. Tell Claude, with this mail (the reason is above).' },
   'site-refused': { net: true,
     on: r => r.one.status === 429,
     off: (r, h) => h.slice(-LIMITS.clearRows).every(x => x.one.status !== 429),
@@ -221,14 +267,14 @@ export function createRules({ summaryAt = '07:00', context = () => ({}) } = {}) 
       if (p.net && !judgeNet) continue;
       const o = open.get(key);
       if (!o && p.on(row, history)) {
-        const quiet = lastMail.has(key) && row.t - lastMail.get(key) < LIMITS.quietMs;
+        const quiet = lastMail.has(key) && row.t - lastMail.get(key) < (p.quietMs ?? LIMITS.quietMs);
         open.set(key, { since: row.t, mailed: !quiet });
         if (!quiet) problemMail(key, p, row, row.t);
       } else if (o && p.off(row, history)) {
         open.delete(key);
         if (o.mailed) mail({ key, kind: 'ok', subject: `OK again: ${p.ok}`,
           text: `Over: ${p.subject} (${span(o.since, row.t)}, ${mins(row.t - o.since)} min).` });
-      } else if (o && !o.mailed && row.t - lastMail.get(key) >= LIMITS.quietMs) {
+      } else if (o && !o.mailed && row.t - lastMail.get(key) >= (p.quietMs ?? LIMITS.quietMs)) {
         // Came back within the quiet time and still on when it ends: mailed now (until 2026-11-22 never, however long
         // it lasted: the code review of 2026-11-21, finding 1).
         o.mailed = true;
@@ -305,7 +351,15 @@ function detail(key, r) {
     case 'site-refused': return 'The site refused the monitor\'s read of the newest file ("too many requests").';
     case 'write-cap': return `The fetcher has written its cap of writes for today (since ${hm(r.writeCap)}); nothing more is written until midnight (deletes go on). Normal is about 38,000 a day.`;
     case 'guard-shut': return `The cost guard shut the site's doors${r.guard?.why ? `: ${r.guard.why}` : ''}. Every request to the page and the data is blocked by Cloudflare before it reaches R2.`;
-    case 'writes-high': return `The cost guard counts many writes to R2${r.guard?.why ? `: ${r.guard.why}` : ''}.`;
+    case 'writes-high': return `The cost guard counts many writes to R2${r.guard?.writesWhy || r.guard?.why ? `: ${r.guard.writesWhy || r.guard.why}` : ''}.`;
+    case 'writes-month': return `The cost guard counts many writes to R2 this month${r.guard?.writesWhy ? `: ${r.guard.writesWhy}` : ''}.`;
+    case 'guard-blind': return r.guard?.failed ? 'The cost guard\'s state (count.spårat.app/guard) could not be read for 15 minutes.'
+      : r.guard?.error === 'page' ? 'The cost guard shut the doors, but could not switch on the paused page: visitors see Cloudflare\'s "blocked" page. Its key may lack the right to change URL rules (Transform Rules Edit).'
+      : r.guard?.error ? `The cost guard's runs fail (${r.guard.error}: ${({ counts: 'it cannot read R2\'s counts', doors: 'it cannot switch the block rule', state: 'it cannot read its own state' })[r.guard.error.split('-')[0]] ?? 'see tools/cloudflare.mjs state'}).`
+      : `The cost guard last read R2's counts ${r.guard?.okAt ? `at ${hm(r.guard.okAt)}` : 'never'}.`;
+    case 'page-down': return r.page?.status === 200 ? `The page answers, but ${r.page.bad === 'paused' ? 'shows "paused"' : 'not with the map'}, for ${LIMITS.siteRows} minutes running.`
+      : `The page ${r.page?.status === 'error' ? 'gives no answer at all' : `answers with an error (status ${r.page?.status})`}, for ${LIMITS.siteRows} minutes running, while the home internet works.`;
+    case 'count-unreadable': return `The fetcher has not read the viewer count ${r.countAgo === null ? 'since it started' : `for ${Math.round(r.countAgo / 60)} min`}: ${r.countError}`;
     case 'site-down': return `${r.one.status === 'error' ? 'The monitor\'s read of the newest file on the site got no answer at all (status: none)'
       : `The site answered the monitor's read of the newest file with an error (status ${r.one.status})`} for ${LIMITS.siteRows} minutes running, while the home internet works. Viewers see "live data paused" or no page at all.`;
     case 'site-unreadable': return `The site answered the monitor's read of the newest file with "found" (status 200), but what came is not the map's data (${r.one.bad}), for ${LIMITS.siteRows} minutes running. Viewers' pages most likely cannot read it either.`;
@@ -378,7 +432,9 @@ export function viewersLine(v, end) {
   // "at least": the fetcher stopped counting new ids at its limit for a day, or the count's day was full
   // (fetcher/viewers.mjs atLeast; 2026-12-05, v1 review r7-6: such a day read low without a word).
   const n = x => `${x.atLeast ? 'at least ' : ''}${x.people}`;
-  return `Viewers: ${y ? `${y.day} ${n(y)} people (app ${y.app}, site ${y.site}), most at once ${y.peak}${y.peakAt ? ` at ${hm(y.peakAt)}` : ''}` : 'none counted yesterday'}${t ? `; today so far ${n(t)}` : ''}.`;
+  // (the count not read now: the numbers are as of its last good read; 2026-12-08, the review of the move)
+  const stale = v.error ? ` (not read since ${v.at ? hm(v.at) : 'the fetcher started'}: ${v.error})` : '';
+  return `Viewers: ${y ? `${y.day} ${n(y)} people (app ${y.app}, site ${y.site}), most at once ${y.peak}${y.peakAt ? ` at ${hm(y.peakAt)}` : ''}` : 'none counted yesterday'}${t ? `; today so far ${n(t)}` : ''}${stale}.`;
 }
 
 export function summary(rows, mails, openKeys, ctx = {}) {

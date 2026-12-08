@@ -295,6 +295,16 @@ async function tilesUp() {
   const fresh = [];
   const flush = () => { if (fresh.length) { fs.appendFileSync(donePath, fresh.join('\n') + '\n'); fresh.length = 0; } };
   process.on('SIGINT', () => { flush(); console.log(`\nstopped: ${done.size} of ${total} done (run again to go on)`); process.exit(130); });
+  // The bucket must agree with the progress file (2026-12-08, the review of the move: after the bucket was emptied, a
+  // run with the old progress file skipped every tile and put up done.json for an empty map): a sample of the tiles it
+  // calls done is looked at first (HEAD, a read each); one missing stops the run.
+  const keyOf = id => { const [z, x, y] = tileIdToZxy(id); return tileKey(date, z, x, y); };
+  const sample = (ids, n) => { const a = [...ids]; return a.length <= n ? a : Array.from({ length: n }, (_, i) => a[Math.floor((i + 0.5) * a.length / n)]); };
+  const missingOf = async ids => { for (const id of ids) if ((await withTries(() => r2.head(keyOf(id)))).status !== 200) return id; return null; };
+  if (done.size) {
+    const gone = await missingOf(sample(done, 30));
+    if (gone !== null) throw new Error(`${donePath} says ${done.size} tiles are up, but ${keyOf(gone)} is not in the bucket: delete that file and run again (all tiles go up anew)`);
+  }
   const jobs = [];
   for (const en of entries) for (let i = 0; i < en.runLength; i++) if (!done.has(en.tileId + i)) jobs.push([en.tileId + i, en]);
   console.log(`${done.size} already up, ${jobs.length} to put up`);
@@ -321,6 +331,10 @@ async function tilesUp() {
   fs.closeSync(fd);
   if (stop) throw new Error(`stopped at ${done.size} of ${total}: ${stop.message} (run again to go on)`);
   if (done.size !== total) throw new Error(`${done.size} put up, the file has ${total}: not marked done`);
+  // (and 100 tiles of the whole map looked at before it is marked done)
+  const ids = entries.flatMap(en => Array.from({ length: Math.min(en.runLength, 3) }, (_, i) => en.tileId + i));
+  const gone = await missingOf(sample(ids, 100));
+  if (gone !== null) throw new Error(`${keyOf(gone)} is not in the bucket although the progress file says so: not marked done (delete ${donePath} and run again)`);
   await withTries(() => r2.put(`tiles/${date}/done.json`, JSON.stringify({ map: name, tiles: total, entries: entries.length, at: new Date().toISOString() }),
     { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }));
   console.log(`tiles/${date}: all ${total} tiles up (${((Date.now() - t0) / 60000).toFixed(0)} min this run); done.json put`);
