@@ -9,6 +9,7 @@
 // Every failure is an R2Error with a kind:
 //   line     no answer in time, the network failed, or 408, 429, 5xx: try again later, nothing is wrong with the request
 //   keys     401, 403: the key is wrong, revoked, or doesn't open this bucket for this
+//   clock    401, 403 while R2's Date is more than 5 minutes from this computer's clock (or RequestTimeTooSkewed)
 //   bucket   404 NoSuchBucket
 //   refused  any other 4xx: R2 refuses this request
 import { AwsClient } from 'aws4fetch';
@@ -58,6 +59,14 @@ export function createR2(cfg, bucket, { fetch = globalThis.fetch, callMs = 30000
       if (ok.includes(res.status)) return res;
       const text = method === 'HEAD' ? '' : await Promise.race([res.text(), limit]).catch(() => '');
       const code = xmlText(text, 'Code')[0] ?? '';
+      // A refusal from a clock far off (R2 refuses a request signed more than 15 minutes from its own time; a HEAD's
+      // answer has no body to say so): told by R2's Date against this computer's (2026-12-08, the review of the move:
+      // it was said as "keys refused").
+      const off = Date.parse(res.headers.get('date') ?? '') - Date.now();
+      if ([401, 403].includes(res.status) && (code === 'RequestTimeTooSkewed' || Math.abs(off) > 5 * 60000)) {
+        throw new R2Error(`${what}: ${res.status}${code ? ` ${code}` : ''}: this computer's clock is ${Math.round(Math.abs(off) / 60000)} min ${off > 0 ? 'behind' : 'ahead of'} R2's, `
+          + 'and R2 refuses a request signed more than 15 minutes off. Set the clock (on Linux: timedatectl; sudo timedatectl set-ntp true)', { status: res.status, code, kind: 'clock' });
+      }
       throw new R2Error(`${what}: ${res.status} ${code}`.trim(), { status: res.status, code, kind: kindOf(res.status, code) });
     } catch (e) {
       if (e instanceof R2Error) throw e;

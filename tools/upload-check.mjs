@@ -538,6 +538,70 @@ for (const [what, c] of [['no account id', { ...cfg, R2_ACCOUNT_ID: '' }], ['an 
   check('write cap: the next Swedish day writes again', s.objects.has('stats-6.json') && st2.writeCap === null && logs.some(l => /a new day: writing again/.test(l)), JSON.stringify(st2));
 }
 
+// 17. Over a restart (2026-12-08, the review of the move): the day's writes and the history files not yet sent are kept
+// in the state folder.
+{
+  const { mkdtempSync, existsSync, rmSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const dir = mkdtempSync(join(tmpdir(), 'upload-check-'));
+  try {
+    let clock = Date.parse('2026-12-08T12:00:00Z');
+    const s = bucket(marked());
+    const a = start(s, { stateDir: dir, now: () => clock });
+    await wait(30);
+    for (let i = 1; i <= 150; i++) a.up.add(`stats-${i}.json`, { kind: 'stats', gz: Buffer.from('s') });
+    await wait(200);
+    await a.up.close();
+    const b = start(s, { stateDir: dir, now: () => clock });
+    const kept = b.up.stats().writesToday; await b.up.close();
+    clock = Date.parse('2026-12-08T23:30:00Z');   // 00:30 the next day in Sweden
+    const c = start(s, { stateDir: dir, now: () => clock });
+    const next = c.up.stats().writesToday; await c.up.close();
+    check(`over a restart: the day's writes kept (${kept} of 150), a new day from 0 (${next})`, kept === 150 && next === 0 && b.logs.some(l => /150 writes today before this start/.test(l)), b.logs.join(' | '));
+
+    // A history file while R2 is out (500 to every write), then a restart: sent at the new start, its copy gone.
+    const slot = historySlot(Date.now()) - 1, name = historyName(slot);
+    const down = bucket(marked());
+    down.answer('PUT', 500, 1000);
+    const d = start(down, { stateDir: dir });
+    await wait(30);
+    d.up.add(name, { kind: 'history', gz: Buffer.from('h') });
+    await wait(50);
+    const waiting = existsSync(join(dir, 'unsent', name));
+    await d.up.close();
+    const up = bucket(marked());
+    const e = start(up, { stateDir: dir });
+    await wait(80);
+    await e.up.close();
+    check(`over a restart: a history file R2 never got is kept (${waiting}), sent at the next start, its copy then gone`,
+      waiting && up.objects.has(name) && !existsSync(join(dir, 'unsent', name)) && e.logs.some(l => /1 history file\(s\) not sent before this start/.test(l)), e.logs.join(' | '));
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+}
+// 18. A slow R2 (every write 60 ms, a live file every 30 ms): the other files still go (one after each live file).
+{
+  const s = bucket(marked());
+  const slowFetch = async req => { if (req.method === 'PUT') await wait(60); return s.fetch(req); };
+  const { up } = start(s, { fetch: slowFetch });
+  await wait(30);
+  for (let i = 1; i <= 3; i++) up.add(`stats-${i}.json`, { kind: 'stats', gz: Buffer.from('s') });
+  for (let i = 0; i < 30; i++) { up.add(`live-${1000 + i}.json`, live); await wait(30); }
+  await wait(100);
+  await up.close();
+  const stats = s.puts().filter(n => n.startsWith('stats-'));
+  check(`a slow R2: the other files still go between the live files (${stats.length} of 3)`, stats.length >= 1 && s.puts().some(n => n.startsWith('live-')), s.puts().join(' '));
+}
+// 19. A clock far off: R2 refuses the signature (403, its Date 20 minutes from this computer's): said as the clock, not
+// as the keys; looked at again in 10 minutes, as refused keys.
+{
+  const s = bucket(marked());
+  const off = async (req) => new Response(null, { status: 403, headers: { date: new Date(Date.now() + 20 * 60000).toUTCString() } });
+  const { up } = start(s, { fetch: off });
+  await wait(50);
+  const st = up.stats(); await up.close();
+  check(`a clock 20 min off: told as the clock (${st.lastError?.slice(0, 80)}…)`, /clock is 20 min behind R2's/.test(st.lastError ?? '') && st.loginRefused === true && !s.puts().length, JSON.stringify(st));
+}
+
 // The rhythms the settings change (fetcher/tuning.mjs, 2026-12-07): ranges, the files' periods and keep times, the late
 // kinds following them (the cap's own cases above, with the cap given as fetcher/main.mjs gives it).
 {

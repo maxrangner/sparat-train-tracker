@@ -94,14 +94,24 @@ const state = createState();
 let uploader = null;
 const shelf = createShelf({ onAdd: (name, f) => uploader?.add(name, f), onRemove: (name, f) => uploader?.remove(name, f) });
 const uploadLib = args.includes('--upload') ? await import('./upload.mjs') : null;
-if (uploadLib) uploader = uploadLib.createUploader(cfg, log, { keep: name => Boolean(shelf.get(name)), writeCap: tuning.writeCap });
+// (the day's write count and the history files not yet sent kept in --state-dir over a restart: fetcher/upload.mjs)
+if (uploadLib) uploader = uploadLib.createUploader(cfg, log, { keep: name => Boolean(shelf.get(name)), writeCap: tuning.writeCap,
+  stateDir: !replayName ? arg('--state-dir') : null });
 // The viewer count (2026-11-23; fetcher/viewers.mjs): its lines read from the count's Worker (count/worker.mjs,
 // fetcher/count-reader.mjs; since 2026-12-07, until then count/i.php's day files over SFTP), when COUNT_URL is set.
-let viewers = null;
-if (cfg.COUNT_URL) {
+// A setting half filled in (the address without its key, or the other way round) no longer stops the fetcher (it was
+// restarted every 5 s, nothing uploaded; 2026-12-08, the review of the move): it runs without the count, says why in
+// the log, and the status's viewers.error tells the monitor.
+let viewers = null, viewersSetting = null;
+if (cfg.COUNT_URL || cfg.COUNT_SECRET) {
   const [{ createViewers }, { createCountReader }] = await Promise.all([import('./viewers.mjs'), import('./count-reader.mjs')]);
-  const reader = createCountReader(cfg);
-  viewers = createViewers({ read: (day, from) => reader.read(day, from), log });
+  try {
+    const reader = createCountReader(cfg);
+    viewers = createViewers({ read: (day, from) => reader.read(day, from), log });
+  } catch (e) {
+    viewersSetting = `not counted: ${e.message} (both COUNT_URL and COUNT_SECRET are needed)`;
+    log(`viewers: ${viewersSetting}`);
+  }
 }
 const feeds = { positions: { mode: 'starting', since: Date.now() }, passings: { mode: 'starting', since: Date.now() }, lastRecordAt: null,
   newestReport: null };   // the newest position report's own time
@@ -117,7 +127,7 @@ const makes = () => ['passings', 'passings-add', 'planned', 'planned-add', 'days
   ...(KEY ? ['disruptions', 'stats', 'arrivals', 'arrivals-add', 'stations'] : []), ...(timetable ? ['taps-add', 'taps-index', 'messages'] : [])];
 const status = () => ({ now: Date.now(), up: Math.round(process.uptime()), pid: process.pid, startedAt, feeds, state: state.sizes(),
   load: { ...load, streamBytes: NodeEventSource.bytes }, files: shelf.names(), late: lateKinds(shelf.names(), Date.now(), { since: startedAt, expect: makes() }), sizes: sizes(), upload: uploader?.stats() ?? null,
-  memoryMB: Math.round(process.memoryUsage().rss / 1e6), cpu: process.cpuUsage(), taps: timetable?.stats() ?? null, viewers: viewers?.status() ?? null,
+  memoryMB: Math.round(process.memoryUsage().rss / 1e6), cpu: process.cpuUsage(), taps: timetable?.stats() ?? null, viewers: viewers?.status() ?? (viewersSetting ? { at: null, error: viewersSetting, days: [], hours: [] } : null),
   history: dayHistory.status(Date.now()),
   tuning: { tapRoundS: tuning.tapRoundS, addsS: tuning.addsS, writeCap: tuning.writeCap, set: tuning.set, refused: tuning.refused } });   // (the last day's quarters without a history file: the monitor's daily mail)
 const server = servePort ? serve(shelf, servePort, status) : null;

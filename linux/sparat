@@ -66,6 +66,13 @@ restarts() {
   echo "$n"
 }
 
+# The services started, the "start limit" of a service that crashed at every start cleared first (since 2026-12-08
+# the fetcher's service stops after 5 starts in 10 minutes: start would refuse until the 10 minutes have passed).
+start_all() {
+  "$SYSTEMCTL" reset-failed "${SERVICES[@]}" 2>/dev/null || true
+  "$SYSTEMCTL" start "${SERVICES[@]}"
+}
+
 running() {
   local s ok=0
   for s in "${SERVICES[@]}"; do
@@ -119,7 +126,7 @@ recover() {
   undo_swap
   units
   "$SYSTEMCTL" daemon-reload   # (also when units found nothing to do: it may have been cut before its own reload)
-  "$SYSTEMCTL" start "${SERVICES[@]}"
+  start_all
   echo "sparat: cut off while the services were stopped: both are started again, with the version now in $OPT (sparat status shows which). Run the command again when you like." >&2
 }
 trap recover EXIT
@@ -135,12 +142,12 @@ swap_and_start() {
   if ! { mv "${OPT:?}" "${SWAP:?}" && mv "${OLD:?}" "${OPT:?}" && mv "${SWAP:?}" "${OLD:?}"; }; then
     # (stopped halfway: the running version put back where it was and started, not nothing running)
     undo_swap
-    "$SYSTEMCTL" start "${SERVICES[@]}"
+    start_all
     STOPPED=0
     fail "could not swap the folders (look at $OPT, $OLD, $SWAP)"
   fi
   units
-  "$SYSTEMCTL" start "${SERVICES[@]}"
+  start_all
   STOPPED=0
 }
 
