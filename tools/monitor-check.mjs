@@ -85,6 +85,34 @@ const cases = [
     r.guard = { state: 'open', writesHigh: i >= 30 && i < 40, why: i >= 30 && i < 40 ? 'writes 12000 in the last hour' : '', at: r.t };
   }), ['problem writes-high', 'ok writes-high']],
   ['no cost guard address set: nothing judged', run('2026-11-17T10:00', 30, (i, r) => { r.guard = null; }), []],
+  // The review of the move (2026-12-08): the guard blind (not read, its runs failing, its counts old) is mailed; a shutting
+  // again soon after an opening is mailed at once; the month's writes; the page itself; the viewer count unread.
+  ['the cost guard not readable for 20 minutes', run('2026-11-17T10:00', 70, (i, r) => {
+    r.guard = i >= 30 && i < 50 ? { failed: true } : { state: 'open', writesHigh: false, why: '', at: r.t, okAt: r.t - 60000, error: null };
+  }), ['problem guard-blind', 'ok guard-blind']],
+  ['the cost guard not readable for 10 minutes only: not mailed', run('2026-11-17T10:00', 60, (i, r) => {
+    r.guard = i >= 30 && i < 40 ? { failed: true } : { state: 'open', writesHigh: false, why: '', at: r.t, okAt: r.t - 60000, error: null };
+  }), []],
+  ['the cost guard\'s runs fail (counts) for 20 minutes', run('2026-11-17T10:00', 70, (i, r) => {
+    r.guard = { state: 'open', writesHigh: false, why: '', at: r.t, okAt: i >= 30 && i < 50 ? at('2026-11-17T10:29') : r.t - 60000, error: i >= 30 && i < 50 ? 'counts' : null };
+  }), ['problem guard-blind', 'ok guard-blind']],
+  ['the cost guard shut, open, shut again within 30 minutes (both mailed)', run('2026-11-17T10:00', 70, (i, r) => {
+    r.guard = { state: (i >= 20 && i < 25) || (i >= 30 && i < 40) ? 'shut' : 'open', writesHigh: false, why: 'reads', at: r.t, okAt: r.t - 60000, error: null };
+  }), ['problem guard-shut', 'ok guard-shut', 'problem guard-shut', 'ok guard-shut']],
+  ['the month\'s writes past the guard\'s limit', run('2026-11-17T10:00', 60, (i, r) => {
+    r.guard = { state: 'open', writesHigh: false, writesMonth: i >= 30 && i < 40, why: '', writesWhy: 'writes 910000 this month', at: r.t, okAt: r.t - 60000, error: null };
+  }), ['problem writes-month', 'ok writes-month']],
+  ['the page answers 404 for 10 minutes', run('2026-11-17T10:00', 60, (i, r) => { r.page = { status: i >= 30 && i < 40 ? 404 : 200 }; }),
+    ['problem page-down', 'ok page-down']],
+  ['the page shows "paused" while the guard has shut: only the guard\'s mail', run('2026-11-17T10:00', 60, (i, r) => {
+    r.guard = { state: i >= 30 && i < 40 ? 'shut' : 'open', writesHigh: false, why: 'reads', at: r.t, okAt: r.t - 60000, error: null };
+    r.page = i >= 30 && i < 40 ? { status: 200, bad: 'paused' } : { status: 200 };
+  }), ['problem guard-shut', 'ok guard-shut']],
+  ['no page address: nothing judged', run('2026-11-17T10:00', 30, (i, r) => { r.page = { status: 'off' }; }), []],
+  ['the viewer count unread for 90 minutes', run('2026-11-17T10:00', 150, (i, r) => {
+    if (i >= 30 && i < 120) Object.assign(r, { countError: 'count.spårat.app answered 403', countAgo: (i - 29) * 60 });
+    else Object.assign(r, { countError: null, countAgo: 30 });
+  }), ['problem count-unreadable', 'ok count-unreadable']],
   ['the site serves an old file (uploads fine)', run('2026-11-17T10:00', 60, (i, r) => { if (i >= 30 && i < 40) r.one = { status: 200, age: 300 }; }),
     ['problem stale-file', 'ok stale-file']],
   ['no train reports for 15 minutes, daytime', run('2026-11-17T10:00', 60, (i, r) => { if (i >= 30 && i < 45) r.reportAge = (i - 29) * 60; }),
@@ -482,7 +510,8 @@ async function live() {
   });
   // A pretend cost guard (count/worker.mjs GET /guard, 2026-12-07): shut the first run, open the second.
   const guard = await serve((req, res) => { res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify(spaceFull ? { state: 'shut', writesHigh: true, why: 'reads <b> 120000', at: Date.now() } : { state: 'open', writesHigh: false, why: '', at: Date.now() })); });
+    res.end(JSON.stringify(spaceFull ? { state: 'shut', writesHigh: true, writesMonth: true, why: 'reads <b> 120000', writesWhy: 'writes <b>', at: Date.now(), okAt: Date.now(), error: 'counts, page' }
+      : { state: 'open', writesHigh: false, why: '', at: Date.now(), okAt: Date.now(), error: null })); });
   const dir = mkdtempSync(join(tmpdir(), 'monitor-check-'));
   const runMonitor = (pingUrl, seconds) => new Promise(res => {
     const env = Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(MAIL_|MONITOR_|STATE_DIRECTORY$)/.test(k)));
@@ -509,7 +538,9 @@ async function live() {
       r1.at(-1)?.writesRefused === 'Failure ?b?' && r1.at(-1).writesRefusedSince > 0 && /problem: R2 refuses every write/.test(a.out), a.out);
     check(`the monitor live: the write cap (${r1.at(-1)?.writeCap > 0}) and the cost guard (${JSON.stringify(r1.at(-1)?.guard)}) reach the rows and are mailed`,
       r1.at(-1)?.writeCap > 0 && r1.at(-1).guard?.state === 'shut' && r1.at(-1).guard.writesHigh === true && r1.at(-1).guard.why === 'reads ?b? 120000'
-        && /problem: the fetcher reached its daily write cap/.test(a.out) && /problem: the cost guard shut the site/.test(a.out) && /problem: many writes to R2/.test(a.out), a.out);
+        && /problem: the fetcher reached its daily write cap/.test(a.out) && /problem: the cost guard shut the site/.test(a.out) && /problem: many writes to R2/.test(a.out)
+        && r1.at(-1).guard.writesMonth === true && r1.at(-1).guard.writesWhy === 'writes ?b?' && r1.at(-1).guard.okAt > 0 && r1.at(-1).guard.error === 'counts-page'
+        && /problem: writes to R2 this month/.test(a.out) && r1.at(-1).page?.status === 'off' && r1.at(-1).countError === null && r1.at(-1).countAgo >= 0, a.out);
     check(`the monitor live: the fetcher's late kinds reach the rows (${JSON.stringify(r1.at(-1)?.late)}), an odd kind name dropped`,
       JSON.stringify(r1.at(-1)?.late) === JSON.stringify([{ kind: 'stations', age: 1500, every: 86400, never: true }, { kind: 'disruptions', age: 960, every: 300 }])
         && !/part of the map's data stopped updating/.test(a.out), a.out);

@@ -16,7 +16,7 @@ import { createServer, get as httpGet } from 'node:http';
 import { readFileSync, existsSync, appendFileSync, mkdirSync, writeFileSync, renameSync } from 'node:fs';
 import { join } from 'node:path';
 import { createRules, dayNumbers, isOffline } from './rules.mjs';
-import { readNewest } from './site-read.mjs';
+import { readNewest, readPage } from './site-read.mjs';
 import { swedishParts } from '../src/clock.js';
 import { createMailer } from './mail.mjs';
 
@@ -38,6 +38,10 @@ const cfg = { ...readEnv(envPath), ...Object.fromEntries(Object.entries(process.
 const FETCHER = cfg.MONITOR_FETCHER ?? 'http://127.0.0.1:8091/status';
 const DATA_URL = cfg.MONITOR_DATA_URL ? cfg.MONITOR_DATA_URL.replace(/\/?$/, '/') : '';   // where viewers read the files (data.spårat.app)
 const PAGE_PORT = Number(cfg.MONITOR_PORT ?? 8092);
+// The page itself (https://spårat.app/; 2026-12-08, the review of the move), read once a minute: MONITOR_PAGE_URL, or
+// from the data address (data.X -> X); 'off' when neither gives one.
+const SITE_PAGE = /^https?:\/\/[^\s]+$/.test(cfg.MONITOR_PAGE_URL ?? '') ? cfg.MONITOR_PAGE_URL
+  : /^https:\/\/data\./.test(DATA_URL) ? DATA_URL.replace(/^https:\/\/data\./, 'https://') : '';
 const DAY_DIR = process.env.STATE_DIRECTORY ?? cfg.MONITOR_DAY_DIR ?? 'monitor-days';
 const summaryAt = arg('--summary-at', cfg.MONITOR_SUMMARY_AT ?? '07:00');
 // The outside warning while home is dark (deploy.md section 10; Max, 2026-11-23): an address called once a minute
@@ -161,16 +165,27 @@ async function readOne() {
   const { why, ...one } = await readNewest(DATA_URL);   // (why: an error's short name, for the self-check only)
   return one;
 }
-// The cost guard's answer: { state, writesHigh, why, at }, or null (not set, no answer, or not its form: not judged).
+// The cost guard's answer: { state, writesHigh, writesMonth, why, writesWhy, at, okAt (when it last read R2's counts),
+// error (the kind of its last run's error: 'counts', 'doors', 'page', 'state'; null: none) }; { failed: true } when it
+// could not be read (no answer, not its form; 2026-12-08, the review of the move: that was null, as "not set", and never
+// judged); null: not set, or the internet is out (offline rows are not judged).
 async function readGuard() {
-  if (!GUARD_URL || testOffline()) return null;
+  if (!GUARD_URL) return null;
+  if (testOffline()) return { failed: true };
   try {
     const res = await fetch(GUARD_URL, { signal: AbortSignal.timeout(10000), redirect: 'error' });
-    if (res.status !== 200) { res.body?.cancel().catch(() => {}); return null; }
+    if (res.status !== 200) { res.body?.cancel().catch(() => {}); return { failed: true }; }
     const g = obj(JSON.parse((await res.text()).slice(0, 2000)));
-    if (!['open', 'shut'].includes(g.state)) return null;
-    return { state: g.state, writesHigh: g.writesHigh === true, why: text(g.why) ?? '', at: num(g.at) };
-  } catch { return null; }
+    if (!['open', 'shut'].includes(g.state)) return { failed: true };
+    return { state: g.state, writesHigh: g.writesHigh === true, writesMonth: g.writesMonth === true, why: text(g.why) ?? '', writesWhy: text(g.writesWhy) ?? '',
+      at: num(g.at), okAt: 'okAt' in g ? num(g.okAt) : undefined, error: typeof g.error === 'string' ? word(g.error.replace(/, /g, '-').slice(0, 20)) : null };
+  } catch { return { failed: true }; }
+}
+async function readSitePage() {
+  if (!SITE_PAGE) return { status: 'off' };
+  if (testOffline()) return { status: 'error' };
+  const { why, ...p } = await readPage(SITE_PAGE);
+  return p;
 }
 
 // ---------- the minute row ----------
@@ -183,7 +198,7 @@ function localParts(t) {
   return swedishParts(t);
 }
 async function minuteRow() {
-  const [one, guard] = await Promise.all([readOne(), readGuard()]);
+  const [one, guard, page] = await Promise.all([readOne(), readGuard(), readSitePage()]);
   const t = Date.now();
   const fresh = cur && t - cur.seenAt < MIN / 2 ? cur : null;
   const up = minuteUp > 0 && fresh !== null;
@@ -207,7 +222,9 @@ async function minuteRow() {
     trains: fresh?.state.trains ?? null,
     historyMissing: fresh?.history.missing ?? null, historyQuarters: fresh?.history.quarters ?? null,
     tapsAgo: fresh?.taps.goodAgo ?? null,
-    one, guard,
+    one, guard, page,
+    // the viewer count (fetcher/viewers.mjs): its last read's error and how long ago it last read well (s; null: never)
+    countError: fresh?.viewers?.error ?? null, countAgo: fresh?.viewers?.at ? Math.max(0, Math.round((fresh.now - fresh.viewers.at) / 1000)) : null,
     sizes: fresh ? Object.fromEntries(Object.entries(fresh.sizes ?? {}).map(([k, s]) => [k, s.gz])) : {},
     memMB: fresh?.memoryMB ?? null, cpuPct: elapsed > 0 ? Math.round(1000 * cpuMs / elapsed) / 10 : null,
     ver: VERSION.version,
@@ -320,6 +337,9 @@ const data = () => ({
   open: rules.open(), mails: mails.slice(-50), rows, days: readDays(),
 });
 const server = createServer((req, res) => {
+  // Only this computer's own name for it (2026-12-08, the review of the move: a web page opened in this PC's browser
+  // could have read /data.json through a name of its own pointing here, "DNS rebinding").
+  if (![`127.0.0.1:${PAGE_PORT}`, `localhost:${PAGE_PORT}`].includes(String(req.headers.host ?? '').toLowerCase())) { res.writeHead(421); return res.end(); }
   let path;
   try { path = new URL(req.url, 'http://x').pathname; } catch { res.writeHead(400); return res.end(); }   // a malformed address: 400, no crash
   if (path === '/') { res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' }); return res.end(readFileSync(PAGE)); }
@@ -357,4 +377,4 @@ process.on('SIGINT', () => stop('SIGINT'));
 process.on('SIGTERM', () => stop('SIGTERM'));
 const minutes = arg('--minutes') ? Number(arg('--minutes')) : null;
 if (minutes) setTimeout(() => stop(`${minutes} minutes`), minutes * MIN);
-log(`started (${versionText}; ${envPath}; outside warning ${PING_URL ? 'on' : 'off'}; fetcher ${FETCHER}; site ${DATA_URL || 'not set'}; guard ${GUARD_URL || 'not set'}; mail ${mailer ? `to ${cfg.MAIL_TO}` : 'off'}; page http://127.0.0.1:${PAGE_PORT}/; days in ${DAY_DIR}; Node ${process.version})`);
+log(`started (${versionText}; ${envPath}; outside warning ${PING_URL ? 'on' : 'off'}; fetcher ${FETCHER}; site ${DATA_URL || 'not set'}; guard ${GUARD_URL || 'not set'}; page ${SITE_PAGE || 'not set'}; mail ${mailer ? `to ${cfg.MAIL_TO}` : 'off'}; page http://127.0.0.1:${PAGE_PORT}/; days in ${DAY_DIR}; Node ${process.version})`);
