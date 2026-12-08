@@ -835,6 +835,12 @@
    "trains[][10][]": [
     "null",
     "number"
+   ],
+   "trains[][11]": [
+    "string"
+   ],
+   "trains[][12]": [
+    "string"
    ]
   },
   "daysum": {
