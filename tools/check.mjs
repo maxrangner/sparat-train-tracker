@@ -302,6 +302,10 @@ if (!existsSync(DETOUR('routes'))) console.log(`note deleted-check runs without 
 // The rule texts tools/deploy.mjs puts on the web host (the safety headers, https, the paused page, the count's
 // folders), read with `deploy.mjs rules`: no settings file, no connection (v1 review r8-6; a second).
 add(check('deploy-rules-check', depsOf('tools/deploy-rules-check.mjs'), plain(['tools/deploy-rules-check.mjs'], { short: true })));
+// The licence file the site and the app carry matches the libraries installed, and holds NOTICE whole (the launch plan's
+// Phase 3, 2026-12-08; a second, offline).
+add(check('licences-check', [...depsOf('tools/licences-check.mjs'), 'public/licences.txt', 'NOTICE', 'package.json', 'node_modules/.package-lock.json'],
+  plain(['tools/licences-check.mjs'], { short: true })));
 // The route worker gives the same path as the page's own search (TODO 77 c; 50 searches from the first core
 // recording's timetable; ~6 s). src/path-worker.js is named here: src/path-async.js starts it by a URL, which the
 // imports don't show.

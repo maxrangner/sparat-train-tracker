@@ -127,7 +127,7 @@ const feed = (trains, upTo, i, skip, list = recs) => {
   return i;
 };
 
-const s = { pastStopBounced: 0, wrongWay: 0, moving: 0, frozen: 0, freezes: [], back: 0, truthBack: 0, lagM: [], lagS: [], standM: [],
+const s = { pastStopBounced: 0, wrongWay: 0, moving: 0, frozen: 0, freezes: [], back: 0, truthBack: 0, lagM: [], lagS: [], behind: [], standM: [],
   syncMoments: 0, syncStarts: 0, jumps: 0, all: 0, stale: 0, coastToStop: 0, earlyAtPlace: 0, silentLagS: [], returnAheadM: [], stoodMoved: 0, pastStop: 0, silentMoving: 0, silentFrozen: 0, why: {}, syncWhy: [] };
 const prev = new Map();     // id -> { p, dir, synced, frozenRun }
 const truthDir = new Map(), truthDir20 = new Map(), drawnDir = new Map();
@@ -194,7 +194,9 @@ for (let T = start; T < end; T += STEP) {
       const tt = t - (d.extra ?? 0);
       if (!st.place || tt < st.arr - 60000 || tt > st.dep + 180000) continue;
       if (sim.v >= 0.8 || metres(d, st.place) > 2500) { st.run = null; continue; }
-      if (!st.run) st.run = { from: tt, to: tt, lon: d.lon, lat: d.lat, noGps: (d.extra ?? 0) > 0 };
+      // (Without GPS by the simulation's own count since 2026-12-08: the elastic clock draws GPS trains later too, and
+      // "drawn later" put 727 stands in this group instead of 237, morning rush.)
+      if (!st.run) st.run = { from: tt, to: tt, lon: d.lon, lat: d.lat, noGps: Boolean(sim.noGps) };
       Object.assign(st.run, { to: tt, lon: d.lon, lat: d.lat });
       const ov = r => Math.min(st.dep + 75000, r.to) - Math.max(st.arr, r.from);
       if (!st.best || st.best === st.run || ov(st.run) > ov(st.best)) st.best = st.run;
@@ -285,7 +287,7 @@ for (let T = start; T < end; T += STEP) {
       // silent (to the page too, if its last report is over 30 s old: it coasts at most that long, then waits).
       if (tru.kmh > 15) {
         if (tru.gap <= 30) {
-          s.moving++;
+          s.moving++; s.behind.push((DELAY + (d.extra ?? 0)) / 1000);   // how far behind real time it is drawn
           s.lagM.push(off); s.lagS.push(off / (tru.kmh / 3.6));
           if (moved <= 0.05) {
             s.frozen++; now.frozenRun = last.frozenRun + 1;
@@ -350,6 +352,7 @@ if (argv.includes('--json')) {
   console.log(JSON.stringify({
     file, minutes: r(minutes, 1), routes: routes?.count ?? 0,
     frozenPct: r(100 * s.frozen / s.moving), stopsPerMin: r(s.freezes.length / minutes, 1),
+    behindMeanS: r(s.behind.reduce((a, b) => a + b, 0) / s.behind.length, 1), behind90S: r(q(s.behind, 0.9), 1),
     lagMedianS: r(q(s.lagS, 0.5)), lag90S: r(q(s.lagS, 0.9)), lag99S: r(q(s.lagS, 0.99)),
     offTrack99M: offTrack.length ? r(q(offTrack, 0.99)) : null,
     turnBacks: s.back, truthTurnBacks: s.truthBack, unmatchedTurnBacks: unmatchedTurns, wrongWay: s.wrongWay,
