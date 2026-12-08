@@ -98,6 +98,7 @@ const TAU_S = 8;          // close a gap over about this many seconds
 const ACCEL = 1.0;        // m/s², speeding up
 const BRAKE = 3.0;        // m/s², slowing down
 const STOP_BRAKE = 1.0;   // m/s², the braking curve used to stop at a standing target without passing it
+const ROLL_IN_V = 15;     // m/s (54 km/h): faster than this, a train rolling in to a report standing at a platform brakes for it (step)
 const TURN_SPAN = 15;     // m: a drawn train's direction is the track's over 15 m behind to 15 m ahead
 const SYNC_START_M = 1000; // further behind than this, and than SYNC_START_S of travel: fast-forward
 const SYNC_START_S = 25;
@@ -586,7 +587,18 @@ export function createTrains(options = {}) {
     const last = h[h.length - 1];
     const past = t >= last.time ? aheadOf(tr, t)
       : tr.sim && tr.sim.s > last.s ? { cap: aheadOf(tr, t).cap, o: {} } : { cap: Infinity, o: {} };
-    const cap = past.cap;
+    let cap = past.cap;
+    // Rolling in towards a newer report that stands at a platform (a dwell): brake to stand there, as a train does,
+    // instead of running at the older report's speed and stopping dead (2026-12-08, the trial for drawing closer to
+    // now: 17525 on 12 Nov 17:52, two reports 1.5 km apart, drawn at 136 km/h to the platform and to 0 within a second,
+    // 20 m past it). Only for a train drawn faster than ROLL_IN_V (a slower one stops within 3 m of the place anyway; for
+    // every train, 1 more stop a minute in the morning rush: reaching the platform a moment before the report, waiting
+    // ~2 s), looked up within braking reach of that report (50 m to spare), and kept until a newer report.
+    if (t < last.time && tr.sim && tr.sim.s <= last.s) {
+      if (tr.rollIn !== last && tr.sim.v > ROLL_IN_V && last.s - tr.sim.s < tr.sim.v * tr.sim.v / (2 * STOP_BRAKE) + 50
+        && dwellOf(tr, t)) tr.rollIn = last;
+      if (tr.rollIn === last) cap = last.s;
+    }
     if (t < last.time) holdFor(tr, t);
     let T = targetAt(h, t, cap, past.o);
     // A train turning grey (stale) stops where it is drawn: its target is its last report, which a train moved on
