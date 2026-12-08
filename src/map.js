@@ -2,7 +2,6 @@
 // Step 1: a dot per train. Step 2: rail lines from two sources, one shown at a time. Step 3: number + minutes off,
 // the dot's colour from the minutes off. The dots glide (positions come from trains.js at each frame).
 import { Map, Marker, NavigationControl, GeolocateControl, LngLat, Point, setWorkerUrl, addProtocol } from 'maplibre-gl';
-import { Protocol } from 'pmtiles';
 import { splitLabel, minutesText } from './tag.js';
 import { lateClass } from './lateness.js';
 import { modelZoom, modelsAt as modelsAtZoom, symbolOnly, isToy } from './model-zoom.js';
@@ -38,7 +37,13 @@ const TILES_URL = PMTILES_MAP ? null : (import.meta.env.DEV && new URLSearchPara
 const OWN_MAP = PMTILES_MAP || TILES_URL;
 export const ownMap = Boolean(OWN_MAP);   // (the map credit: OpenFreeMap named only when its tiles are used)
 const here = p => new URL(p, location.href).href;
-if (PMTILES_MAP) addProtocol('pmtiles', new Protocol().tile);
+// (PMTiles is loaded only when a pmtiles:// address is asked, the dev page's #map=: the public page, which reads single
+// tiles, carries none of it since 2026-12-08, the launch plan's Phase 3.)
+let pmProtocol = null;
+if (PMTILES_MAP) addProtocol('pmtiles', async (params, abort) => {
+  pmProtocol ??= new (await import('pmtiles')).Protocol();
+  return pmProtocol.tile(params, abort);
+});
 // (?v=: a short hash of the two styles, the public page only: a release's new style has a new address; tools/build-public.mjs)
 const STYLE_V = import.meta.env.VITE_STYLE_V, MASK_V = import.meta.env.VITE_MASK_V;
 const styleUrl = dark => (OWN_MAP ? here(`map/${dark ? 'dark' : 'light'}.json${STYLE_V ? `?v=${STYLE_V}` : ''}`) : `https://tiles.openfreemap.org/styles/${dark ? 'dark' : 'positron'}`);

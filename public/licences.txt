@@ -1,17 +1,17 @@
 Licence notices for Spårat, a live map of Sweden's trains,
 and for the software and data it is built with.
 
-Put together 2026-12-05. The libraries' texts are copied unchanged from
+Put together 2026-12-05, updated 2026-12-08. The libraries' texts are copied unchanged from
 their own licence files, so some lines are long.
 
 In this file:
   1. Spårat
   2. Spårat's NOTICE file: data sources and credits
-  3. Libraries in the page: MapLibre GL JS, three.js, PMTiles, fflate
+  3. Libraries in the page: MapLibre GL JS, three.js
   4. Libraries inside MapLibre GL JS
   5. Capacitor (the app)
   6. Fonts
-  7. Not included here
+  7. The map's styles and icons
 
 ==============================================================================
 1. SPÅRAT
@@ -47,15 +47,17 @@ your version's source code.
 Data and services used by the program, each under its own terms:
 - Train positions, timetables and stations: Trafikverket's open data (CC0).
 - Map data: (c) OpenStreetMap contributors, Open Database License.
-- Map tiles: OpenFreeMap, built on (c) OpenMapTiles. The public page uses its own file of Sweden's map pieces, cut
-  out of OpenFreeMap's world file by tools/map-file.mjs (not in this repository; same terms).
+- Map tiles: OpenFreeMap, built on (c) OpenMapTiles. The public page uses its own copy of Sweden's map pieces, cut
+  out of OpenFreeMap's world file and put up as single tiles by tools/map-file.mjs (the pieces are not in this
+  repository; same terms).
 - Map styles (public/map/light.json, dark.json, from OpenFreeMap's positron and dark, recoloured in src/map-look.js):
   Positron and Dark Matter, (c) MapTiler.com & OpenMapTiles contributors, (c) CartoDB Inc.; code BSD 3-Clause,
   design CC BY 4.0, derived from CartoDB Basemaps (Stamen, Paul Norman; CC BY 3.0). Their icons (public/map/sprites/):
-  OpenFreeMap (MIT) and OpenMapTiles.
+  OpenFreeMap (MIT), from the Maki icon set (CC0 1.0) and an arrow from Wikimedia Commons (public domain).
 - The Noto Sans font (public/map/fonts/, as served by OpenFreeMap): (c) 2022 The Noto Project Authors, SIL Open Font
   License 1.1 (public/map/fonts/OFL-NotoSans.txt).
-- Reading the map file: PMTiles (BSD 3-Clause), with fflate (MIT).
+- Reading the map file in the tools and on the developer's own page (not in the public page or the app): PMTiles
+  (BSD 3-Clause), with fflate (MIT).
 - Sweden's border (public/sweden-mask.json, from OpenStreetMap): (c) OpenStreetMap contributors, Open Database
   License.
 - Drawn with MapLibre GL JS (BSD 3-Clause) and three.js (MIT).
@@ -226,46 +228,6 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
 THE SOFTWARE.
-
-==============================================================================
-PMTiles 4.5.0
-npm package: pmtiles
-Licence: BSD-3-Clause
-Reads the map file.
-==============================================================================
-
-Its package holds no licence file, so its copyright notice and licence
-text are not in this file. See "7. Not included here".
-
-==============================================================================
-fflate 0.8.3
-npm package: fflate
-Licence: MIT
-Used by PMTiles.
-Below: its own file LICENSE, unchanged.
-==============================================================================
-
-MIT License
-
-Copyright (c) 2026 Arjun Barrett
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
 
 ==============================================================================
 4. LIBRARIES INSIDE MAPLIBRE GL JS
@@ -1249,20 +1211,155 @@ this one: fonts/OFL-Outfit.txt (Outfit) and map/fonts/OFL-NotoSans.txt
 (Noto Sans).
 
 ==============================================================================
-7. NOT INCLUDED HERE
+7. THE MAP'S STYLES AND ICONS
 ==============================================================================
 
-The copyright notice and licence text of these parts were not at hand
-when this file was made. What is known about each:
+The map's two looks (map/light.json, map/dark.json) are OpenFreeMap's
+"positron" and "dark" styles, recoloured by Spårat. They come from
+OpenMapTiles' Positron and Dark Matter styles; both have the same licence,
+below. The icons (map/sprites/) are OpenFreeMap's.
 
-- PMTiles 4.5.0 (npm package: pmtiles). Its package says: licence
-  BSD-3-Clause, author Brandon Liu, https://github.com/protomaps/pmtiles
-  The package holds no licence file.
+==============================================================================
+OpenFreeMap styles and icons
+https://github.com/hyperknot/openfreemap-styles
+Licence: MIT (the icons: the Maki icon set, CC0 1.0; an arrow from
+Wikimedia Commons, public domain)
+Below: its own file LICENSE.md, unchanged.
+==============================================================================
 
-- The map's icons (map/sprites/). Spårat's NOTICE says: "Their icons
-  (public/map/sprites/): OpenFreeMap (MIT) and OpenMapTiles."
+## Licenses
 
-- The map styles (map/light.json, map/dark.json). Spårat's NOTICE says:
-  "Positron and Dark Matter, (c) MapTiler.com & OpenMapTiles
-  contributors, (c) CartoDB Inc.; code BSD 3-Clause, design CC BY 4.0,
-  derived from CartoDB Basemaps (Stamen, Paul Norman; CC BY 3.0)."
+The license of this project is [MIT](https://www.tldrlegal.com/license/mit-license).
+
+Map data is from [OpenStreetMap](https://www.openstreetmap.org/copyright).
+
+[OpenMapTiles](https://github.com/openmaptiles/openmaptiles) code is released under the [BSD 3-Clause License](<https://tldrlegal.com/license/bsd-3-clause-license-(revised)>), design under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [LICENSE.md](https://github.com/openmaptiles/openmaptiles/blob/master/LICENSE.md).
+
+### Styles
+
+#### Bright
+
+Fork from [openmaptiles/osm-bright-gl-style](https://github.com/openmaptiles/osm-bright-gl-style). The OSM Bright GL Style is derived from [Mapbox Open Styles](https://github.com/mapbox/mapbox-gl-styles). The OSM Bright GL Style’s code is released under the [BSD 3-Clause License](<https://tldrlegal.com/license/bsd-3-clause-license-(revised)>). The OSM Bright GL Style’s design is released under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [LICENSE.md](https://github.com/openmaptiles/osm-bright-gl-style/blob/master/LICENSE.md).
+
+#### Liberty
+
+Fork from [maputnik/osm-liberty](https://github.com/maputnik/osm-liberty). OSM Liberty is a fork of OSM Bright. The OSM Bright GL Style is derived from [Mapbox Open Styles](https://github.com/mapbox/mapbox-gl-styles). The OSM Bright GL Style’s code is released under the [BSD 3-Clause License](<https://tldrlegal.com/license/bsd-3-clause-license-(revised)>). The OSM Bright GL Style’s design is released under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [LICENSE.md](https://github.com/maputnik/osm-liberty/blob/gh-pages/LICENSE.md).
+
+#### Positron
+
+Fork from [openmaptiles/positron-gl-style](https://github.com/openmaptiles/positron-gl-style). The Positron GL Style is derived from [CartoDB Basemaps](https://github.com/CartoDB/CartoDB-basemaps) designed by Stamen and Paul Norman for CartoDB Inc., licensed under [CC BY 3.0](https://creativecommons.org/licenses/by/3.0/). The Positron GL style’s code is released under the [BSD 3-Clause License](<https://tldrlegal.com/license/bsd-3-clause-license-(revised)>). The Positron GL Style’s design is released under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). [LICENSE.md](https://github.com/openmaptiles/positron-gl-style/blob/master/LICENSE.md).
+
+### Fonts
+
+[Noto Sans](https://www.google.com/get/noto/) is released under the [SIL Open Font License, Version 1.1](https://openfontlicense.org/)
+
+### **Icons**
+
+The [Maki POI icon set](https://github.com/mapbox/maki/blob/master/LICENSE.txt) is licensed under CC0 1.0 Universal.
+
+The right arrow was derived from [Wikipedia](https://commons.wikimedia.org/wiki/File:Arrowright.svg), it is public domain.
+
+### Natural Earth
+
+[Natural Earth](https://www.naturalearthdata.com/) map data is in the public domain.
+
+### Tools
+
+spritezero-cli is from [mapbox/spritezero-cli](https://github.com/mapbox/spritezero-cli), licensed [ISC](https://github.com/mapbox/spritezero-cli/blob/master/LICENSE.md).
+
+---
+
+## Licence of this repo
+
+MIT License
+
+Copyright (c) 2023 Zsolt Ero
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+==============================================================================
+Positron GL Style and Dark Matter GL Style (OpenMapTiles)
+https://github.com/openmaptiles/positron-gl-style
+https://github.com/openmaptiles/dark-matter-gl-style
+Licence: code BSD-3-Clause, design CC BY 4.0
+Below: their file LICENSE.md (the same in both), unchanged.
+==============================================================================
+
+Copyright (c) 2024, MapTiler.com & OpenMapTiles contributors.  
+Copyright (c) 2015, CartoDB Inc.  
+All rights reserved.
+
+Derived from "CartoDB Basemaps" (https://github.com/CartoDB/CartoDB-basemaps)
+designed by Stamen and Paul Norman for CartoDB Inc., licensed under CC-BY 3.0.
+
+# Code license: BSD 3-Clause License
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+* Neither the name of the copyright holder nor the names of its
+  contributors may be used to endorse or promote products derived from
+  this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+# Design license: CC-BY 4.0
+
+The visual design features of the style (also known as the "look and feel" of
+the map) are licensed under the Creative Commons Attribution 4.0 license.
+
+To view a copy of the license, visit https://creativecommons.org/licenses/by/4.0/.
+
+Attribution for the design defined in this repository needs not to be provided
+on map images, but should be reasonably accessible from maps based on this style
+(for example, in a webpage linked from copyright notice on the map).
+
+Products or services using maps derived from OpenMapTiles schema need to visibly
+credit "OpenMapTiles.org" or reference "OpenMapTiles" with a link to
+https://openmaptiles.org/.
+
+For a browsable electronic map based on OpenMapTiles and OpenStreetMap data, the
+credit should appear in the corner of the map. For example:
+
+[© OpenMapTiles](https://openmaptiles.org/)
+[© OpenStreetMap contributors](https://www.openstreetmap.org/copyright)
+
+For printed and static maps a similar attribution should be made in a textual
+description near the image, in the same fashion as if you cite a photograph.
+
+Exceptions to OpenMapTiles attribution requirement can be in a written form granted
+by MapTiler AG (info@maptiler.com).  
+The project contributors grant MapTiler AG the license to give such
+exceptions on a commercial basis.

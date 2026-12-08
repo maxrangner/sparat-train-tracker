@@ -100,8 +100,8 @@ const EN = {
   nameSide: 'Station names', pillSide: 'Route station names: place', sideAuto: 'Right, else moves', sideRight: 'Right', sideAbove: 'Above',
   accent: 'Accent colour',
   colourBlind: 'Colour-blind mode',
-  // (privacy, soft launch 2026-12-03; Max: "Keep. Go all" to the text)
-  countNote: 'No accounts, no ads. Your settings, favourites and searches stay on this device. An anonymous count (a random number, new every day) tells us how many use Spårat. My location is used only on your screen and never sent. A bug report opens your own mail, so you see all it sends.',
+  // (privacy, soft launch 2026-12-03; Max: "Keep. Go all" to the text; the Cloudflare sentence: the launch plan's Phase 3, 2026-12-08)
+  countNote: 'No accounts, no ads. Your settings, favourites and searches stay on this device. An anonymous count (a random number, new every day) tells us how many use Spårat. The site runs on Cloudflare, which sees your internet address, as every web host does. My location is used only on your screen and never sent. A bug report opens your own mail, so you see all it sends.',
   auto: 'Auto',
   light: 'Light',
   dark: 'Dark',
@@ -414,7 +414,7 @@ const SV = {
   nameSide: 'Stationsnamn', pillSide: 'Stationsnamn på rutten: plats', sideAuto: 'Höger, annars flyttar', sideRight: 'Höger', sideAbove: 'Ovanför',
   accent: 'Accentfärg',
   colourBlind: 'Färgblindläge',
-  countNote: 'Inga konton, ingen reklam. Dina inställningar, favoriter och sökningar stannar i den här enheten. En anonym räkning (ett slumptal, nytt varje dag) visar hur många som använder Spårat. Min plats används bara på din skärm och skickas aldrig. En felrapport öppnar din egen e-post, så du ser allt den skickar.',
+  countNote: 'Inga konton, ingen reklam. Dina inställningar, favoriter och sökningar stannar i den här enheten. En anonym räkning (ett slumptal, nytt varje dag) visar hur många som använder Spårat. Sidan körs hos Cloudflare, som ser din internetadress, som alla webbhotell gör. Min plats används bara på din skärm och skickas aldrig. En felrapport öppnar din egen e-post, så du ser allt den skickar.',
   auto: 'Auto',
   light: 'Ljust',
   dark: 'Mörkt',
