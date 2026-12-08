@@ -145,7 +145,9 @@ function analyse(rec, kind, { glide = false, scrollWithGlide = false } = {}) {
     // frames are as big as their neighbours: 116 px mid-glide on a scroll of a long card)
     const st = []; for (let i = 1; i < frames.length; i++) st.push(frames[i].scroll != null && frames[i - 1].scroll != null ? Math.abs(frames[i].scroll - frames[i - 1].scroll) : 0);
     let worst = 0, at = -1;
-    st.forEach((d, k) => { const near = Math.max(st[k - 1] ?? 0, st[k + 1] ?? 0); if (d > 80 && d > 2.5 * near && d > worst) { worst = d; at = k + 1; } });
+    // (a step across a missed frame, over 40 ms, is not judged, as the places' rules below: the README branch's check,
+    // 2026-12-08, saw 88 px beside 29 and 35 on a busy PC, the same code that had passed an hour before)
+    st.forEach((d, k) => { const near = Math.max(st[k - 1] ?? 0, st[k + 1] ?? 0); if (frames[k + 1].t - frames[k].t <= 40 && d > 80 && d > 2.5 * near && d > worst) { worst = d; at = k + 1; } });
     if (at >= 0) finds.push({ kind: 'jump', id: -1, what: 'the page scroll', info: `moved ${Math.round(worst)} px in one frame (frame ${at} of ${frames.length}; its neighbours ${Math.round(st[at - 2] ?? 0)} and ${Math.round(st[at] ?? 0)} px)` });
   }
   const say = id => `${meta[id].pg} ${meta[id].el}${meta[id].text ? ` "${meta[id].text}"` : ''}`;
