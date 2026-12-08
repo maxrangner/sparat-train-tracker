@@ -54,6 +54,10 @@ if (!existsSync(NET)) { console.log(`build:public: ${NET} is not here (git does 
 const hashOf = f => (existsSync(f) ? createHash('sha256').update(readFileSync(f)).digest('hex').slice(0, 10) : '');
 OWN.VITE_NET_V = hashOf(NET);
 OWN.VITE_STOPS_V = hashOf(STOPS);
+// The same for the map's two styles (one mark for both) and the Sweden mask (src/map.js; 2026-12-08, the review of the
+// move: a release changing map/light.json ran the new page on the old style for up to an hour).
+OWN.VITE_STYLE_V = createHash('sha256').update(readFileSync('public/map/light.json')).update(readFileSync('public/map/dark.json')).digest('hex').slice(0, 10);
+OWN.VITE_MASK_V = hashOf('public/sweden-mask.json');
 const emptied = [...viteNames].filter(n => isSecretName(n) && !(n in OWN)).sort();
 const env = { ...process.env, ...Object.fromEntries(emptied.map(n => [n, ''])), ...OWN };
 const build = spawnSync('npx', ['vite', 'build', '--outDir', 'dist-public', '--emptyOutDir', ...(base ? ['--base', base] : [])], { stdio: 'inherit', env, shell: true });

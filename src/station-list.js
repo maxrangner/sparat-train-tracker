@@ -12,7 +12,7 @@ export function createStationList({ routes, map }) {
   // (?v=<a short hash of the file> on the public page, as rail-net.json in src/main.js: kept an hour by the web
   // host under its one name; tools/build-public.mjs sets VITE_STOPS_V. Without it the file is asked for as before.)
   const stopsV = import.meta.env.VITE_STOPS_V;
-  const stopPlacesReady = fetch(stopsV ? `stop-places.json?v=${stopsV}` : 'stop-places.json').then(r => (r.ok ? r.json() : null)).then((j) => { stopPlaces = j?.places ?? {}; routes.setStopPlaces(stopPlaces); })
+  const stopPlacesReady = fetch(stopsV ? `stop-places.json?v=${stopsV}` : 'stop-places.json', { signal: AbortSignal.timeout(60000) }).then(r => (r.ok ? r.json() : null)).then((j) => { stopPlaces = j?.places ?? {}; routes.setStopPlaces(stopPlaces); })
     .catch(e => console.warn('stop places:', e.message));
   const shownAt = (st) => { const p = stopPlaces[st.sig]; return p ? { ...st, lon: p[0], lat: p[1] } : st; };
   // (the advertised stations, worked out again only when the list changes)

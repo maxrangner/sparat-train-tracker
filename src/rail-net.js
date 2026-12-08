@@ -32,7 +32,9 @@ const R = Math.PI / 180;
 const angle = (a, b) => { const d = Math.abs(a - b) % 360; return d > 180 ? 360 - d : d; };
 
 export async function loadNet(url) {
-  const res = await fetch(url);
+  // (a time limit, 60 s: a stalled download of the tracks never ended, so it was never tried again and the trains glided
+  // in straight lines; src/main.js tries again after a failure. 2026-12-08, the review of the move)
+  const res = await fetch(url, { signal: AbortSignal.timeout(60000) });
   if (!res.ok) throw new Error(`rail network: ${res.status}`);
   return netFromJSON(await res.json());
 }
