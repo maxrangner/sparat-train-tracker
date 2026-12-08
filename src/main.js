@@ -90,9 +90,10 @@ const modeName = () => (replay ? `replay ${replay}` : fromFiles ? 'files' : 'liv
 // ?train= while its card is open, out once it is closed (the watch below).
 const sharedAt = sharedNumber();
 if (sharedAt) keepShared(sharedAt);
-// The files come every 5 s, a few seconds after the reports: drawn 30 s behind instead of 25, the movement as good
-// (tools/motion-check.mjs --files).
-const FILES_DELAY_MS = 30 * 1000;
+// The files come every 5 s, a few seconds after the reports: the map's moment 26 s behind instead of 21 (each train
+// on its own elastic clock around it, src/trains.js; 30 s with one margin for all until 2026-12-08: 32 -> 25.7 s
+// behind on average, the stops as many; tools/motion-check.mjs --files).
+const FILES_DELAY_MS = 26 * 1000;
 
 window.__started = true;
 // How fast pages and the sheet go (Debug → Animation speed): src/css/tokens.css [data-mspeed].

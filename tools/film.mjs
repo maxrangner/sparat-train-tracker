@@ -681,6 +681,11 @@ const SCENES = [
   { name: 'train card load fails', setup: async (p) => { await inSwedish(p); await ownTimetable(p); await failing(p, 'useSavedRoutes', true); p.__id = (await publicTrains(p))[0]; }, act: p => openKey(p, `train:${p.__id}`), ms: 1800 },
   { name: 'train card load fails other', setup: async (p) => { await inSwedish(p); await ownTimetable(p); await failing(p, 'useSavedRoutes', false); p.__id = (await publicTrains(p))[0]; }, act: p => openKey(p, `train:${p.__id}`), ms: 1800 },
   { name: 'station board load fails', setup: async (p) => { await inSwedish(p); await ownTimetable(p); await failing(p, 'useSavedBoards', true); }, act: station, ms: 1800 },
+  // (the trains themselves moving: 20 s around Stockholm C in the replay's rush hour, the whole screen. Each train glides,
+  // no jumps, none backwards, none standing where it should drive; the elastic clock, 2026-12-08, src/trains.js)
+  { name: 'trains moving', whole: true, spread: true, frames: 24,
+    setup: async (p) => { await toRest(p); await p.evaluate(() => window.__map.jumpTo({ center: [18.055, 59.327], zoom: 14, bearing: 0, pitch: 0 })); await sleep(3000); },
+    act: async () => {}, ms: 20000 },
 ];
 
 const browser = await launch();

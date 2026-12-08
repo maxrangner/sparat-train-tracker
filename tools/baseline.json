@@ -13,26 +13,26 @@
       "when": "2026-11-21"
     },
     "2026-11-11T21-45-41-004Z": {
-      "frozenPct": 0.52,
-      "lag90S": 5.78,
-      "dwellThroughPct": 7.7,
+      "frozenPct": 0.41,
+      "lag90S": 6.82,
+      "dwellThroughPct": 7.2,
       "wrongWay": 0,
       "wrongBranch": 1,
-      "extraTurnBacks": 32,
-      "unmatchedTurnBacks": 31,
+      "extraTurnBacks": 31,
+      "unmatchedTurnBacks": 32,
       "standNoGpsMedM": 16,
-      "when": "2026-11-21"
+      "when": "2026-12-08"
     },
     "2026-11-12T06-00-00-005Z": {
-      "frozenPct": 0.5,
-      "lag90S": 5.63,
+      "frozenPct": 0.45,
+      "lag90S": 6.35,
       "dwellThroughPct": 8.3,
-      "wrongWay": 2,
-      "wrongBranch": 5,
-      "extraTurnBacks": 186,
-      "unmatchedTurnBacks": 185,
-      "standNoGpsMedM": 22,
-      "when": "2026-11-21"
+      "wrongWay": 1,
+      "wrongBranch": 4,
+      "extraTurnBacks": 185,
+      "unmatchedTurnBacks": 182,
+      "standNoGpsMedM": 29,
+      "when": "2026-12-08"
     },
     "2026-11-12T15-30-00-006Z": {
       "frozenPct": 0.45,
@@ -46,15 +46,15 @@
       "when": "2026-11-21"
     },
     "2026-11-12T17-01-59-418Z": {
-      "frozenPct": 0.44,
-      "lag90S": 5.76,
-      "dwellThroughPct": 8.1,
+      "frozenPct": 0.39,
+      "lag90S": 6.64,
+      "dwellThroughPct": 8.4,
       "wrongWay": 1,
-      "wrongBranch": 2,
+      "wrongBranch": 4,
       "extraTurnBacks": 153,
-      "unmatchedTurnBacks": 149,
-      "standNoGpsMedM": 21,
-      "when": "2026-11-21"
+      "unmatchedTurnBacks": 150,
+      "standNoGpsMedM": 20,
+      "when": "2026-12-08"
     },
     "2026-11-12T19-42-00-050Z": {
       "frozenPct": 0.5,
@@ -101,15 +101,15 @@
       "when": "2026-11-21"
     },
     "2026-11-14T09-00-00-018Z": {
-      "frozenPct": 0.3,
-      "lag90S": 6.6,
-      "dwellThroughPct": 12.2,
+      "frozenPct": 0.31,
+      "lag90S": 7.15,
+      "dwellThroughPct": 11.9,
       "wrongWay": 0,
-      "wrongBranch": 2,
+      "wrongBranch": 3,
       "extraTurnBacks": 84,
-      "unmatchedTurnBacks": 92,
-      "standNoGpsMedM": 13,
-      "when": "2026-11-21"
+      "unmatchedTurnBacks": 91,
+      "standNoGpsMedM": 20,
+      "when": "2026-12-08"
     },
     "2026-11-17T15-00-00-001Z": {
       "frozenPct": 0.51,
