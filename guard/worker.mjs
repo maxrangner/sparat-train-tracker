@@ -91,6 +91,9 @@ export default {
       writesHigh = j.writesHigh ? 1 : 0;
       if (j.shut && state !== 'shut') { await setDoors(env, true); state = 'shut'; why = (test ? 'test: ' : '') + j.why; }
       if (j.writesHigh) why = state === 'shut' ? why : j.writesWhy;
+      // Open and writes no longer high: no reason left (Max's yes, 2026-12-08: the morning after the map's upload it
+      // still said "22525 writes in the last hour", the tile hour's words).
+      else if (state === 'open') why = '';
     } catch (e) { error = String(e.message).slice(0, 300); }
     await env.DB.prepare(`INSERT INTO guard (id, state, writes_high, why, at, last, error, test, allow) VALUES (1, ?1, ?2, ?3, ?4, ?5, ?6, 0, ?7)
       ON CONFLICT(id) DO UPDATE SET state = ?1, writes_high = ?2, why = ?3, at = ?4, last = ?5, error = ?6, test = 0`)
