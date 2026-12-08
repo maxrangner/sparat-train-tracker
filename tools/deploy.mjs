@@ -5,7 +5,12 @@
 //           in the bucket: every new or changed file first, index.html last, so a page being opened never mixes
 //           versions; files the new page no longer has are kept a day (pages already open may still ask for them),
 //           then deleted. Refused while that part is paused, and until the map's tiles are in the bucket
-//           (tiles/<date>/done.json, node tools/map-file.mjs tiles)
+//           (tiles/<date>/done.json, node tools/map-file.mjs tiles). Every page run keeps a copy of what it put up in
+//           data/site/builds/<site|dev|dev-light>/<version>-<commit>/ (the newest 10 of each part, KEEP_BUILDS)
+//   page --build <name>   the way back (launch plan Phase 3, 2026-12-08): puts a kept copy up again, nothing built,
+//           in the same order and with the same day's grace for the files it no longer has; its map tiles must still be
+//           in the bucket. A copy goes back only to the part it was built for (/dev's copies were built for /dev/)
+//   builds  the kept copies of that part, newest first, and which one is online
 //   mark    claims the buckets: the page's marker (.sparat-site, only into an empty bucket) and the paused page; the
 //           data bucket's marker (.sparat-data: the fetcher writes only where it is) and its robots.txt; nothing else
 //   list    what is in the bucket, by folder
@@ -16,7 +21,7 @@
 //   remove  undo: with --sub only that test page. Without --sub everything: the page's bucket (the map's tiles too)
 //           and the fetcher's data bucket, each marker last (a remove that stops halfway can be run again); stop the
 //           fetcher first. Only with --yes <the site's address> (https://xn--sprat-nra.app) typed out
-// Options: only --env, --sub, --yes (`--sub dev` or `--sub=dev`); an unknown one or one without its value stops the
+// Options: only --env, --sub, --yes, --build (`--sub dev` or `--sub=dev`); an unknown one or one without its value stops the
 // run before anything is read or sent.
 // --sub dev|dev-light (with page, list, remove, pause, resume): a test page in the site's folder dev/ (Max, 2026-11-24:
 //   the redesign "to test it away from home"): built for /dev/, it reads the site's own data and tiles; page writes
@@ -31,7 +36,7 @@
 // never written to; a run writes and deletes only its own page's names (never tiles/, the markers or the test pages'
 // folders from the site's own run).
 // What was put up is remembered in data/site/sparat{,-dev,-dev-light}.json (a file's fingerprint; when it left the page).
-import { readFileSync, writeFileSync, readdirSync, statSync, existsSync, mkdirSync } from 'node:fs';
+import { readFileSync, writeFileSync, readdirSync, statSync, existsSync, mkdirSync, rmSync, cpSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { join, basename } from 'node:path';
@@ -96,6 +101,7 @@ export function refused(rel) {
 // so the next time it left, the old stamp, more than a day old, had it deleted in that same run, under pages opened
 // minutes before). Returns { drop, wait }: to delete now, and kept.
 export const KEPT_MS = 24 * 3600e3;
+export const KEEP_BUILDS = 10;   // kept copies of the page per part (data/site/builds/), ~8 MB each
 export function leftThePage(record, inPage, onHost, now) {
   for (const rel of inPage) delete record.gone[rel];
   const drop = [], wait = [];
@@ -132,14 +138,14 @@ const { settingsIn } = await import('./key-search.mjs');
 const { createR2, withTries, SITE_BUCKET, DATA_BUCKET } = await import('../fetcher/r2.mjs');
 // The options, read before anything else (2026-12-04, v1 review r7-4: until then `--sub=dev`, `--sbu dev` or `--sub`
 // with its value forgotten acted on the whole real site). Only --env, --sub and --yes, each once and with its value.
-const USAGE = 'node tools/deploy.mjs page|mark|list|pause|resume|remove --env <settings file> [--sub dev|dev-light] [--yes <the site\'s address>, for remove without --sub]';
+const USAGE = 'node tools/deploy.mjs page|builds|mark|list|pause|resume|remove --env <settings file> [--sub dev|dev-light] [--build <kept copy>, with page] [--yes <the site\'s address>, for remove without --sub]';
 const stop = s => { console.log(`deploy: ${s}\n${USAGE}`); process.exit(2); };
 const what = process.argv[2];
 const opts = {};
 for (let i = 3; i < process.argv.length; i++) {
   const a = process.argv[i], m = /^--([a-z-]+)(=(.*))?$/.exec(a);
   if (!m) stop(`"${a}" is not an option`);
-  if (!['env', 'sub', 'yes'].includes(m[1])) stop(`unknown option --${m[1]}`);
+  if (!['env', 'sub', 'yes', 'build'].includes(m[1])) stop(`unknown option --${m[1]}`);
   if (m[1] in opts) stop(`--${m[1]} is given twice`);
   const v = m[2] !== undefined ? m[3] : process.argv[++i];
   if (v === undefined || v === '' || v.startsWith('-')) stop(`--${m[1]} has no value`);
@@ -149,10 +155,12 @@ const arg = n => opts[n];
 const SUB = arg('sub');
 // (tiles, all and rules went 2026-12-07: the map's tiles are put up by tools/map-file.mjs tiles, the rules by
 // tools/cloudflare.mjs apply)
-if (!['page', 'mark', 'list', 'pause', 'resume', 'remove'].includes(what)) stop(`"${what ?? ''}" is not something it does`);
-if (SUB !== undefined && (!SUBS.includes(SUB) || !['page', 'list', 'remove', 'pause', 'resume'].includes(what))) {
-  stop(`--sub takes ${SUBS.join(', ')}, with page, list, remove, pause or resume`);
+if (!['page', 'builds', 'mark', 'list', 'pause', 'resume', 'remove'].includes(what)) stop(`"${what ?? ''}" is not something it does`);
+if (SUB !== undefined && (!SUBS.includes(SUB) || !['page', 'builds', 'list', 'remove', 'pause', 'resume'].includes(what))) {
+  stop(`--sub takes ${SUBS.join(', ')}, with page, builds, list, remove, pause or resume`);
 }
+if (arg('build') !== undefined && what !== 'page') stop('--build goes only with page');
+if (arg('build') !== undefined && !/^[0-9A-Za-z.+-]+$/.test(arg('build'))) stop(`--build ${arg('build')}: a kept copy's name, as builds lists it`);
 if (arg('yes') !== undefined && (what !== 'remove' || SUB !== undefined)) stop('--yes goes only with remove without --sub');
 const envPath = arg('env');
 if (!envPath) stop('--env <settings file> is missing');
@@ -176,6 +184,23 @@ const PAGE_URL = `${SITE_URL}/${PRE}`;
 const recordPath = join(ROOT, 'data/site', `sparat${SUB ? `-${SUB}` : ''}.json`);
 const record = existsSync(recordPath) ? JSON.parse(readFileSync(recordPath, 'utf8')) : { files: {}, gone: {} };
 const saveRecord = () => { mkdirSync(join(ROOT, 'data/site'), { recursive: true }); writeFileSync(recordPath, JSON.stringify(record, null, 1)); };
+// The kept copies of this part's page (pageRun keeps each one it put up; page --build puts one back).
+const BUILDS = join(ROOT, 'data/site/builds', SUB ?? 'site');
+const keptBuilds = () => (existsSync(BUILDS) ? readdirSync(BUILDS) : [])
+  .filter(n => existsSync(join(BUILDS, n, 'build.json')))
+  .map(n => ({ name: n, ...JSON.parse(readFileSync(join(BUILDS, n, 'build.json'), 'utf8')) }))
+  .sort((a, b) => b.at.localeCompare(a.at));
+function keepBuild(dist, date) {
+  const { version } = JSON.parse(readFileSync(join(ROOT, 'package.json'), 'utf8'));
+  const git = a => spawnSync('git', a, { cwd: ROOT, encoding: 'utf8' }).stdout.trim();
+  const commit = (git(['rev-parse', '--short', 'HEAD']) || 'unknown') + (git(['status', '--porcelain']) ? '+' : '');
+  const name = `${version}-${commit}`, to = join(BUILDS, name);
+  rmSync(to, { recursive: true, force: true });
+  cpSync(dist, to, { recursive: true });
+  writeFileSync(join(to, 'build.json'), JSON.stringify({ part: SUB ?? 'site', version, commit, tiles: date, at: new Date().toISOString() }, null, 1));
+  for (const old of keptBuilds().filter(b => b.name !== name && b.name !== record.online).slice(KEEP_BUILDS - 2)) rmSync(join(BUILDS, old.name), { recursive: true, force: true });
+  return name;
+}
 const mapDate = () => readdirSync(join(ROOT, 'data/map')).map(f => /^sweden-(\d{4}-\d\d-\d\d)\.pmtiles$/.exec(f)?.[1]).filter(Boolean).sort().at(-1);
 
 // One file into the page's bucket, with its type and cache rule (the refusals first).
@@ -227,13 +252,25 @@ async function pageRun() {
   await ours();
   const part = SUB ?? 'site';
   if (pausedParts().includes(part)) throw new Error(`${PAGE_URL} is paused: node tools/deploy.mjs resume${SUB ? ` --sub ${SUB}` : ''} first`);
-  const date = mapDate();
-  if (!date) throw new Error('no data/map/sweden-<date>.pmtiles (node tools/map-file.mjs cut)');
-  if ((await withTries(() => page.head(`tiles/${date}/done.json`))).status !== 200) throw new Error(`the map's tiles of ${date} are not in the bucket yet: node tools/map-file.mjs tiles first`);
-  const b = spawnSync(process.execPath, ['tools/build-public.mjs', '--data', DATA_URL, '--tiles', `${SITE_URL}/tiles/${date}/{z}/{x}/{y}.pbf`, '--site', PAGE_URL,
-    ...(SUB ? ['--base', `/${SUB}/`] : ['--count', COUNT_URL])], { cwd: ROOT, stdio: 'inherit' });
-  if (b.status !== 0) throw new Error('build:public failed (or the key search found the key): nothing put up');
-  const dist = join(ROOT, 'dist-public');
+  const back = arg('build');   // the way back: a kept copy, nothing built
+  let date, dist;
+  if (back) {
+    dist = join(BUILDS, back);
+    if (!existsSync(join(dist, 'build.json'))) throw new Error(`no kept copy ${back} for ${PAGE_URL} (node tools/deploy.mjs builds${SUB ? ` --sub ${SUB}` : ''})`);
+    const meta = JSON.parse(readFileSync(join(dist, 'build.json'), 'utf8'));
+    if (meta.part !== (SUB ?? 'site')) throw new Error(`${back} was built for ${meta.part}, not ${SUB ?? 'site'}`);
+    date = meta.tiles;
+  } else {
+    date = mapDate();
+    if (!date) throw new Error('no data/map/sweden-<date>.pmtiles (node tools/map-file.mjs cut)');
+  }
+  if ((await withTries(() => page.head(`tiles/${date}/done.json`))).status !== 200) throw new Error(`the map's tiles of ${date} are not in the bucket${back ? '' : ' yet: node tools/map-file.mjs tiles first'}`);
+  if (!back) {
+    const b = spawnSync(process.execPath, ['tools/build-public.mjs', '--data', DATA_URL, '--tiles', `${SITE_URL}/tiles/${date}/{z}/{x}/{y}.pbf`, '--site', PAGE_URL,
+      ...(SUB ? ['--base', `/${SUB}/`] : ['--count', COUNT_URL])], { cwd: ROOT, stdio: 'inherit' });
+    if (b.status !== 0) throw new Error('build:public failed (or the key search found the key): nothing put up');
+    dist = join(ROOT, 'dist-public');
+  }
   const files = new Map();
   (function walk(d, rel) {
     for (const n of readdirSync(d)) {
@@ -241,7 +278,8 @@ async function pageRun() {
       if (statSync(p).isDirectory()) walk(p, r); else files.set(r, readFileSync(p));
     }
   })(dist, '');
-  if (!files.has('index.html')) throw new Error('no index.html in dist-public');
+  files.delete('build.json');   // (a kept copy's own note)
+  if (!files.has('index.html')) throw new Error(`no index.html in ${dist}`);
   for (const top of files.keys()) if (OURS.has(top.split('/')[0])) throw new Error(`the build has ${top}, which would clash with the site's own names`);
   for (const rel of files.keys()) if (!pageNameOk(rel)) throw new Error(`the build has ${rel}: Cloudflare's rule would refuse it (add it to PAGE_FILES or PAGE_DIRS in tools/deploy.mjs, then node tools/cloudflare.mjs apply)`);
   if (!SUB) files.set('robots.txt', Buffer.from(ROBOTS));   // (the root's robots.txt keeps search engines off dev/ too)
@@ -276,7 +314,9 @@ async function pageRun() {
   await many(drop, async rel => { await withTries(() => page.del(PRE + rel)); delete record.gone[rel]; delete record.files[rel]; });
   saveRecord();
   if (drop.length || wait.length) log(`page: ${drop.length} old files deleted, ${wait.length} kept until a day after they left the page`);
-  log(`page: ${PAGE_URL}`);
+  record.online = back ?? keepBuild(dist, date);
+  saveRecord();
+  log(`page: ${PAGE_URL} (${back ? 'the kept copy ' : 'kept as '}${record.online}; the way back: node tools/deploy.mjs builds${SUB ? ` --sub ${SUB}` : ''})`);
 }
 
 async function list() {
@@ -297,6 +337,13 @@ async function list() {
   for (const [k, v] of Object.entries(by).sort()) console.log(`${k.padEnd(28)} ${String(v.n).padStart(6)} files ${(v.b / 1e6).toFixed(1).padStart(8)} MB`);
 }
 
+function builds() {
+  const kept = keptBuilds();
+  if (!kept.length) { console.log(`no kept copies of ${PAGE_URL} yet (each page run keeps one)`); return; }
+  for (const b of kept) console.log(`${b.name.padEnd(24)} ${b.at.slice(0, 16).replace('T', ' ')} UTC  tiles ${b.tiles}${b.name === record.online ? '  <- online' : ''}`);
+  console.log(`put one back: node tools/deploy.mjs page --env ${envPath}${SUB ? ` --sub ${SUB}` : ''} --build <name>`);
+}
+
 async function removeAll(r2, prefix, mark) {
   const keys = (await withTries(() => r2.list(prefix))).keys.map(k => k.key).filter(k => k !== mark);
   if (keys.length) await withTries(() => r2.deleteMany(keys));
@@ -307,6 +354,7 @@ async function removeAll(r2, prefix, mark) {
 try {
   if (what === 'mark') await mark();
   else if (what === 'page') await pageRun();
+  else if (what === 'builds') builds();
   else if (what === 'list') { await ours(); await list(); }
   else if (what === 'pause' || what === 'resume') {
     await ours();
