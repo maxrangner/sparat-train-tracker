@@ -44,7 +44,11 @@ const REFUSED_WAIT = 10 * 60000;
 const REFUSED_MIN = 5, REFUSED_AFTER_MS = 60000, REFUSED_TRY_MS = 60000;
 export const WRITE_CAP = 60000;
 export const MARK = '.sparat-data';
-export const NAME = /^(live|passings|passings-add|planned|planned-add|disruptions|stats|arrivals|arrivals-add|stations|card-\d\d|board-\d\d|day-\d\d|taps-add|taps-index|messages|history|daysum)-\d+\.json$/;
+// The kinds of file the fetcher makes (the name's start; \d\d: a group's two digits). Also the data address's rule at
+// Cloudflare (tools/cloudflare.mjs DATA_PREFIXES): only these names reach the bucket.
+export const KINDS = ['live', 'passings', 'passings-add', 'planned', 'planned-add', 'disruptions', 'stats', 'arrivals', 'arrivals-add',
+  'stations', 'card-\\d\\d', 'board-\\d\\d', 'day-\\d\\d', 'taps-add', 'taps-index', 'messages', 'history', 'daysum'];
+export const NAME = new RegExp(`^(${KINDS.join('|')})-\\d+\\.json$`);
 export const DATA_HEADERS = { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip', 'Cache-Control': 'public, max-age=300' };
 // Every request has a time limit (2026-11-24, TODO 69: one write one.com never answered held the uploads 90 minutes).
 // Past it the line counts as broken: R2 is looked at again, the file waits.

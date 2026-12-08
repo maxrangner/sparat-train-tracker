@@ -48,6 +48,14 @@ export const MARK = '.sparat-site';
 export const PAUSED_PAGE = 'paused.html';
 // Never part of the page's own files, never judged by its run: the map's tiles, the marker, the paused page, the test pages.
 export const OURS = new Set(['tiles', MARK, PAUSED_PAGE, ...SUBS]);
+// The page's own names at its top (and the test pages' under dev/, dev-light/): the only ones Cloudflare lets through to
+// the bucket (2026-12-08, the review of the move: a made-up address cost an R2 read each; tools/cloudflare.mjs builds
+// its rule from these). A page run refuses a build with a top-level name not here: add it, then run
+// node tools/cloudflare.mjs apply, then the page.
+export const PAGE_FILES = ['index.html', 'robots.txt', PAUSED_PAGE, 'rail-net.json', 'stop-places.json', 'sweden-mask.json', 'og.jpg',
+  'apple-touch-icon.png', 'licences.txt'];
+export const PAGE_DIRS = ['assets', 'map', 'glyphs', 'fonts'];
+export const pageNameOk = rel => (rel.includes('/') ? PAGE_DIRS.includes(rel.split('/')[0]) : PAGE_FILES.includes(rel));
 
 // Cache-Control for a file of the page, by its path inside the page (dev/'s files as the site's): what one.com's
 // .htaccess files said. The page itself is asked again every visit (a new version shows at once); the few named
@@ -235,6 +243,7 @@ async function pageRun() {
   })(dist, '');
   if (!files.has('index.html')) throw new Error('no index.html in dist-public');
   for (const top of files.keys()) if (OURS.has(top.split('/')[0])) throw new Error(`the build has ${top}, which would clash with the site's own names`);
+  for (const rel of files.keys()) if (!pageNameOk(rel)) throw new Error(`the build has ${rel}: Cloudflare's rule would refuse it (add it to PAGE_FILES or PAGE_DIRS in tools/deploy.mjs, then node tools/cloudflare.mjs apply)`);
   if (!SUB) files.set('robots.txt', Buffer.from(ROBOTS));   // (the root's robots.txt keeps search engines off dev/ too)
   // Every file checked before the first goes up: a refused name or an unknown ending stops the run with nothing changed.
   for (const rel of files.keys()) { const no = refused(rel) ?? (contentTypeFor(rel) ? null : `${rel}: no Content-Type for its ending`); if (no) throw new Error(no); }
