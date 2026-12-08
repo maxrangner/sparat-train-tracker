@@ -10,6 +10,11 @@
      sheet glides down, src/pages/train.js level, and the line stays at the top the whole way; 2026-12-05) */
   :is(#sheet[data-h="2"] .pg #panel, .pg #panel.full) > .panel-head { position: sticky; top: 0; z-index: 3; background: var(--bg);
     box-shadow: 0 -12px 0 var(--bg), 0 6px 0 var(--bg); }
+  /* The card's "Loading the route" tile shows only after 0.3 s (Max, 2026-12-08: a flicker of a loading screen on
+     opening most cards since the move to Cloudflare, whose first fetch of a file takes ~150 ms): a quick answer fills
+     the card with no tile seen; the tile's room is kept all along, so the card's height doesn't change. */
+  #panel > .state.loading { animation: card-wait .15s .3s both; }
+  @keyframes card-wait { from { opacity: 0; } }
   #panel .panel-head { position: relative; }
   #panel .panel-head > .sh-up { width: 40px; height: 40px; }
   .panel-buttons { display: flex; align-items: center; gap: 6px; }
