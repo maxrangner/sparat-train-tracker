@@ -9,6 +9,12 @@ Description=Spårat fetcher (Trafikverket -> small files for the map)
 # (time-sync.target: start once the clock is set from the internet, if systemd-time-wait-sync is on; 2026-11-22)
 Wants=network-online.target time-sync.target
 After=network-online.target time-sync.target
+# After 5 starts within 10 minutes systemd stops trying (2026-12-08, the review of the move: a fetcher that crashed at
+# every start was started again for ever, each start writing ~110 files to R2 and loading Trafikverket's timetable).
+# The monitor then mails "the fetcher is not running". Started again by hand once the cause is fixed:
+# sudo systemctl reset-failed sparat-fetcher, then sudo systemctl start sparat-fetcher (sparat update does both itself).
+StartLimitIntervalSec=600
+StartLimitBurst=5
 
 [Service]
 Type=simple
