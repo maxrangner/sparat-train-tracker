@@ -5,7 +5,7 @@
 //   node tools/cloudflare.mjs pause|resume site|dev|dev-light --env ...   the "paused" page on or off for that part
 //   node tools/cloudflare.mjs guard open [--month]|test --env ...    open the doors the guard shut (--month: and give the
 //                                                                    month 2 million reads more) / make it shut them once
-//   node tools/cloudflare.mjs check   --env ...                      step 2's test (test files, removed afterwards)
+//   node tools/cloudflare.mjs check   --env ...                      step 2's test (test files, removed afterwards); refused once the site is up
 //   node tools/cloudflare.mjs www     --env ...                      only the www.spårat.app forward (apply does it too)
 //   node tools/cloudflare.mjs probe   --env ...                      reads only: asks the live addresses for names that are
 //                                                                    ours (let through) and made-up ones (turned away, 403)
@@ -408,6 +408,16 @@ async function guard(what) {
 // ---------- check (step 2's test) ----------
 async function check() {
   const page = createR2(cfg, SITE_BUCKET), data = createR2(cfg, DATA_BUCKET);
+  // Only before the site is up (2026-12-08, the review of the move: run now, it would put its test pages over the live
+  // index.html, dev/index.html and paused.html and delete them afterwards, and undo a pause of dev): refused while any
+  // of them is in the bucket or anything is paused; nothing is written then. After the move use probe (reads only).
+  const live = [];
+  for (const k of ['index.html', 'dev/index.html', 'dev-light/index.html', 'paused.html']) if ((await page.head(k)).status === 200) live.push(k);
+  const pausedNow = pausedIn(await rulesOf('http_request_transform'));
+  if (live.length || pausedNow.length) {
+    say(`check refused: the site is up (${[...live, ...pausedNow.map(p => `${p} paused`)].join(', ')}); it would overwrite and delete those. Nothing was written. Use: node tools/cloudflare.mjs probe`);
+    process.exitCode = 2; return;
+  }
   const tag = randomBytes(4).toString('hex');
   const fails = [];
   const ok = (cond, what) => { console.log(`${cond ? 'ok  ' : 'FAIL'} ${what}`); if (!cond) fails.push(what); };
