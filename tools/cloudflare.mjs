@@ -7,6 +7,8 @@
 //                                                                    month 2 million reads more) / make it shut them once
 //   node tools/cloudflare.mjs check   --env ...                      step 2's test (test files, removed afterwards)
 //   node tools/cloudflare.mjs www     --env ...                      only the www.spårat.app forward (apply does it too)
+//   node tools/cloudflare.mjs probe   --env ...                      reads only: asks the live addresses for names that are
+//                                                                    ours (let through) and made-up ones (turned away, 403)
 // The settings file holds CF_API_TOKEN ("Spårat setup") and CF_GUARD_TOKEN ("Spårat guard"), put there by Max.
 // apply writes R2_ACCOUNT_ID, R2_ACCESS_KEY_ID, R2_SECRET_ACCESS_KEY into it: the S3 keys of the setup token
 // (Cloudflare's rule, developers.cloudflare.com/r2/api/tokens: the key id is the token's id, the secret the SHA-256
@@ -24,13 +26,15 @@ import { settingsIn } from './key-search.mjs';
 import { createR2, SITE_BUCKET, DATA_BUCKET } from '../fetcher/r2.mjs';
 import { TABLES as COUNT_TABLES } from '../count/worker.mjs';
 import { extraFor, MONTH_EXTRA } from '../guard/worker.mjs';
+import { KINDS } from '../fetcher/upload.mjs';
+import { PAGE_FILES, PAGE_DIRS, SUBS } from './deploy.mjs';
 
 const args = process.argv.slice(2);
 const arg = n => { const i = args.indexOf(n); return i < 0 ? null : args[i + 1]; };
-const USAGE = 'usage: node tools/cloudflare.mjs apply|www|state|check|pause <part>|resume <part>|guard open|test --env <settings file>';
+const USAGE = 'usage: node tools/cloudflare.mjs apply|www|state|probe|check|pause <part>|resume <part>|guard open [--month]|test --env <settings file>';
 const mode = args[0];
 const envPath = arg('--env');
-if (!envPath || !['apply', 'www', 'state', 'check', 'pause', 'resume', 'guard'].includes(mode)) { console.log(USAGE); process.exit(2); }
+if (!envPath || !['apply', 'www', 'state', 'probe', 'check', 'pause', 'resume', 'guard'].includes(mode)) { console.log(USAGE); process.exit(2); }
 
 export const ZONE = 'xn--sprat-nra.app';
 export const PAGE_HOST = ZONE, DATA_HOST = `data.${ZONE}`;
@@ -131,18 +135,62 @@ const pausedCacheRule = { ref: 'sparat-cache-paused', description: 'Spårat: the
   action: 'set_cache_settings', expression: `${onPage} and ${PATH} eq "/paused.html"`, action_parameters: { cache: true,
     edge_ttl: { mode: 'override_origin', default: 60 }, browser_ttl: { mode: 'respect_origin' } } };
 // (Cloudflare's own block page, 403: a custom response is not on the free plan: "not entitled to use a custom response")
+// What Cloudflare lets through to the buckets and the count (2026-12-08, the review of the move, Max: all picked): an
+// address that can't be ours (a made-up file name, a page file with ?junk, a POST of a megabyte to the count) is
+// turned away before it costs an R2 read or a Worker run. The free plan has no patterns (no regex), so names are
+// told by how they start; a random name of the right kind still reaches the bucket (one read, as before; the guard
+// counts it).
+//   data: only the fetcher's kinds (fetcher/upload.mjs KINDS), .json, at most 48 characters, and robots.txt.
+//   page: its own names (tools/deploy.mjs PAGE_FILES, PAGE_DIRS; the test pages' the same under dev/, dev-light/), the
+//     map's tiles (.pbf, nothing after ?), the paused page; a ? only on the page itself (shared links: ?train=) and
+//     ?v= on a .json file (the versioned ones: tracks, stopping places, map style, mask).
+//   count: POST /i with exactly the 14 bytes the page sends (src/count.js: 12 letters, a space, a or s), OPTIONS /i,
+//     GET /lines and GET /guard.
+export const DATA_PREFIXES = [...new Set(KINDS.map(k => `/${k.replace(/\\d\\d$/, '').replace(/-?$/, '-')}`))]
+  .filter((p, _, all) => !all.some(q => q !== p && p.startsWith(q)));
+const inList = list => `{${list.map(x => JSON.stringify(x)).join(' ')}}`;
+const pageNames = () => {
+  const roots = ['', ...SUBS.map(s => `/${s}`)];
+  const files = roots.flatMap(r => PAGE_FILES.map(f => `${r}/${f}`)), dirs = roots.flatMap(r => PAGE_DIRS.map(d => `${r}/${d}/`));
+  // (with the index.html each is rewritten to: the custom rules see the address after the URL rules; measured
+  // 2026-12-08, the probe: /?train=1234 was turned away)
+  const index = ['/', '/index.html', ...SUBS.flatMap(s => [`/${s}`, `/${s}/`, `/${s}/index.html`])];
+  return { files, dirs, index };
+};
+export function junkExpressions() {
+  const { files, dirs, index } = pageNames();
+  const dataOk = `(${DATA_PREFIXES.map(p => `starts_with(${PATH}, "${p}")`).join(' or ')}) and ends_with(${PATH}, ".json") and len(${PATH}) le 48`;
+  const pageOk = `(${PATH} in ${inList([...index, ...files])} or ${dirs.map(d => `starts_with(${PATH}, "${d}")`).join(' or ')}`
+    + ` or (starts_with(${PATH}, "/tiles/") and ends_with(${PATH}, ".pbf") and http.request.uri.query eq ""))`;
+  const queryOk = `(http.request.uri.query eq "" or ${PATH} in ${inList(index)} or (starts_with(http.request.uri.query, "v=") and ends_with(${PATH}, ".json")))`;
+  const countOk = `((${PATH} eq "/i" and ((http.request.method eq "POST" and any(http.request.headers["content-length"][*] eq "14")) or http.request.method eq "OPTIONS"))`
+    + ` or (http.request.method eq "GET" and ${PATH} in {"/lines" "/guard"}))`;
+  return {
+    data: `http.host eq "${DATA_HOST}" and (not http.request.method in {"GET" "HEAD"} or http.request.uri.query ne "" or not (${dataOk} or ${PATH} eq "/robots.txt"))`,
+    page: `${onPage} and (not http.request.method in {"GET" "HEAD"} or not ${pageOk} or not ${queryOk})`,
+    count: `http.host eq "${COUNT_HOST}" and not ${countOk}`,
+  };
+}
 const wafRules = guardOn => [
   // (all but the paused page: the guard's URL rule sends every page address there, and Cloudflare's rules see the
   // address as rewritten by then)
   { ref: 'sparat-guard', description: 'Spårat: the guard shut the doors (guard/worker.mjs)', action: 'block', enabled: guardOn,
     expression: `${onBoth} and not (${onPage} and ${PATH} eq "/paused.html")` },
-  { ref: 'sparat-data-junk', description: 'Spårat: the data address answers only GET/HEAD of a .json name, nothing after ?', action: 'block',
-    expression: `http.host eq "${DATA_HOST}" and (not http.request.method in {"GET" "HEAD"} or http.request.uri.query ne "" or (not ends_with(${PATH}, ".json") and ${PATH} ne "/robots.txt"))` },
-  { ref: 'sparat-page-junk', description: 'Spårat: the page answers only GET/HEAD; map tiles only .pbf, nothing after ?', action: 'block',
-    expression: `${onPage} and (not http.request.method in {"GET" "HEAD"} or (starts_with(${PATH}, "/tiles/") and (http.request.uri.query ne "" or not ends_with(${PATH}, ".pbf"))))` },
+  { ref: 'sparat-data-junk', description: 'Spårat: the data address answers only GET/HEAD of the fetcher\'s names, nothing after ?', action: 'block',
+    expression: junkExpressions().data },
+  { ref: 'sparat-page-junk', description: 'Spårat: the page answers only GET/HEAD of its own names; ? only on the page and ?v= on .json', action: 'block',
+    expression: junkExpressions().page },
+  { ref: 'sparat-count-junk', description: 'Spårat: the count answers only its three uses (POST /i of 14 bytes, GET /lines, GET /guard)', action: 'block',
+    expression: junkExpressions().count },
 ];
-const rateRule = { ref: 'sparat-speed', description: 'Spårat: more than 300 requests in 10 s from one address: blocked for 10 s', action: 'block',
-  expression: `starts_with(${PATH}, "/")`,
+// The speed limit (free plan: one rule, by address, on the path alone): the map's tiles and the page's built files
+// don't count (2026-12-08, the review of the move: a school or a train's wifi opening the link together, ~80 requests
+// a start each, was blocked mid-start). They are kept at Cloudflare, so a flood of them costs no R2 read; the rule
+// that turns away made-up names stands before it. (Its block page is Cloudflare's own: a custom answer is not on the
+// free plan.)
+const RATE_FREE = ['/tiles/', '/assets/', '/map/', '/glyphs/', '/fonts/', ...SUBS.flatMap(s => ['assets', 'map', 'glyphs', 'fonts'].map(d => `/${s}/${d}/`))];
+const rateRule = { ref: 'sparat-speed', description: 'Spårat: more than 300 requests in 10 s from one address (not tiles, built files): blocked for 10 s', action: 'block',
+  expression: `starts_with(${PATH}, "/") and not (${RATE_FREE.map(p => `starts_with(${PATH}, "${p}")`).join(' or ')})`,
   ratelimit: { characteristics: ['cf.colo.id', 'ip.src'], period: 10, requests_per_period: 300, mitigation_timeout: 10 } };
 
 // www.spårat.app forwards to spårat.app (Max, 2026-12-08: "www forwarding to without"): the path and the ?… kept, a
@@ -271,7 +319,7 @@ async function apply() {
 
   // 2. rules (each phase's set replaced whole; the guard's block keeps its state; the pause rules theirs)
   const guardOn = (await rulesOf('http_request_firewall_custom')).find(r => r.ref === 'sparat-guard')?.enabled === true;
-  await putRules('http_request_firewall_custom', wafRules(guardOn)); say(`custom rules: 3 (the guard's block ${guardOn ? 'ON' : 'off'})`);
+  await putRules('http_request_firewall_custom', wafRules(guardOn)); say(`custom rules: 4 (the guard's block ${guardOn ? 'ON' : 'off'})`);
   await putRules('http_ratelimit', [rateRule]); say('speed limit: 300 requests / 10 s / address');
   try { await putRules('http_request_cache_settings', [cacheRule(true), tilesCacheRule, pausedCacheRule]); say('cache rules: own Cache-Control decides, 4xx never kept; a missing map tile kept a day; the paused page a minute'); }
   catch (e) { await putRules('http_request_cache_settings', [cacheRule(false)]); say(`cache rule without the 4xx part (refused: ${e.message})`); }
@@ -447,6 +495,40 @@ async function check() {
   console.log('the guard: run `node tools/cloudflare.mjs guard test`, then `state` after 5-20 minutes, then `guard open`');
   process.exitCode = fails.length ? 1 : 0;
 }
+// ---------- probe (2026-12-08): the address rules, live, reading only ----------
+// Each address asked once (no file is written; the count gets no line: its 14-byte message is not a valid one, so the
+// Worker answers 400 when the rule lets it through). Ours: anything but 403. Made up: 403 (Cloudflare's block).
+async function probe() {
+  const P = `https://${PAGE_HOST}`, D = `https://${DATA_HOST}`, C = `https://${COUNT_HOST}`;
+  const html = await (await fetch(`${P}/`)).text();
+  const asset = /src="\/(assets\/[^"]+\.js)"/.exec(html)?.[1];
+  const slot = Math.floor(Date.now() / 5000) - 2;
+  const tileDate = /tiles\/(\d{4}-\d\d-\d\d)\//.exec(html)?.[1] ?? '2026-11-09';
+  const ours = [['/', P + '/'], ['/?train=1234', P + '/?train=1234'], ['/dev/?train=1234', P + '/dev/?train=1234'], ['/dev/', P + '/dev/'], ['/dev', P + '/dev'], ['/index.html', P + '/index.html'],
+    ['rail-net.json?v=…', P + '/rail-net.json?v=x1'], ['sweden-mask.json', P + '/sweden-mask.json'], ['map/light.json', P + '/map/light.json'],
+    ...(asset ? [[asset, `${P}/${asset}`]] : []), ['a map tile', `${P}/tiles/${tileDate}/0/0/0.pbf`], ['robots.txt', P + '/robots.txt'], ['paused.html', P + '/paused.html'],
+    ['/dev/rail-net.json', P + '/dev/rail-net.json'], ['data: a live file', `${D}/live-${slot}.json`], ['data: a missing history file', `${D}/history-1.json`],
+    ['data: robots.txt', D + '/robots.txt'], ['count: /guard', C + '/guard'], ['count: OPTIONS /i', C + '/i', { method: 'OPTIONS' }],
+    ['count: POST /i, 14 bytes (not a valid id: 400)', C + '/i', { method: 'POST', body: 'XXXXXXXXXXXX s' }]];
+  const junk = [['/favicon.ico', P + '/favicon.ico'], ['/x.php', P + '/x.php'], ['/random.json', P + '/random.json'], ['/licences.txt?x=1', P + '/licences.txt?x=1'],
+    ['rail-net.json?x=1', P + '/rail-net.json?x=1'], ['/assets/x.js?x', P + '/assets/x.js?x'], ['a tile with ?x', `${P}/tiles/${tileDate}/0/0/0.pbf?x`],
+    ['/tiles/x.txt', P + '/tiles/x.txt'], ['a PUT to the page', P + '/index.html', { method: 'PUT', body: 'x' }], ['/dev/x.txt', P + '/dev/x.txt'],
+    ['data: /x.json', D + '/x.json'], ['data: a live file with ?x', `${D}/live-${slot}.json?x`], ['data: /random-1.json', D + '/random-1.json'],
+    ['data: a POST', D + '/live-1.json', { method: 'POST', body: 'x' }], ['data: the marker', D + '/.sparat-data'], ['data: a very long name', `${D}/live-${'1'.repeat(60)}.json`],
+    ['count: GET /i', C + '/i'], ['count: POST /i, 15 bytes', C + '/i', { method: 'POST', body: 'XXXXXXXXXXXX s!' }],
+    ['count: POST /i, 1000 bytes', C + '/i', { method: 'POST', body: 'x'.repeat(1000) }], ['count: /x', C + '/x'], ['count: POST /lines', C + '/lines', { method: 'POST', body: 'x' }]];
+  let bad = 0;
+  for (const [want, list] of [['ours', ours], ['made up', junk]]) for (const [what, url, init] of list) {
+    let st;
+    try { const r = await fetch(url, { redirect: 'manual', ...init }); st = r.status; await r.arrayBuffer().catch(() => {}); } catch (e) { st = `error ${e.message}`; }
+    const good = want === 'ours' ? st !== 403 && typeof st === 'number' : st === 403;
+    if (!good) bad++;
+    console.log(`${good ? 'ok  ' : 'FAIL'} ${want === 'ours' ? 'let through' : 'turned away'}: ${what} (${st})`);
+  }
+  console.log(bad ? `probe: ${bad} FAILED` : 'probe: all ok');
+  process.exitCode = bad ? 1 : 0;
+}
+
 // R2's operations of the last hour, per name and action (the test's names only, when tag is given).
 async function r2Counts(tag) {
   const now = Date.now();
@@ -469,3 +551,4 @@ else if (mode === 'state') await state();
 else if (mode === 'pause' || mode === 'resume') await setPause(args[1], mode === 'pause');
 else if (mode === 'guard') await guard(args[1]);
 else if (mode === 'check') await check();
+else if (mode === 'probe') await probe();

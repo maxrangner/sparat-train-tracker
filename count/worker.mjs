@@ -34,7 +34,10 @@ export async function handle(request, env, now = Date.now()) {
   if (url.pathname === '/i') {
     if (method === 'OPTIONS') return answer(204);
     if (method !== 'POST') return answer(405);
-    if (Number(request.headers.get('content-length') ?? 0) > 200) return answer(400);
+    // (a message without its size is refused too: the whole of it was read before being cut to 200 characters; 2026-12-08,
+    // the review of the move. Cloudflare's rule lets only 14 bytes through: tools/cloudflare.mjs junkExpressions)
+    const size = request.headers.get('content-length');
+    if (size === null || !(Number(size) <= 200)) return answer(400);
     const m = /^([a-z0-9]{12}) ([as])$/.exec((await request.text()).slice(0, 200).trim());
     if (!m) return answer(400);
     const day = swedishDay(now);

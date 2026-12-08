@@ -92,7 +92,9 @@ function d1({ failInsert = false } = {}) {
   return { db, env: { DB, COUNT_SECRET: 's3cret-s3cret-s3cret' } };
 }
 const SECRET = 's3cret-s3cret-s3cret';
-const post = (env, body, t = Date.now(), method = 'POST') => handle(new Request('https://count.x/i', { method, ...(method === 'POST' ? { body } : {}) }), env, t);
+// (with its size, as a browser sends it: count/worker.mjs refuses a message without one since 2026-12-08)
+const post = (env, body, t = Date.now(), method = 'POST', size = true) => handle(new Request('https://count.x/i', { method,
+  ...(method === 'POST' ? { body, headers: size && body !== null ? { 'content-length': String(Buffer.byteLength(body)) } : {} } : {}) }), env, t);
 const linesOf = (env, day, from = 0, secret = SECRET) => handle(new Request(`https://count.x/lines?day=${day}&from=${from}`, { headers: secret ? { 'x-count-secret': secret } : {} }), env);
 const reader = env => createCountReader({ COUNT_URL: 'https://count.x/i', COUNT_SECRET: SECRET }, { fetch: (u, o) => handle(new Request(u, o), env) });
 const sweDay = t => new Date(t).toLocaleDateString('sv-SE', { timeZone: 'Europe/Stockholm' });
@@ -109,6 +111,8 @@ const sweDay = t => new Date(t).toLocaleDateString('sv-SE', { timeZone: 'Europe/
   check(`the counter: wrong lines refused (${refused.join(' ')}), a plain visit too (${get}), OPTIONS ${opt}; nothing kept`,
     refused.every(s => s === 400) && get === 405 && opt === 204 && (await (await linesOf(env, day)).text()).split('\n').length === 3);
   const none = (await linesOf(env, day, 0, null)).status, wrong = (await linesOf(env, day, 0, 's3cret-s3cret-s3creX')).status, short = (await linesOf(env, day, 0, 's3cret')).status;
+  check('the counter: a message without its size refused (400), nothing kept', (await post(env, 'abcdefghij14 s', t, 'POST', false)).status === 400
+    && (await (await linesOf(env, day)).text()).split('\n').length === 3);
   check(`the counter: the lines only with the key (none ${none}, a wrong one ${wrong}, a part of it ${short})`, none === 403 && wrong === 403 && short === 403);
   check('the counter: a day with no lines reads empty; a malformed day refused', (await (await linesOf(env, '2026-11-20')).text()) === '' && (await linesOf(env, '../x')).status === 400);
   const g = await handle(new Request('https://count.x/guard'), env);
