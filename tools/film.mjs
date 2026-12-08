@@ -294,6 +294,15 @@ const cancelledTrip = p => p.evaluate(() => {
   window.__tv.useSavedRoutes(async () => ({ TrainAnnouncement: [row('M', 'Avgang', 5), row('Lu', 'Ankomst', 17), row('Lu', 'Avgang', 19), row('Hm', 'Ankomst', 45)] }));
   return r.id;
 });
+// A trip made up for a train on the map (Malmö C → Lund C → Hässleholm C), its answer held back ms (a first fetch from
+// Cloudflare, 2026-12-08: the card's loading tile shows only after 0.3 s): its id
+const slowTrip = async (p, ms) => (await until(p, () => window.__trains?.reports().some(x => /^\d+$/.test(String(x.number))), 20000), p.evaluate((ms) => {
+  const r = window.__trains.reports().find(x => /^\d+$/.test(String(x.number)));
+  const row = (sig, act, min) => ({ ActivityType: act, Advertised: true, AdvertisedTimeAtLocation: new Date(window.__now() + min * 60000).toISOString(), AdvertisedTrainIdent: String(r.number),
+    Canceled: false, Deleted: false, LocationSignature: sig, OperationalTrainNumber: r.operational, ScheduledDepartureDateTime: `${r.date}T00:00:00.000+01:00`, FromLocation: [{ LocationName: 'M' }], ToLocation: [{ LocationName: 'Hm' }] });
+  window.__tv.useSavedRoutes(async () => { await new Promise(res => setTimeout(res, ms)); return { TrainAnnouncement: [row('M', 'Avgang', 5), row('Lu', 'Ankomst', 17), row('Lu', 'Avgang', 19), row('Hm', 'Ankomst', 45)] }; });
+  return r.id;
+}, ms));
 // The page's saved routes (useSavedRoutes) or boards (useSavedBoards) fail as a cut connection does (a TypeError,
 // "Failed to fetch") or as a server's bad answer ("card-17.json: 503")
 const failing = (p, what, cut) => p.evaluate((what, cut) => window.__tv[what](async () => { throw cut ? new TypeError('Failed to fetch') : new Error('card-17.json: 503'); }), what, cut);
@@ -667,6 +676,8 @@ const SCENES = [
     ms: 2500, after: async (p) => { await until(p, () => Boolean(window.__stack?.top()), 30000); await lookChosen(p, 'auto'); } },
   // (a card or a board that can't be loaded: one plain sentence in the page's language, no computer text after it;
   // Max, 2026-12-05. The connection cut; a server's bad answer; a station's board)
+  { name: 'train card quick route', setup: async (p) => { await inSwedish(p); await ownTimetable(p); p.__id = await slowTrip(p, 200); }, act: p => openKey(p, `train:${p.__id}`), ms: 1200 },
+  { name: 'train card slow route', setup: async (p) => { await inSwedish(p); await ownTimetable(p); p.__id = await slowTrip(p, 1200); }, act: p => openKey(p, `train:${p.__id}`), ms: 2000 },
   { name: 'train card load fails', setup: async (p) => { await inSwedish(p); await ownTimetable(p); await failing(p, 'useSavedRoutes', true); p.__id = (await publicTrains(p))[0]; }, act: p => openKey(p, `train:${p.__id}`), ms: 1800 },
   { name: 'train card load fails other', setup: async (p) => { await inSwedish(p); await ownTimetable(p); await failing(p, 'useSavedRoutes', false); p.__id = (await publicTrains(p))[0]; }, act: p => openKey(p, `train:${p.__id}`), ms: 1800 },
   { name: 'station board load fails', setup: async (p) => { await inSwedish(p); await ownTimetable(p); await failing(p, 'useSavedBoards', true); }, act: station, ms: 1800 },
