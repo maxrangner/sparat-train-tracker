@@ -60,6 +60,11 @@ export const KINDS = ['live', 'passings', 'passings-add', 'planned', 'planned-ad
   'stations', 'card-\\d\\d', 'board-\\d\\d', 'day-\\d\\d', 'taps-add', 'taps-index', 'messages', 'history', 'daysum'];
 export const NAME = new RegExp(`^(${KINDS.join('|')})-\\d+\\.json$`);
 export const DATA_HEADERS = { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip', 'Cache-Control': 'public, max-age=300' };
+// The day's history files are made once and never change (fetcher/history.mjs: one per 15 minutes, put when it ends),
+// and Rewind reads a day of them: kept a day, by browsers and Cloudflare, not asked again every 5 minutes (2026-12-08,
+// the review of the move).
+export const HISTORY_HEADERS = { ...DATA_HEADERS, 'Cache-Control': 'public, max-age=86400, immutable' };
+export const headersFor = name => (name.startsWith('history-') ? HISTORY_HEADERS : DATA_HEADERS);
 // Every request has a time limit (2026-11-24, TODO 69: one write one.com never answered held the uploads 90 minutes).
 // Past it the line counts as broken: R2 is looked at again, the file waits.
 export const CALL_MS = 30000;
@@ -298,7 +303,7 @@ export function createUploader(cfg, log, { keep = () => false, fetch = globalThi
       sending = job;
       try {
         if (job.op === 'put') {
-          await r2.put(job.name, job.f.gz, DATA_HEADERS);   // packed: R2 hands it out as it is, saying gzip
+          await r2.put(job.name, job.f.gz, headersFor(job.name));   // packed: R2 hands it out as it is, saying gzip
           if (!mine()) break;                                // the session changed meanwhile: the job waits for the new loop
           stats.ok++; stats.writesToday++; stats.lastOkAt = Date.now(); stats.lastMs = Date.now() - t; stats.bytes += job.f.gz.length;
           saveCap();

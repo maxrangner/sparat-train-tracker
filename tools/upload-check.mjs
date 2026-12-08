@@ -91,6 +91,12 @@ for (const [what, c] of [['no account id', { ...cfg, R2_ACCOUNT_ID: '' }], ['an 
   check('marked bucket: only that one write', JSON.stringify(r.puts()) === '["live-123.json"]', JSON.stringify(r.ops));
   check('every request signed for R2 (region auto, service s3)', r.auth.length > 0 && r.auth.every(a => /\/auto\/s3\/aws4_request/.test(a)), r.auth[0]);
 }
+// (a history file, made once and never changed: kept a day; 2026-12-08)
+{
+  const r = await run(marked(), async up => { up.add('history-123.json', { ...live, kind: 'history' }); await wait(30); });
+  const o = r.objects.get('history-123.json');
+  check(`a history file: Cache-Control a day, immutable ("${o?.headers['cache-control']}")`, o?.headers['cache-control'] === 'public, max-age=86400, immutable' && o.headers['content-encoding'] === 'gzip', JSON.stringify(r.ops));
+}
 
 // 3. A bucket that is not Spårat's, or keys refused: nothing at all is written, the reason is told.
 {

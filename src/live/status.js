@@ -6,6 +6,7 @@
 import { t } from '../i18n.js';
 import { hhmm } from '../clock.js';
 import { createConnection, pillText } from '../connection.js';
+import { DATA_BLOCKED } from '../files-source.js';
 
 const BEAT_MS = 10000;          // the live dot pulses for fresh data at most this often
 const FRESH_MS = 60000;         // the connection screen's "fresh" trains: a report within this
@@ -25,7 +26,7 @@ export function createStatus({ feeds, trains, stations, stats, panel, frame, mod
   // How things stand at t: worked out once, for the pill, the connection screen and the card.
   function situation(tNow = now()) {
     return { tNow, noData: feeds.noData(tNow), paused: state.positions === 'paused' && state.pausedSince !== null,
-      outdated: state.positions === 'outdated', error: feeds.error() };
+      outdated: state.positions === 'outdated', error: feeds.error(), blocked: state.errors.positions === DATA_BLOCKED };
   }
   // The card's line for a train's state (trains.stateOf): '' when it simply follows its GPS.
   function statusLine(st, noData) {
@@ -48,12 +49,13 @@ export function createStatus({ feeds, trains, stations, stats, panel, frame, mod
   }
   // The connection screen: the state in words, the chain from Trafikverket to this phone, three numbers.
   function showConn(s = situation()) {
-    const { tNow, noData, paused, outdated, error } = s;
+    const { tNow, noData, paused, outdated, error, blocked } = s;
     const m = state.positions;
     const [st, title, text] = replay ? ['replay', t('connReplay'), t('connReplayText', hhmm(tNow))]
       : outdated ? ['bad', t('needsUpdate'), t('connOutdatedText')]
       : paused ? ['bad', t('livePausedSince', clock(state.pausedSince)), t('connPausedText')]
       : noData ? ['bad', t('connNoData', clock(feeds.lastDataAt)), t('connNoDataText')]
+      : blocked ? ['bad', t('connBlocked'), t('connBlockedText')]
       : error ? ['bad', t('connProblem'), error]
       : m === 'starting' ? ['slow', modeText(m), t('connStartText')]
       : m !== 'stream' ? ['slow', modeText(m), t('connSlowText')]
@@ -82,9 +84,9 @@ export function createStatus({ feeds, trains, stations, stats, panel, frame, mod
     // Each second: the pill (two or three words; the whole line its label and title), the connection screen while
     // open, Settings → Debug's line, the open card's line.
     tick(tNow) {
-      const s = situation(tNow), { noData, paused, outdated, error } = s;
+      const s = situation(tNow), { noData, paused, outdated, error, blocked } = s;
       const m = `${modeText(state.positions)}${replay ? ` ${hhmm(tNow)}` : ''}`;
-      const said = outdated ? t('needsUpdate') : paused ? t('livePausedSince', clock(state.pausedSince)) : noData ? t('noDataSince', clock(feeds.lastDataAt)) : error ?? m;
+      const said = outdated ? t('needsUpdate') : paused ? t('livePausedSince', clock(state.pausedSince)) : noData ? t('noDataSince', clock(feeds.lastDataAt)) : blocked ? t('connBlocked') : error ?? m;
       const short = `${t('trainsCount', trains.count)} · ${said}`;
       statusCount.textContent = pillText({ mode: state.positions, replayAt: replay ? hhmm(tNow) : null, outdated,
         pausedSince: paused ? clock(state.pausedSince) : null, noDataSince: noData ? clock(feeds.lastDataAt) : null, error: Boolean(error) });

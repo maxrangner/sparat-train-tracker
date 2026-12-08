@@ -15,7 +15,7 @@
 // Codex's point 3 (2026-12-05): a board's and a card's time is when the timetable was last known good (the tap files'
 // asOf), with the reader alone and with the fetcher's own timetable and tap files against a pretend Trafikverket.
 // Run: node tools/files-check.mjs     exit code 0: all hold; 1: one failed
-import { startFilesSource, filesTapAsker } from '../src/files-source.js';
+import { startFilesSource, filesTapAsker, DATA_BLOCKED } from '../src/files-source.js';
 import { setTapAsker, fetchBoard, fetchStationDay } from '../src/trafikverket.js';
 import { esc } from '../src/html.js';
 import { FORMAT, LIVE_MS, HISTORY_MS } from '../src/live-file.js';
@@ -141,6 +141,62 @@ const handlers = (extra = {}) => ({ onRecords() {}, onStatus() {}, onPassings() 
     stop();
   });
   ok(n <= 60, `a stopped fetcher, its last file still there: ${n} live requests from 20 s to 2 min after it (before the fix about 290)`);
+}
+// 3e. an hour without files (2026-12-08, the review of the move: on Cloudflare every name asked that isn't there is a
+// billed read; an hour of a stopped fetcher made each open page ask ~1,140): a page that had files, and one opened
+// during it with nothing on the site; then the fetcher is back, and found within the longest wait.
+{
+  let had = 0, opened = 0, backIn = null, lateLooks = 0;
+  await fast(async (sleep) => {
+    const stopAt = Date.now() + 30000, backAt = stopAt + 3600000;
+    const asked = site({ liveOk: made => made < stopAt || made >= backAt });
+    let found = 0;
+    const stop = startFilesSource('http://site/', handlers({ onFile: (t) => { if (t >= backAt && backIn === null) backIn = Date.now() - backAt; found++; } }));
+    await sleep(30000);
+    const from = asked.length;
+    await sleep(3600000);
+    had = asked.length - from;
+    lateLooks = asked.filter((a, i) => i >= from && a.at - stopAt > 1800000).length;
+    await sleep(200000);
+    stop();
+  });
+  await fast(async (sleep) => {
+    const asked = site({ liveOk: () => false });
+    const stop = startFilesSource('http://site/', handlers());
+    await sleep(3600000);
+    opened = asked.length;
+    stop();
+  });
+  ok(had <= 70 && lateLooks <= 32, `an hour without files, a page that had them: ${had} requests (${lateLooks} in the second half hour; before about 1,140)`);
+  ok(opened <= 200, `an hour without files, a page opened then: ${opened} requests (the far look and the last file's search every 20 minutes)`);
+  ok(backIn !== null && backIn <= 140000, `the fetcher back after the hour: its file read ${backIn === null ? 'never' : `${Math.round(backIn / 1000)} s`} after (at most 140)`);
+}
+// 3f. a right clock asks no name that can't be there yet (the review of the move: once a minute, a billed 404): in 15
+// minutes, the live requests against the files read; and the data's address blocked (an ad blocker): said so.
+{
+  let reads = 0, liveAsks = 0, blockedErr = null, offlineErr = null;
+  await fast(async (sleep) => {
+    const asked = site();
+    const stop = startFilesSource('http://site/', handlers({ onFile: () => reads++ }));
+    await sleep(15 * 60000);
+    liveAsks = asked.filter(a => a.name.startsWith('live-')).length;
+    stop();
+  });
+  for (const online of [true, false]) {
+    await fast(async (sleep) => {
+      const realNav = Object.getOwnPropertyDescriptor(globalThis, 'navigator');
+      Object.defineProperty(globalThis, 'navigator', { value: { onLine: online }, configurable: true });
+      globalThis.fetch = () => Promise.reject(new TypeError('Failed to fetch'));
+      let err = null;
+      const stop = startFilesSource('http://site/', handlers({ onStatus: (s) => { if (s.error) err = s.error; } }));
+      await sleep(40000);
+      stop();
+      if (realNav) Object.defineProperty(globalThis, 'navigator', realNav); else delete globalThis.navigator;
+      if (online) blockedErr = err; else offlineErr = err;
+    });
+  }
+  ok(liveAsks <= reads + 2, `a right clock, 15 minutes: ${liveAsks} live requests for ${reads} files read (before: one more a minute, a 404)`);
+  ok(blockedErr === DATA_BLOCKED && offlineErr !== DATA_BLOCKED, `the data's address gives no answer while online: "${blockedErr}"; offline: "${offlineErr}"`);
 }
 // 3d. a restarted fetcher's first live files name only what it has sent itself: the page keeps the other names (the
 // review before version 1: cards, boards and the number search were gone for a minute or two).

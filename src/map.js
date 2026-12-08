@@ -39,7 +39,9 @@ const OWN_MAP = PMTILES_MAP || TILES_URL;
 export const ownMap = Boolean(OWN_MAP);   // (the map credit: OpenFreeMap named only when its tiles are used)
 const here = p => new URL(p, location.href).href;
 if (PMTILES_MAP) addProtocol('pmtiles', new Protocol().tile);
-const styleUrl = dark => (OWN_MAP ? here(`map/${dark ? 'dark' : 'light'}.json`) : `https://tiles.openfreemap.org/styles/${dark ? 'dark' : 'positron'}`);
+// (?v=: a short hash of the two styles, the public page only: a release's new style has a new address; tools/build-public.mjs)
+const STYLE_V = import.meta.env.VITE_STYLE_V, MASK_V = import.meta.env.VITE_MASK_V;
+const styleUrl = dark => (OWN_MAP ? here(`map/${dark ? 'dark' : 'light'}.json${STYLE_V ? `?v=${STYLE_V}` : ''}`) : `https://tiles.openfreemap.org/styles/${dark ? 'dark' : 'positron'}`);
 // Our style files leave the map file, lettering and icons open (MAP_FILE, GLYPHS, SPRITE); filled in here.
 const ownStyle = s => {
   if (!OWN_MAP || !s?.sources?.openmaptiles) return s;
@@ -132,7 +134,7 @@ function drawDisIcon(kind, colour, fill) {
   g.restore();
   return g.getImageData(0, 0, size, size);
 }
-const MASK_URL = new URL('sweden-mask.json', location.href).href;   // (beside the page: / here, /dev/ on the test site)
+const MASK_URL = new URL(`sweden-mask.json${MASK_V ? `?v=${MASK_V}` : ''}`, location.href).href;   // (beside the page: / here, /dev/ on the test site)
 // The ranges of Outfit letters in public/glyphs/ (tools/glyphs.mjs GLYPH_RANGES).
 const GLYPH_RANGES = new Set(['0-255', '8192-8447', '8704-8959']);
 // The zoom's limits (Max, 2026-11-13: the zoom slider shows the absolute minimum and maximum): furthest out, all of
@@ -142,7 +144,8 @@ const SWEDEN_BOUNDS = [[10.9, 55.2], [24.2, 69.1]];
 const MAX_ZOOM = 19;
 let swedenShape = null;   // Sweden, roughly (about 1 km), for the names
 let maskFailed = false;
-const maskReady = fetch(MASK_URL).then(r => r.json())
+// (every request for these files has a time limit, 60 s: a stalled download never ended and was never asked again; 2026-12-08)
+const maskReady = fetch(MASK_URL, { signal: AbortSignal.timeout(60000) }).then(r => r.json())
   .then((g) => { swedenShape = g.features.find(f => f.properties.kind === 'sweden')?.geometry ?? null; })
   .catch((e) => { maskFailed = true; console.warn(`only Sweden: ${e.message} (run node tools/sweden-mask.mjs)`); });
 // Is a place in Sweden: inside its shape (swedenShape, its waters too) or within NEAR_SWEDEN_M of its outline (the
