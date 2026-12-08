@@ -3,7 +3,8 @@
 //   node tools/cloudflare.mjs apply   --env D:/dev/sparat-site.env   make or update everything (below)
 //   node tools/cloudflare.mjs state   --env ...                      what is paused, the guard, the addresses
 //   node tools/cloudflare.mjs pause|resume site|dev|dev-light --env ...   the "paused" page on or off for that part
-//   node tools/cloudflare.mjs guard open|test --env ...              open the doors the guard shut / make it shut them once
+//   node tools/cloudflare.mjs guard open [--month]|test --env ...    open the doors the guard shut (--month: and give the
+//                                                                    month 2 million reads more) / make it shut them once
 //   node tools/cloudflare.mjs check   --env ...                      step 2's test (test files, removed afterwards)
 //   node tools/cloudflare.mjs www     --env ...                      only the www.spårat.app forward (apply does it too)
 // The settings file holds CF_API_TOKEN ("Spårat setup") and CF_GUARD_TOKEN ("Spårat guard"), put there by Max.
@@ -22,6 +23,7 @@ import { gzipSync } from 'node:zlib';
 import { settingsIn } from './key-search.mjs';
 import { createR2, SITE_BUCKET, DATA_BUCKET } from '../fetcher/r2.mjs';
 import { TABLES as COUNT_TABLES } from '../count/worker.mjs';
+import { extraFor, MONTH_EXTRA } from '../guard/worker.mjs';
 
 const args = process.argv.slice(2);
 const arg = n => { const i = args.indexOf(n); return i < 0 ? null : args[i + 1]; };
@@ -33,7 +35,9 @@ if (!envPath || !['apply', 'www', 'state', 'check', 'pause', 'resume', 'guard'].
 export const ZONE = 'xn--sprat-nra.app';
 export const PAGE_HOST = ZONE, DATA_HOST = `data.${ZONE}`;
 const PARTS = ['site', 'dev', 'dev-light'];
-const GUARD_LIMITS = { READS_HOUR: '300000', READS_MONTH: '8000000', WRITES_HOUR: '10000', WRITES_MONTH: '1500000' };
+// (WRITES_MONTH below R2's free million a month since 2026-12-08, the review of the move: at 1.5 million nothing told
+// that the free part was passed; normal running is about 0.97 million a 31-day month)
+const GUARD_LIMITS = { READS_HOUR: '300000', READS_MONTH: '8000000', WRITES_HOUR: '10000', WRITES_MONTH: '900000' };
 const API = 'https://api.cloudflare.com/client/v4';
 
 let cfg = Object.fromEntries(settingsIn(readFileSync(envPath, 'utf8')));
@@ -70,7 +74,11 @@ const onBoth = `http.host in {"${PAGE_HOST}" "${DATA_HOST}"}`;
 
 // The URL rules for a set of paused parts: the paused ones show /paused.html; the index rules never match a paused
 // part, so two rules never rewrite the same address.
-export function urlRules(paused) {
+// guardOn: the guard's own rule (last, so it wins over the others: Cloudflare's URL rules run in order, a later one
+// overwrites an earlier one's change; each matches on the address as it came): while the guard has shut the doors,
+// every address of the page shows /paused.html, whatever follows the ? left out, so Cloudflare keeps one copy
+// (cache rule sparat-cache-paused) and a visitor costs no R2 read. Switched on and off by the guard (guard/worker.mjs).
+export function urlRules(paused, guardOn = false, clearQuery = true) {
   const notPaused = paused.length ? ` and not (${paused.map(p => partExpr[p]).join(' or ')})` : '';
   return [
     { ref: 'sparat-index', description: 'Spårat: a folder address shows its index.html', action: 'rewrite',
@@ -82,8 +90,12 @@ export function urlRules(paused) {
     ...paused.map(p => ({ ref: `sparat-paused-${p}`, description: `Spårat: ${p} paused (tools/deploy.mjs pause)`, action: 'rewrite',
       expression: `${onPage} and ${partExpr[p]} and ${PATH} ne "/paused.html"`,
       action_parameters: { uri: { path: { value: '/paused.html' } } } })),
+    { ref: 'sparat-guard-page', description: 'Spårat: the guard shut the doors: the page shows paused.html (guard/worker.mjs)', action: 'rewrite',
+      enabled: guardOn, expression: onPage,
+      action_parameters: { uri: { path: { value: '/paused.html' }, ...(clearQuery ? { query: { value: '' } } : {}) } } },
   ];
 }
+const guardPageOn = rules => rules?.find(r => r.ref === 'sparat-guard-page')?.enabled === true;
 const pausedIn = rules => PARTS.filter(p => rules?.some(r => r.ref === `sparat-paused-${p}`));
 
 export const SAFE_HEADERS = {
@@ -113,10 +125,17 @@ const cacheRule = withCodes => ({ ref: 'sparat-cache', description: "Spårat: ea
 const tilesCacheRule = { ref: 'sparat-cache-tiles', description: 'Spårat: a missing map tile (open sea) kept a day; tiles their own week',
   action: 'set_cache_settings', expression: `${onPage} and starts_with(${PATH}, "/tiles/")`, action_parameters: { cache: true,
     edge_ttl: { mode: 'respect_origin', status_code_ttl: [{ status_code: 404, value: 86400 }] }, browser_ttl: { mode: 'respect_origin' } } };
+// The paused page kept a minute at Cloudflare (2026-12-08): while the guard has shut the doors every page address shows
+// it, and each visitor must not cost an R2 read.
+const pausedCacheRule = { ref: 'sparat-cache-paused', description: 'Spårat: the paused page kept a minute at Cloudflare',
+  action: 'set_cache_settings', expression: `${onPage} and ${PATH} eq "/paused.html"`, action_parameters: { cache: true,
+    edge_ttl: { mode: 'override_origin', default: 60 }, browser_ttl: { mode: 'respect_origin' } } };
 // (Cloudflare's own block page, 403: a custom response is not on the free plan: "not entitled to use a custom response")
 const wafRules = guardOn => [
+  // (all but the paused page: the guard's URL rule sends every page address there, and Cloudflare's rules see the
+  // address as rewritten by then)
   { ref: 'sparat-guard', description: 'Spårat: the guard shut the doors (guard/worker.mjs)', action: 'block', enabled: guardOn,
-    expression: onBoth },
+    expression: `${onBoth} and not (${onPage} and ${PATH} eq "/paused.html")` },
   { ref: 'sparat-data-junk', description: 'Spårat: the data address answers only GET/HEAD of a .json name, nothing after ?', action: 'block',
     expression: `http.host eq "${DATA_HOST}" and (not http.request.method in {"GET" "HEAD"} or http.request.uri.query ne "" or (not ends_with(${PATH}, ".json") and ${PATH} ne "/robots.txt"))` },
   { ref: 'sparat-page-junk', description: 'Spårat: the page answers only GET/HEAD; map tiles only .pbf, nothing after ?', action: 'block',
@@ -134,6 +153,16 @@ export const wwwRule = { ref: 'sparat-www', description: 'Spårat: www.spårat.a
     target_url: { expression: `concat("https://${ZONE}", http.request.uri.path)` } } } };
 
 const entry = phase => `/zones/${Z}/rulesets/phases/${phase}/entrypoint`;
+// The URL rules for these paused parts, the guard's page rule keeping its state (on while the guard has shut the doors).
+async function putUrlRules(paused) {
+  const guardOn = guardPageOn(await rulesOf('http_request_transform'));
+  try { await putRules('http_request_transform', urlRules(paused, guardOn)); }
+  catch (e) {
+    await putRules('http_request_transform', urlRules(paused, guardOn, false));
+    say(`the guard's page rule without leaving out what follows ? (refused: ${e.message}): a shut site's visitor with ?… costs a read`);
+  }
+  say(`URL rules: index.html${paused.length ? `, paused: ${paused.join(', ')}` : ''}; the guard's page ${guardOn ? 'ON' : 'off'}`);
+}
 async function rulesOf(phase) { const r = await api('GET', entry(phase), undefined, { ok: [404] }); return r.status === 404 ? [] : r.result.rules ?? []; }
 const putRules = (phase, rules) => api('PUT', entry(phase), { rules });
 
@@ -146,7 +175,9 @@ async function d1(create) {
 }
 const sql = async (db, text, params = []) => (await api('POST', `/accounts/${A}/d1/database/${db}/query`, { sql: text, params: params.map(String) })).result?.[0]?.results ?? [];
 const GUARD_TABLE = `CREATE TABLE IF NOT EXISTS guard (id INTEGER PRIMARY KEY CHECK (id = 1), state TEXT, writes_high INTEGER, why TEXT,
-  at INTEGER, last TEXT, error TEXT, test INTEGER, allow TEXT)`;
+  at INTEGER, last TEXT, error TEXT, test INTEGER, allow TEXT, ok_at INTEGER, writes_month INTEGER, writes_why TEXT)`;
+// (the columns added since the table was first made: added to a table made before; "duplicate column" means there)
+const GUARD_ADDED = ['ok_at INTEGER', 'writes_month INTEGER', 'writes_why TEXT'];
 
 // ---------- the env file ----------
 function setLines(lines) {
@@ -232,6 +263,7 @@ async function apply() {
   // 1. the guard
   const db = await d1(true);
   await sql(db, GUARD_TABLE);
+  for (const c of GUARD_ADDED) await sql(db, `ALTER TABLE guard ADD COLUMN ${c}`).catch((e) => { if (!/duplicate column/i.test(e.message)) throw e; });
   await sql(db, `INSERT OR IGNORE INTO guard (id, state, writes_high, why, at, test) VALUES (1, 'open', 0, '', 0, 0)`);
   await putGuard(db);
   // 1b. the viewer count (step 6): its tables, its reading key, the Worker at count.spårat.app
@@ -241,10 +273,9 @@ async function apply() {
   const guardOn = (await rulesOf('http_request_firewall_custom')).find(r => r.ref === 'sparat-guard')?.enabled === true;
   await putRules('http_request_firewall_custom', wafRules(guardOn)); say(`custom rules: 3 (the guard's block ${guardOn ? 'ON' : 'off'})`);
   await putRules('http_ratelimit', [rateRule]); say('speed limit: 300 requests / 10 s / address');
-  try { await putRules('http_request_cache_settings', [cacheRule(true), tilesCacheRule]); say('cache rules: own Cache-Control decides, 4xx never kept; a missing map tile kept a day'); }
+  try { await putRules('http_request_cache_settings', [cacheRule(true), tilesCacheRule, pausedCacheRule]); say('cache rules: own Cache-Control decides, 4xx never kept; a missing map tile kept a day; the paused page a minute'); }
   catch (e) { await putRules('http_request_cache_settings', [cacheRule(false)]); say(`cache rule without the 4xx part (refused: ${e.message})`); }
-  const paused = pausedIn(await rulesOf('http_request_transform'));
-  await putRules('http_request_transform', urlRules(paused)); say(`URL rules: index.html${paused.length ? `, paused: ${paused.join(', ')}` : ''}`);
+  await putUrlRules(pausedIn(await rulesOf('http_request_transform')));
   try { await putRules('http_response_headers_transform', headerRules(true)); say('header rules: safety/CORS on every answer, no-store on a 4xx'); }
   catch (e) { await putRules('http_response_headers_transform', headerRules(false)); say(`header rules without the 4xx one (refused: ${e.message})`); }
   await putWww();
@@ -284,7 +315,10 @@ async function state() {
   const rules = await rulesOf('http_request_transform');
   console.log(`paused: ${pausedIn(rules).join(', ') || 'nothing'}`);
   const g = await guardRow(), doors = (await rulesOf('http_request_firewall_custom')).find(r => r.ref === 'sparat-guard');
-  console.log(g ? `guard: ${g.state}${g.why ? ` (${g.why})` : ''}${g.writes_high ? ', WRITES HIGH' : ''}; last run ${g.at ? new Date(g.at).toISOString() : 'never'}${g.error ? `; error: ${g.error}` : ''}; block rule ${doors?.enabled ? 'ON' : 'off'}`
+  const page = guardPageOn(rules), month = new Date().toISOString().slice(0, 7), extra = g ? extraFor(g.allow, month) : 0;
+  console.log(g ? `guard: ${g.state}${g.why ? ` (${g.why})` : ''}${g.writes_high ? ', WRITES HIGH (hour)' : ''}${g.writes_month ? ', WRITES PAST THE MONTH\'S LIMIT' : ''}${g.writes_why ? ` (${g.writes_why})` : ''}`
+    + `; last run ${g.at ? new Date(g.at).toISOString() : 'never'}, counts last read ${g.ok_at ? new Date(g.ok_at).toISOString() : 'never'}${g.error ? `; error: ${g.error}` : ''}`
+    + `; block rule ${doors?.enabled ? 'ON' : 'off'}, paused page ${page ? 'ON' : 'off'}${extra ? `; this month ${extra} reads more (guard open --month)` : ''}`
     + (g.last ? `\n  counts ${g.last}` : '') : 'guard: not set up');
   for (const d of await domainState()) console.log(`${d.domain} → ${d.bucket}: ${d.enabled ? 'enabled' : 'DISABLED'}, ownership ${d.ownership}, certificate ${d.ssl}`);
 }
@@ -292,7 +326,7 @@ async function setPause(part, on) {
   if (!PARTS.includes(part)) { console.log(USAGE); process.exit(2); }
   const now = pausedIn(await rulesOf('http_request_transform'));
   const next = on ? [...new Set([...now, part])] : now.filter(p => p !== part);
-  await putRules('http_request_transform', urlRules(PARTS.filter(p => next.includes(p))));
+  await putUrlRules(PARTS.filter(p => next.includes(p)));
   console.log(`paused: ${next.join(', ') || 'nothing'}`);
 }
 async function guard(what) {
@@ -300,10 +334,27 @@ async function guard(what) {
   if (!db) { say('the guard is not set up: run apply'); process.exit(1); }
   if (what === 'test') { await sql(db, 'UPDATE guard SET test = 1 WHERE id = 1'); say('the guard shuts the doors at its next run (within 5 minutes)'); return; }
   if (what !== 'open') { console.log(USAGE); process.exit(2); }
-  const rules = await rulesOf('http_request_firewall_custom');
+  // (since 2026-12-08, the review of the move: opening lifts only that shutting; the month's read limit keeps counting.
+  // Shut for the month's reads, opening alone would shut again within 5 minutes: --month gives the month MONTH_EXTRA
+  // reads more, each time it is given)
+  const row = (await sql(db, 'SELECT * FROM guard WHERE id = 1'))[0] ?? {};
+  const month = new Date().toISOString().slice(0, 7), extra = extraFor(row.allow, month);
+  const forMonth = /reads this month/.test(row.why ?? '') && !/^test: /.test(row.why ?? '');
+  if (forMonth && !args.includes('--month')) {
+    say(`the doors were shut for this month's reads (${row.why}): opened, they would shut again within 5 minutes.`);
+    say(`to open them for ${MONTH_EXTRA / 1e6} million reads more this month (R2: 0.36 USD a million past the free 10 million): guard open --month`);
+    process.exit(1);
+  }
+  const allow = args.includes('--month') ? `${month}+${extra + MONTH_EXTRA}` : row.allow ?? null;
+  // (the row first: a guard run in between then finds it open and leaves the doors to this; the other way round it
+  // found them open while its row said shut, and shut them again)
+  await sql(db, `UPDATE guard SET state = 'open', why = '', allow = ?1 WHERE id = 1`, [allow ?? '']);
+  const was = (await rulesOf('http_request_firewall_custom')).find(r => r.ref === 'sparat-guard')?.enabled;
   await putRules('http_request_firewall_custom', wafRules(false));
-  await sql(db, `UPDATE guard SET state = 'open', why = '', allow = ?1 WHERE id = 1`, [new Date().toISOString().slice(0, 7)]);
-  say(`doors open${rules.find(r => r.ref === 'sparat-guard')?.enabled ? ' (they were shut)' : ''}; this month's read count no longer shuts them, the hour's still does`);
+  const urls = await rulesOf('http_request_transform');
+  if (guardPageOn(urls)) await putRules('http_request_transform', urls.map(r => ({ id: r.id, ref: r.ref, description: r.description, expression: r.expression,
+    action: r.action, ...(r.action_parameters ? { action_parameters: r.action_parameters } : {}), enabled: r.ref === 'sparat-guard-page' ? false : r.enabled })));
+  say(`doors open${was ? ' (they were shut)' : ''}; the hour's and the month's read limits still shut them${args.includes('--month') ? ` (this month: ${extra + MONTH_EXTRA} reads more than the limit)` : ''}`);
 }
 
 // ---------- check (step 2's test) ----------

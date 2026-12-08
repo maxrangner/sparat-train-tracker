@@ -247,6 +247,8 @@ add(check('taps-check', null, plain(['tools/taps-check.mjs', '--format'], { shor
 add(check('monitor-check', depsOf('tools/monitor-check.mjs', 'monitor/main.mjs'), plain(['tools/monitor-check.mjs'], { short: true })));
 // The viewer count (2026-11-23): the page's sending, the fetcher's counting, the counter (count/worker.mjs on Node's SQLite; count/i.php on PHP until 2026-12-07).
 add(check('viewers-check', [...depsOf('tools/viewers-check.mjs'), '.env'], plain(['tools/viewers-check.mjs'], { short: true })));
+// The cost guard (guard/worker.mjs) and its public answer (count/worker.mjs /guard), offline (2026-12-08, the review of the move).
+add(check('guard-check', depsOf('tools/guard-check.mjs'), plain(['tools/guard-check.mjs'], { short: true })));
 // My trains: direct trains and changes from two whole-day boards, on the saved day of 17 Nov (offline, ~10 s; 2026-11-22).
 // It also reads every code file under src/ (no look-behind anywhere: Safari 16.2-16.3 cannot read one), which the
 // imports don't show: named here, so a change in any of them runs it again (2026-12-05).
