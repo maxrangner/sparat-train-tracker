@@ -38,8 +38,16 @@ const whichPage = {
   configureServer(server) { server.middlewares.use('/__sparat', (req, res) => { res.setHeader('Content-Type', 'application/json'); res.end(JSON.stringify(started)); }); },
 };
 
+// "Beta" (Max, 2026-12-08: "Add beta now"): while the version is 0.x the start screen carries a small "Beta" under the
+// logo and About says "Version 0.13.1 beta"; 1.0.0 (the public opening, docs/public-plan.md) drops both by itself.
+const beta = /^0\./.test(version);
+const betaMark = {
+  name: 'beta-mark',
+  transformIndexHtml: html => html.replace('<!--sparat-beta-->', beta ? '<div class="splash-beta">Beta</div>' : ''),
+};
+
 export default {
-  plugins: [keepServing, whichPage],
+  plugins: [keepServing, whichPage, betaMark],
   server: { ws: false, proxy: { '/fetcher/': { target: FETCHER, changeOrigin: true, rewrite: p => p.replace(/^\/fetcher/, ''),
     configure(proxy) {
       proxy.on('error', (err, req, res) => { try { if (res && !res.headersSent && res.writeHead) res.writeHead(502); res?.end?.(); } catch { /* gone */ } });
@@ -47,6 +55,7 @@ export default {
     } } } },
   define: {
     __VERSION__: JSON.stringify(version),
+    __BETA__: JSON.stringify(beta),
     __BUILD__: JSON.stringify(commit + (changed ? '+' : '')),
   },
 };
