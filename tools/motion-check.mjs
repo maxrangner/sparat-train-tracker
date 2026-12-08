@@ -194,7 +194,9 @@ for (let T = start; T < end; T += STEP) {
       const tt = t - (d.extra ?? 0);
       if (!st.place || tt < st.arr - 60000 || tt > st.dep + 180000) continue;
       if (sim.v >= 0.8 || metres(d, st.place) > 2500) { st.run = null; continue; }
-      if (!st.run) st.run = { from: tt, to: tt, lon: d.lon, lat: d.lat, noGps: (d.extra ?? 0) > 0 };
+      // (Without GPS by the simulation's own count since 2026-12-08: the elastic clock draws GPS trains later too, and
+      // "drawn later" put 727 stands in this group instead of 237, morning rush.)
+      if (!st.run) st.run = { from: tt, to: tt, lon: d.lon, lat: d.lat, noGps: Boolean(sim.noGps) };
       Object.assign(st.run, { to: tt, lon: d.lon, lat: d.lat });
       const ov = r => Math.min(st.dep + 75000, r.to) - Math.max(st.arr, r.from);
       if (!st.best || st.best === st.run || ov(st.run) > ov(st.best)) st.best = st.run;
