@@ -320,6 +320,9 @@ try {
       record.files = {}; record.gone = {}; saveRecord();
       log(`removed ${n} files under ${PRE}; ${PAGE_URL} is gone, the site itself untouched`);
     } else {
+      // (both buckets must be Spårat's before anything is deleted: 2026-12-08, the review of the move; until then only
+      // the page's marker was looked at, and the data bucket was emptied whatever it was)
+      if ((await withTries(() => data.head('.sparat-data'))).status !== 200) throw new Error(`the bucket ${DATA_BUCKET} has no .sparat-data: not Spårat's, nothing deleted`);
       const d = await removeAll(data, '', '.sparat-data');
       const n = await removeAll(page, '', MARK);
       record.files = {}; record.gone = {}; saveRecord();
