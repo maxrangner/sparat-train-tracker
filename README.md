@@ -84,7 +84,7 @@ The map runs half a minute behind real time, so every train glides instead of ju
 
 | Measured | Result |
 |---|---|
-| Distance from the real train | ![within 6 s, 90 % of the time](https://img.shields.io/badge/within%206%20s-90%20%25%20of%20the%20time-4fd394) |
+| Distance from the real train | ![within 6–9 s, 90 % of the time](https://img.shields.io/badge/within%206%E2%80%939%20s-90%20%25%20of%20the%20time-4fd394) |
 | Moving trains shown standing | ![under 1 %](https://img.shields.io/badge/under%201%20%25-of%20the%20time-4678ff) |
 | Recordings | ![15](https://img.shields.io/badge/15-rush%20hours%20and%20nights-9260f5) |
 
