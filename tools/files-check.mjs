@@ -171,6 +171,20 @@ const handlers = (extra = {}) => ({ onRecords() {}, onStatus() {}, onPassings() 
   ok(opened <= 200, `an hour without files, a page opened then: ${opened} requests (the far look and the last file's search every 20 minutes)`);
   ok(backIn !== null && backIn <= 140000, `the fetcher back after the hour: its file read ${backIn === null ? 'never' : `${Math.round(backIn / 1000)} s`} after (at most 140)`);
 }
+// 3g. a page opened 8 s before the fetcher's first file: found with the next look (the check before main, 2026-12-08:
+// the far look's names ahead counted as asked, and nothing was asked for 2.5 minutes).
+{
+  let firstAt = null;
+  await fast(async (sleep) => {
+    const from = Date.now() + 8000;
+    site({ liveOk: made => made >= from });
+    const start = Date.now();
+    const stop = startFilesSource('http://site/', handlers({ onFile: () => { if (firstAt === null) firstAt = Date.now() - start; } }));
+    await sleep(60000);
+    stop();
+  });
+  ok(firstAt !== null && firstAt <= 25000, `a page opened 8 s before the first file: it read one after ${firstAt === null ? 'never' : `${Math.round(firstAt / 1000)} s`} (at most 25)`);
+}
 // 3f. a right clock asks no name that can't be there yet (the review of the move: once a minute, a billed 404): in 15
 // minutes, the live requests against the files read; and the data's address blocked (an ad blocker): said so.
 {

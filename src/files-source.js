@@ -83,7 +83,9 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
   let aheadSlowAt = Date.now() + AHEAD_SLOW_MS;   // ... and when, whatever the site's clock says
   let farAt = 0;                // when the far look (and findLast) last looked (0: never)
   let learnt = false;           // a file found by this phone's clock (not findLast's): the clock is known
-  let topAsked = -Infinity;     // the newest live name asked: a look while nothing is found asks only newer ones
+  let topAsked = -Infinity;     // the newest live name asked by the clock (not ahead of it): a look while nothing is
+                                // found asks only newer ones (the names ahead don't count: a page opened just before
+                                // the fetcher's first file then asked nothing for 2.5 minutes; the check before main)
   const off = () => stopped || paused;   // (checked between requests: a page hidden mid-look asks nothing more)
 
   const status = (m, error = null) => {
@@ -130,7 +132,6 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
 
   // One live file, fetched without the cache (a 404 may exist a second later).
   async function live(slot) {
-    topAsked = Math.max(topAsked, slot);
     const r = await ask(`live-${slot}.json`);
     const d = Date.parse(r.headers?.get?.('date') ?? '');   // the site's clock (whole seconds), for a phone clock far off
     if (Number.isFinite(d)) siteClock = { d, at: Date.now() };
@@ -332,6 +333,7 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
       // version 1, 2026-12-04)
       for (let k = 0; k < back && !file && slot - k > lastSlot && !off(); k++) {
         if (lost && !far && slot - k <= topAsked) continue;
+        topAsked = Math.max(topAsked, slot - k);
         file = await live(slot - k); if (file) took = slot - k;
       }
       if (file && took < slot && lead) lead = Math.max(0, lead - (slot - took));   // the names ahead went too far
