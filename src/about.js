@@ -45,7 +45,8 @@ export function createAbout({ map, panel, trains, lateness, mode, debugAsked, ke
 
   // The version and the commit it was built from (vite.config.js): a report names its build; "dev" on the PC's page.
   const versionEl = document.getElementById('about-version');
-  const versionText = `Version ${typeof __VERSION__ === 'string' ? __VERSION__ : '?'}` +
+  // (" beta" while the version is 0.x: vite.config.js beta; Max, 2026-12-08.)
+  const versionText = `Version ${typeof __VERSION__ === 'string' ? __VERSION__ : '?'}${typeof __BETA__ === 'boolean' && __BETA__ ? ' beta' : ''}` +
     ` (${typeof __BUILD__ === 'string' ? __BUILD__ : '?'}${import.meta.env.DEV ? ', dev' : ''})`;
   versionEl.textContent = versionText;
   const settingsEl = document.getElementById('settings');
