@@ -54,7 +54,9 @@ import { createNavMenu } from './nav-menu.js';
 import { createBack } from './back.js';
 import { createDay } from './day.js';
 import { createFeeds } from './live/feeds.js';
-import { createStatus } from './live/status.js';
+import { createStatus, noticeWords } from './live/status.js';
+import { startNotice, noticeState } from './notice.js';
+import { icon } from './icons.js';
 import { createTrainPages } from './pages/train.js';
 import { createStationPages } from './pages/station.js';
 import { createPicker } from './pages/picker.js';
@@ -84,6 +86,12 @@ const PUBLIC = Boolean(import.meta.env.VITE_DATA_URL);
 const replay = PUBLIC ? null : hash.get('replay');
 const filesBase = replay ? null : (import.meta.env.DEV && hash.get('files')) || import.meta.env.VITE_DATA_URL || null;
 const fromFiles = Boolean(filesBase);
+// Planned maintenance (src/notice.js; Max, 2026-12-09): the site's notice.json, read by the pages that read the server's
+// files (#notice=<address> on the dev page, for the tools); noticeSt: what it says now, worked out each second below.
+const notice = startNotice(fromFiles ? (import.meta.env.DEV && hash.get('notice')) || import.meta.env.VITE_NOTICE_URL || null : null);
+if (import.meta.env.DEV) window.__notice = notice;   // (the tools: set({ from, until, as }); tools/film.mjs)
+let noticeSt = null;
+const noticeWorking = () => noticeSt === 'down' || noticeSt === 'late';
 const live = !replay && (hasKey || fromFiles);   // live data of some kind: stations, disruptions, stats, messages
 const modeName = () => (replay ? `replay ${replay}` : fromFiles ? 'files' : 'live');
 // A shared train (?train=531, older #train=531, src/share.js): opened once the trains are in (below); in the address as
@@ -224,7 +232,7 @@ const route = createRouteOverlay({ map, panel, trains, stations, net: () => net,
 netAny.then(() => setTimeout(() => panel.reroute()));   // (a card opened before the tracks came: its line along them)
 startChrome({ map, mapEl });
 for (const sel of ['#settings', '.help-body', '#conn-body']) addScrollbar(document.querySelector(sel));
-const frame = createFrame({ trains, lateness, map, panel, filter, settings, route, places: at => feeds.placed(at), reportOf: id => feeds.reportOf(id),
+const frame = createFrame({ trains, lateness, map, panel, filter, settings, route, places: at => (noticeWorking() ? [] : feeds.placed(at)), reportOf: id => feeds.reportOf(id),
   day: () => day.view, lateOf, drawDelay: DRAW_DELAY_MS, now });
 frame.start();
 
@@ -289,7 +297,20 @@ map.showRail('trv');
 // ---- The live data and how it is doing ----
 const feeds = createFeeds({ mode: { replay, fromFiles, filesBase }, trains, routes, lateness, stats, speedLog, stations, panel, netReady, now,
   onBatch: n => status.onBatch(n), wake: () => { stationPages.board.wake?.(); panel.wake?.(); } });
-const status = createStatus({ feeds, trains, stations, stats, panel, frame, mode: { replay, fromFiles }, drawDelay: DRAW_DELAY_MS, now });
+const status = createStatus({ feeds, trains, stations, stats, panel, frame, mode: { replay, fromFiles }, drawDelay: DRAW_DELAY_MS, now,
+  notice: () => ({ n: notice.current, st: noticeSt }) });
+// The maintenance's pill above the bar (src/notice.js): a tap opens Connection, which says the whole of it. While the work
+// goes on, no live trains: the last ones are old data, not live (Max, 2026-12-09); they come back with the data.
+function noticeTick(tNow) {
+  const st = noticeState(notice.current, tNow, feeds.state.positions === 'paused');
+  const was = noticeWorking();
+  noticeSt = st;
+  if (noticeWorking() !== was) frame.invalidate(true);
+  const words = noticeWords(notice.current, st, tNow);
+  if (!words) { line.clear('notice'); return; }
+  line.set('notice', { html: `${icon('wrench', 16)}<span>${words.line}</span>`, always: true, priority: 9,
+    onTap: () => { if (stack.top() !== 'page:conn') stack.open('page:conn'); } });
+}
 onTap(document.getElementById('status'), () => (stack.top() === 'page:conn' ? stack.back() : stack.open('page:conn')));
 const settingsPage = createSettingsPage({ get stack() { return stack; }, map, day, search, panel, status, pills, home: start, board: stationPages.board, filter, frame, markMotion });
 setInterval(() => {
@@ -298,6 +319,7 @@ setInterval(() => {
   if (document.hidden) return;
   const tNow = now();
   feeds.tick(tNow);
+  noticeTick(tNow);
   trainPages.handover();
   if (!day.past) map.sunUpdate();   // (the sun's line moves on once a minute; The day's moment: its own frame)
   status.tick(tNow);

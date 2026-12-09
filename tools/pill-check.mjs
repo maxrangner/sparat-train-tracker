@@ -14,7 +14,7 @@ const CASES = [
   ['live', { mode: 'stream' }], ['every 10 s', { mode: 'polling' }], ['connecting', { mode: 'starting' }],
   ['reconnecting', { mode: 'reconnecting' }], ['stopped', { mode: 'stopped' }], ['paused', { mode: 'paused' }],
   ['replay', { mode: 'replay', replayAt: '07:01' }], ['outdated', { mode: 'outdated', outdated: true }],
-  ['paused since', { mode: 'paused', pausedSince: '14:32' }], ['no data since', { mode: 'stream', noDataSince: '14:32' }],
+  ['paused since', { mode: 'paused', pausedSince: '14:32' }], ['maintenance', { mode: 'paused', notice: true, pausedSince: '14:32' }], ['no data since', { mode: 'stream', noDataSince: '14:32' }],
   ['error while live', { mode: 'stream', error: true }], ['error, every 10 s', { mode: 'polling', error: true }],
   ['unknown mode', { mode: 'something-new' }],
 ];

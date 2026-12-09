@@ -37,7 +37,8 @@ if (!data) { console.log('build:public needs --data <address of the fetcher\'s f
 // have been built into the public page. Every VITE_ name found there is emptied unless key-search.mjs's own list
 // says it is no secret (isSecretName: one list; today the three addresses this build sets itself, just below).
 // Only names are read here, never a value.
-const OWN = { VITE_DATA_URL: data, VITE_TILES_URL: tiles, VITE_MAP_URL: '', VITE_COUNT_URL: countUrl };
+// (the maintenance notice beside the page, src/notice.js: only a build with --site has one)
+const OWN = { VITE_DATA_URL: data, VITE_TILES_URL: tiles, VITE_MAP_URL: '', VITE_COUNT_URL: countUrl, VITE_NOTICE_URL: site ? `${site}notice.json` : '' };
 const viteNames = new Set(['VITE_TRV_KEY', ...Object.keys(process.env),
   ...projectSettingsFiles().filter(f => existsSync(f)).flatMap(f => settingsIn(readFileSync(f, 'utf8')).map(([name]) => name))]
   .filter(n => n.startsWith('VITE_')));

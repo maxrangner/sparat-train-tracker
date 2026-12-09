@@ -302,6 +302,9 @@ if (!existsSync(DETOUR('routes'))) console.log(`note deleted-check runs without 
 // The rule texts tools/deploy.mjs puts on the web host (the safety headers, https, the paused page, the count's
 // folders), read with `deploy.mjs rules`: no settings file, no connection (v1 review r8-6; a second).
 add(check('deploy-rules-check', depsOf('tools/deploy-rules-check.mjs'), plain(['tools/deploy-rules-check.mjs'], { short: true })));
+// The planned-maintenance notice (src/notice.js, deploy.mjs notice; Max, 2026-12-09): when it shows, the command's times,
+// the file's cache and the command's refusals. A second, offline.
+add(check('notice-check', depsOf('tools/notice-check.mjs'), plain(['tools/notice-check.mjs'], { short: true })));
 // The licence file the site and the app carry matches the libraries installed, and holds NOTICE whole (the launch plan's
 // Phase 3, 2026-12-08; a second, offline).
 add(check('licences-check', [...depsOf('tools/licences-check.mjs'), 'public/licences.txt', 'NOTICE', 'package.json', 'node_modules/.package-lock.json'],

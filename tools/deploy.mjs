@@ -18,10 +18,17 @@
 //           "paused" page (Cloudflare's URL rules, tools/cloudflare.mjs pause); without --sub the test pages too.
 //           A page run refuses while paused
 //   resume  undo pause
+//   notice  planned maintenance (Max, 2026-12-09; src/notice.js): the site's notice.json, read by the page and the app
+//           every 2 minutes: --at "22:00-23:00" (today), "tomorrow 22:00-23:00" or "2026-12-10 22:00-23:00", Swedish
+//           time; --at off clears it; without --at it says what is set. The page shows it from 24 h before the start;
+//           once the data stops after the start, no live trains and "live back around 23:00"; data back, it goes by
+//           itself. --sub dev for /dev's own file; there --as ahead|down|late shows that look whatever the data does
+//           (refused on the site). Each page run puts an empty one where there is none (a missing file is never kept
+//           by Cloudflare: each viewer's ask would be an R2 read)
 //   remove  undo: with --sub only that test page. Without --sub everything: the page's bucket (the map's tiles too)
 //           and the fetcher's data bucket, each marker last (a remove that stops halfway can be run again); stop the
 //           fetcher first. Only with --yes <the site's address> (https://xn--sprat-nra.app) typed out
-// Options: only --env, --sub, --yes, --build (`--sub dev` or `--sub=dev`); an unknown one or one without its value stops the
+// Options: only --env, --sub, --yes, --build, --at, --as (`--sub dev` or `--sub=dev`); an unknown one or one without its value stops the
 // run before anything is read or sent.
 // --sub dev|dev-light (with page, list, remove, pause, resume): a test page in the site's folder dev/ (Max, 2026-11-24:
 //   the redesign "to test it away from home"): built for /dev/, it reads the site's own data and tiles; page writes
@@ -41,6 +48,8 @@ import { createHash } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import { join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { NOTICE_FILE, parseWindow, NOTICE_AHEAD_MS } from '../src/notice.js';
+import { hhmm, swedishDay } from '../src/clock.js';
 
 // --- The pieces the run's safety rests on, kept apart from the run so that tools/deploy-rules-check.mjs can try them:
 // imported, this file reads no settings and connects nowhere (the run below starts only as the started script). ---
@@ -52,13 +61,13 @@ export const SUBS = ['dev', 'dev-light'];   // test pages in a folder of the sit
 export const MARK = '.sparat-site';
 export const PAUSED_PAGE = 'paused.html';
 // Never part of the page's own files, never judged by its run: the map's tiles, the marker, the paused page, the test pages.
-export const OURS = new Set(['tiles', MARK, PAUSED_PAGE, ...SUBS]);
+export const OURS = new Set(['tiles', MARK, PAUSED_PAGE, NOTICE_FILE, ...SUBS]);
 // The page's own names at its top (and the test pages' under dev/, dev-light/): the only ones Cloudflare lets through to
 // the bucket (2026-12-08, the review of the move: a made-up address cost an R2 read each; tools/cloudflare.mjs builds
 // its rule from these). A page run refuses a build with a top-level name not here: add it, then run
 // node tools/cloudflare.mjs apply, then the page.
 export const PAGE_FILES = ['index.html', 'robots.txt', PAUSED_PAGE, 'rail-net.json', 'stop-places.json', 'sweden-mask.json', 'og.jpg',
-  'apple-touch-icon.png', 'licences.txt'];
+  'apple-touch-icon.png', 'licences.txt', NOTICE_FILE];
 export const PAGE_DIRS = ['assets', 'map', 'glyphs', 'fonts'];
 export const pageNameOk = rel => (rel.includes('/') ? PAGE_DIRS.includes(rel.split('/')[0]) : PAGE_FILES.includes(rel));
 
@@ -68,9 +77,15 @@ export const pageNameOk = rel => (rel.includes('/') ? PAGE_DIRS.includes(rel.spl
 // year; the paused page never kept; anything else none (Cloudflare's cache rule then keeps it nowhere; a browser
 // guesses, as before).
 const HOUR = 'public, max-age=3600';
+// The maintenance notice (src/notice.js): a minute, at Cloudflare too (its cache rule follows the file's own), so the
+// pages asking every 2 minutes cost one R2 read a minute in all, and a change shows within about 3 minutes.
+export const NOTICE_CACHE = 'public, max-age=60';
+// The notice file's contents: { v, from, until, set, as } or { v } (none). as: only a test page's (--sub).
+export const noticeJson = (w, at, as = null) => JSON.stringify(w ? { v: 1, from: w.from, until: w.until, set: at, ...(as ? { as } : {}) } : { v: 1 });
 export function cacheControlFor(rel) {
   const name = rel.split('/').pop(), top = rel.includes('/') ? rel.split('/')[0] : '';
   if (rel === PAUSED_PAGE) return 'no-store';
+  if (rel === NOTICE_FILE) return NOTICE_CACHE;
   if (top === 'assets') return 'public, max-age=31536000, immutable';
   if (['map', 'glyphs', 'fonts'].includes(top)) return HOUR;
   if (name === 'index.html') return 'no-cache';
@@ -138,27 +153,35 @@ const { settingsIn } = await import('./key-search.mjs');
 const { createR2, withTries, SITE_BUCKET, DATA_BUCKET } = await import('../fetcher/r2.mjs');
 // The options, read before anything else (2026-12-04, v1 review r7-4: until then `--sub=dev`, `--sbu dev` or `--sub`
 // with its value forgotten acted on the whole real site). Only --env, --sub and --yes, each once and with its value.
-const USAGE = 'node tools/deploy.mjs page|builds|mark|list|pause|resume|remove --env <settings file> [--sub dev|dev-light] [--build <kept copy>, with page] [--yes <the site\'s address>, for remove without --sub]';
+const USAGE = 'node tools/deploy.mjs page|builds|mark|list|pause|resume|notice|remove --env <settings file> [--sub dev|dev-light] [--build <kept copy>, with page] [--at "22:00-23:00"|off, with notice] [--as ahead|down|late, with notice --sub] [--yes <the site\'s address>, for remove without --sub]';
 const stop = s => { console.log(`deploy: ${s}\n${USAGE}`); process.exit(2); };
 const what = process.argv[2];
 const opts = {};
 for (let i = 3; i < process.argv.length; i++) {
   const a = process.argv[i], m = /^--([a-z-]+)(=(.*))?$/.exec(a);
   if (!m) stop(`"${a}" is not an option`);
-  if (!['env', 'sub', 'yes', 'build'].includes(m[1])) stop(`unknown option --${m[1]}`);
+  if (!['env', 'sub', 'yes', 'build', 'at', 'as'].includes(m[1])) stop(`unknown option --${m[1]}`);
   if (m[1] in opts) stop(`--${m[1]} is given twice`);
   const v = m[2] !== undefined ? m[3] : process.argv[++i];
-  if (v === undefined || v === '' || v.startsWith('-')) stop(`--${m[1]} has no value`);
+  if (v === undefined || v === '' || (v.startsWith('-') && m[1] !== 'at')) stop(`--${m[1]} has no value`);
   opts[m[1]] = v;
 }
 const arg = n => opts[n];
 const SUB = arg('sub');
 // (tiles, all and rules went 2026-12-07: the map's tiles are put up by tools/map-file.mjs tiles, the rules by
 // tools/cloudflare.mjs apply)
-if (!['page', 'builds', 'mark', 'list', 'pause', 'resume', 'remove'].includes(what)) stop(`"${what ?? ''}" is not something it does`);
-if (SUB !== undefined && (!SUBS.includes(SUB) || !['page', 'builds', 'list', 'remove', 'pause', 'resume'].includes(what))) {
-  stop(`--sub takes ${SUBS.join(', ')}, with page, builds, list, remove, pause or resume`);
+if (!['page', 'builds', 'mark', 'list', 'pause', 'resume', 'notice', 'remove'].includes(what)) stop(`"${what ?? ''}" is not something it does`);
+if (SUB !== undefined && (!SUBS.includes(SUB) || !['page', 'builds', 'list', 'remove', 'pause', 'resume', 'notice'].includes(what))) {
+  stop(`--sub takes ${SUBS.join(', ')}, with page, builds, list, remove, pause, resume or notice`);
 }
+if ((arg('at') !== undefined || arg('as') !== undefined) && what !== 'notice') stop('--at and --as go only with notice');
+if (arg('as') !== undefined && (SUB === undefined || !['ahead', 'down', 'late'].includes(arg('as')))) stop('--as takes ahead, down or late, and only with --sub (a test page): the site shows what the data does');
+if (arg('as') !== undefined && arg('at') === undefined) stop('--as needs --at (the times it shows)');
+// (the time read before anything is read or sent: a wrong one stops the run here)
+const WINDOW = what === 'notice' && arg('at') !== undefined && arg('at') !== 'off' ? parseWindow(arg('at'), Date.now()) : null;
+if (WINDOW?.error) stop(`--at: ${WINDOW.error}`);
+if (WINDOW && WINDOW.until <= Date.now()) stop(`--at ${arg('at')}: it is over already (ends ${swedishDay(WINDOW.until)} ${hhmm(WINDOW.until)})`);
+if (WINDOW && WINDOW.from - Date.now() > 60 * 24 * 3600e3) stop(`--at ${arg('at')}: more than 60 days ahead`);
 if (arg('build') !== undefined && what !== 'page') stop('--build goes only with page');
 if (arg('build') !== undefined && !/^[0-9A-Za-z.+-]+$/.test(arg('build'))) stop(`--build ${arg('build')}: a kept copy's name, as builds lists it`);
 if (arg('yes') !== undefined && (what !== 'remove' || SUB !== undefined)) stop('--yes goes only with remove without --sub');
@@ -305,6 +328,7 @@ async function pageRun() {
   saveRecord();
   await send('index.html');   // last: a page opened meanwhile still gets the old index.html and its old files
   if (!SUB) await put(PAUSED_PAGE, Buffer.from(PAUSED_HTML));
+  if (!inBucket.has(NOTICE_FILE)) { await put(PRE + NOTICE_FILE, Buffer.from(noticeJson(null)), NOTICE_FILE); log(`page: an empty ${NOTICE_FILE} put up (none was there)`); }
   saveRecord();
   log(`page: ${sent} files put up (${(bytes / 1e6).toFixed(1)} MB), ${kept} unchanged; index.html last`);
 
@@ -317,6 +341,22 @@ async function pageRun() {
   record.online = back ?? keepBuild(dist, date);
   saveRecord();
   log(`page: ${PAGE_URL} (${back ? 'the kept copy ' : 'kept as '}${record.online}; the way back: node tools/deploy.mjs builds${SUB ? ` --sub ${SUB}` : ''})`);
+}
+
+// The maintenance notice (src/notice.js): set, cleared or shown.
+async function noticeRun() {
+  const when = t => `${swedishDay(t)} ${hhmm(t)}`;
+  const say = (raw) => {
+    let j = null;
+    try { j = raw ? JSON.parse(raw) : null; } catch { j = null; }
+    if (!raw) return 'none (no file yet: the next page run puts an empty one)';
+    if (!Number.isFinite(j?.from)) return 'none';
+    return `${when(j.from)} – ${when(j.until)} Swedish time, shown from ${when(j.from - NOTICE_AHEAD_MS)}${j.as ? `, shown as "${j.as}" whatever the data does` : ''}`;
+  };
+  if (arg('at') === undefined) { log(`notice at ${PAGE_URL}${NOTICE_FILE}: ${say(await withTries(() => page.get(PRE + NOTICE_FILE)))}`); return; }
+  const body = noticeJson(WINDOW, Date.now(), arg('as') ?? null);
+  await put(PRE + NOTICE_FILE, Buffer.from(body), NOTICE_FILE);
+  log(`notice at ${PAGE_URL}${NOTICE_FILE}: ${say(body)}; open pages see it within about 3 minutes`);
 }
 
 async function list() {
@@ -356,6 +396,7 @@ try {
   else if (what === 'page') await pageRun();
   else if (what === 'builds') builds();
   else if (what === 'list') { await ours(); await list(); }
+  else if (what === 'notice') { await ours(); await noticeRun(); }
   else if (what === 'pause' || what === 'resume') {
     await ours();
     if (what === 'pause') await put(PAUSED_PAGE, Buffer.from(PAUSED_HTML));

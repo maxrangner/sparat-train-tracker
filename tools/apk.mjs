@@ -32,7 +32,7 @@ const mapDate = readdirSync('data/map').map(n => /^sweden-(\d{4}-\d\d-\d\d)\.pmt
 if (PUBLIC && !mapDate) throw new Error('no data/map/sweden-<date>.pmtiles (its tiles on the site)');
 const env = { ...process.env, JAVA_HOME, ANDROID_HOME: SDK,
   // The public app counts its viewers (2026-11-23, src/count.js); a dev APK doesn't.
-  ...(PUBLIC ? { VITE_TRV_KEY: '', VITE_DATA_URL: DATA_URL, VITE_TILES_URL: tilesTemplate(SITE_URL, mapDate), VITE_MAP_URL: '', VITE_COUNT_URL: COUNT_URL } : { VITE_COUNT_URL: '' }) };
+  ...(PUBLIC ? { VITE_TRV_KEY: '', VITE_DATA_URL: DATA_URL, VITE_TILES_URL: tilesTemplate(SITE_URL, mapDate), VITE_MAP_URL: '', VITE_COUNT_URL: COUNT_URL, VITE_NOTICE_URL: `${SITE_URL}/notice.json` } : { VITE_COUNT_URL: '', VITE_NOTICE_URL: '' }) };
 const run = (cmd, cwd = '.') => execSync(cmd, { cwd, env, stdio: 'inherit' });
 run('npx vite build');
 if (PUBLIC) {
