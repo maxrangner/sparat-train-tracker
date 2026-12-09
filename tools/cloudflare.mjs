@@ -39,9 +39,9 @@ if (!envPath || !['apply', 'www', 'state', 'probe', 'check', 'pause', 'resume', 
 export const ZONE = 'xn--sprat-nra.app';
 export const PAGE_HOST = ZONE, DATA_HOST = `data.${ZONE}`;
 const PARTS = ['site', 'dev', 'dev-light'];
-// (WRITES_MONTH below R2's free million a month since 2026-12-08, the review of the move: at 1.5 million nothing told
-// that the free part was passed; normal running is about 0.97 million a 31-day month)
-const GUARD_LIMITS = { READS_HOUR: '300000', READS_MONTH: '8000000', WRITES_HOUR: '10000', WRITES_MONTH: '900000' };
+// (WRITES_MONTH, R2's free million a month: the guard marks a month past it or heading past it at its pace (since
+// 2026-12-09; 900,000 from 2026-12-08, which normal running, about 0.97 million a 31-day month, reached every month)
+const GUARD_LIMITS = { READS_HOUR: '300000', READS_MONTH: '8000000', WRITES_HOUR: '10000', WRITES_MONTH: '1000000' };
 const API = 'https://api.cloudflare.com/client/v4';
 
 let cfg = Object.fromEntries(settingsIn(readFileSync(envPath, 'utf8')));
