@@ -20,6 +20,12 @@ const mins = sec => `${Math.max(1, Math.floor(sec / 60))} min`;
 const modeText = m => t('mode')[m] ?? m;
 // Planned maintenance in words (src/notice.js): { line (the pill above the bar), title, text (the connection screen) }.
 const dayWord = (at, tNow) => { const d = dayFrom(at, tNow); return d === 0 ? t('noticeToday') : d === 1 ? t('noticeTomorrow') : `${Number(d.slice(8))}/${Number(d.slice(5, 7))}`; };
+// The time left until the planned end, ticking (Max, 2026-12-09: "a dynamic count down timer ticking down to online"):
+// 1:05:09, or 4:09 under an hour.
+export function countdown(ms) {
+  const s = Math.max(0, Math.ceil(ms / 1000)), h = Math.floor(s / 3600), m = Math.floor(s / 60) % 60, ss = String(s % 60).padStart(2, '0');
+  return h ? `${h}:${String(m).padStart(2, '0')}:${ss}` : `${m}:${ss}`;
+}
 export function noticeWords(n, st, tNow) {
   if (!n || !st) return null;
   if (st === 'ahead') {
@@ -28,7 +34,7 @@ export function noticeWords(n, st, tNow) {
   }
   if (st === 'down') {
     const d = dayFrom(n.until, tNow), back = t('noticeBack', d === 0 ? '' : dayWord(n.until, tNow), clock(n.until));
-    return { line: t('noticeDown', back), title: t('connNotice'), text: t('connNoticeDown', back) };
+    return { line: t('noticeDown', back), title: t('connNotice'), text: t('connNoticeDown', back), count: t('noticeCount', countdown(n.until - tNow)) };
   }
   return { line: t('noticeLate'), title: t('connNotice'), text: t('connNoticeLate') };
 }
@@ -96,7 +102,7 @@ export function createStatus({ feeds, trains, stations, stats, panel, frame, mod
       { icon: 'server', name: t('connServer'), sub: paused ? t('connUnknown') : t('connListening'), st: paused || !online ? 'unknown' : 'ok' },
       { icon: 'globe', name: t('connWeb'), sub: t('connEvery5'), st: !online ? 'unknown' : paused ? 'bad' : 'ok' }, you] : [trv, you];
     conn.update({ state: st, title, text, chain, trains: trains.count, fresh, behindS: drawDelay / 1000,
-      nextAt: fromFiles && !replay ? feeds.nextAt() : null, only: working });
+      nextAt: fromFiles && !replay ? feeds.nextAt() : null, only: working, count: working ? words.count ?? null : null });
   }
   const lineOf = (id, s = situation()) => statusLine(trains.stateOf(id, s.tNow - drawDelay), s.noData);
 

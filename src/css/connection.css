@@ -6,6 +6,12 @@
   .conn-card h4 { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
   /* planned maintenance: only its card (the trains and numbers say nothing then; Max, 2026-12-09) */
   #conn-body.conn-only > .conn-card:not(.conn-hero) { display: none; }
+  .conn-hero p.conn-count { margin-top: 6px; color: inherit; font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
+  /* (a computer: no room under the card but the sheet's edge, as a train card's handle row; Max, 2026-12-09 "Too much padding") */
+  @media (min-width: 600px) {
+    #conn-body.conn-only { padding-bottom: 0; }
+    #sheet[data-page="conn"]:has(#conn-body.conn-only) .sh-grab { height: 8px; }
+  }
   .conn-hero { grid-template-columns: auto 1fr; align-items: center; gap: 12px; }
   .conn-hero b { font-size: 17px; display: block; }
   .conn-hero p { margin: 2px 0 0; color: var(--muted); font-size: 13.5px; line-height: 1.35; }
