@@ -299,7 +299,7 @@ const feeds = createFeeds({ mode: { replay, fromFiles, filesBase }, trains, rout
   onBatch: n => status.onBatch(n), wake: () => { stationPages.board.wake?.(); panel.wake?.(); } });
 const status = createStatus({ feeds, trains, stations, stats, panel, frame, mode: { replay, fromFiles }, drawDelay: DRAW_DELAY_MS, now,
   notice: () => ({ n: notice.current, st: noticeSt }) });
-// The maintenance's pill above the bar (src/notice.js): a tap opens Connection, which says the whole of it. While the work
+// The maintenance's pill above the bar (src/notice.js), its first word, "Maintenance", orange (Max, 2026-12-09): a tap opens Connection, which says the whole of it. While the work
 // goes on, no live trains: the last ones are old data, not live (Max, 2026-12-09); they come back with the data.
 function noticeTick(tNow) {
   const st = noticeState(notice.current, tNow, feeds.state.positions === 'paused');
@@ -308,7 +308,7 @@ function noticeTick(tNow) {
   if (noticeWorking() !== was) frame.invalidate(true);
   const words = noticeWords(notice.current, st, tNow);
   if (!words) { line.clear('notice'); return; }
-  line.set('notice', { html: `${icon('wrench', 16)}<span>${words.line}</span>`, always: true, priority: 9,
+  line.set('notice', { html: `${icon('wrench', 16)}<span>${words.line.replace(/^(\S+)/, '<b class="ln-notice">$1</b>')}</span>`, always: true, priority: 9,
     onTap: () => { if (stack.top() !== 'page:conn') stack.open('page:conn'); } });
 }
 onTap(document.getElementById('status'), () => (stack.top() === 'page:conn' ? stack.back() : stack.open('page:conn')));
