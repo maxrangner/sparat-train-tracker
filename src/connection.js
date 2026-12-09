@@ -8,7 +8,7 @@
 //   update(info), once a second (src/main.js): { state: 'live' | 'slow' | 'bad' | 'replay', title, text,
 //     chain: [{ icon, name, sub, st: 'ok' | 'slow' | 'bad' | 'unknown' }] (empty in a replay), trains, fresh (trains with
 //     a new position in the last minute), behindS (how far behind real time the map is drawn), nextAt (Date.now() of
-//     the next file, or null when the data streams) }
+//     the next file, or null when the data streams), only (planned maintenance: the first card alone) }
 //   onBatch(count): a batch of new positions came (a file, or the stream's next message).
 // Animations run only while the page is open, and none when the phone asks for less motion.
 import { t } from './i18n.js';
@@ -75,6 +75,7 @@ export function createConnection(el, { getTrains, reportTimeOf }) {
     const $ = s => body.querySelector(s);
     if (!$('.conn-hero')) return;
     $('.conn-hero').dataset.state = info.state;
+    body.classList.toggle('conn-only', Boolean(info.only));   // (planned maintenance: its card alone)
     $('.conn-title').textContent = info.title;
     $('.conn-text').textContent = info.text;
     // (the numbers roll to new ones, src/motion.js; Max's pick 4, 2026-11-20; at once when the screen opens)

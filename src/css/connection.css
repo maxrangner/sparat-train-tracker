@@ -4,6 +4,8 @@
   #conn-body { overflow: auto; min-height: 0; display: grid; gap: 10px; align-content: start; padding-bottom: 8px; touch-action: pan-y; }
   .conn-card { background: var(--hover); border-radius: 18px; padding: 12px; display: grid; gap: 8px; }
   .conn-card h4 { margin: 0; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: .06em; }
+  /* planned maintenance: only its card (the trains and numbers say nothing then; Max, 2026-12-09) */
+  #conn-body.conn-only > .conn-card:not(.conn-hero) { display: none; }
   .conn-hero { grid-template-columns: auto 1fr; align-items: center; gap: 12px; }
   .conn-hero b { font-size: 17px; display: block; }
   .conn-hero p { margin: 2px 0 0; color: var(--muted); font-size: 13.5px; line-height: 1.35; }

@@ -96,7 +96,7 @@ export function createStatus({ feeds, trains, stations, stats, panel, frame, mod
       { icon: 'server', name: t('connServer'), sub: paused ? t('connUnknown') : t('connListening'), st: paused || !online ? 'unknown' : 'ok' },
       { icon: 'globe', name: t('connWeb'), sub: t('connEvery5'), st: !online ? 'unknown' : paused ? 'bad' : 'ok' }, you] : [trv, you];
     conn.update({ state: st, title, text, chain, trains: trains.count, fresh, behindS: drawDelay / 1000,
-      nextAt: fromFiles && !replay ? feeds.nextAt() : null });
+      nextAt: fromFiles && !replay ? feeds.nextAt() : null, only: working });
   }
   const lineOf = (id, s = situation()) => statusLine(trains.stateOf(id, s.tNow - drawDelay), s.noData);
 
