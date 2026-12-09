@@ -174,7 +174,7 @@ const EN = {
   // Planned maintenance (src/notice.js; Max, 2026-12-09)
   noticeToday: 'today', noticeTomorrow: 'tomorrow',
   noticeAhead: (day, a, b) => `Maintenance ${day} ${a}–${b}`,
-  noticeDown: back => `Maintenance · live back ${back}`, noticeCount: c => `Live back in ${c}`, noticeBack: (day, c) => `${day ? `${day} ` : ''}around ${c}`,
+  noticeDown: 'Maintenance · live back in', noticeCount: c => `Live back in ${c}`, noticeBack: (day, c) => `${day ? `${day} ` : ''}around ${c}`,
   noticeLate: 'Maintenance is running late',
   connNotice: 'Planned maintenance',
   connNoticeAhead: (day, a, b) => `Spårat's server gets planned maintenance ${day} ${a}–${b}. Live trains pause meanwhile; Rewind still works.`,
@@ -488,7 +488,7 @@ const SV = {
   livePausedSince: c => `Pausad sedan ${c}`,
   noticeToday: 'idag', noticeTomorrow: 'imorgon',
   noticeAhead: (day, a, b) => `Underhåll ${day} ${a}–${b}`,
-  noticeDown: back => `Underhåll · live igen ${back}`, noticeCount: c => `Live igen om ${c}`, noticeBack: (day, c) => `${day ? `${day} ` : ''}runt ${c}`,
+  noticeDown: 'Underhåll · live igen om', noticeCount: c => `Live igen om ${c}`, noticeBack: (day, c) => `${day ? `${day} ` : ''}runt ${c}`,
   noticeLate: 'Underhållet drar ut på tiden',
   connNotice: 'Planerat underhåll',
   connNoticeAhead: (day, a, b) => `Spårats server får planerat underhåll ${day} ${a}–${b}. Livetågen pausar under tiden; Rewind fungerar ändå.`,

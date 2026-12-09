@@ -34,6 +34,7 @@ import { onTap, keepPressed } from './tap.js';
 keepPressed();   // (a press stays with what the finger came down on, when that moved away under it: src/tap.js)
 import { createStack } from './stack.js';
 import { isWide, isNative } from './layout.js';
+import { HISTORY_MS } from './live-file.js';
 import { createLine } from './line.js';
 import { createStart, groupPage } from './home.js';
 import { createStartChips, START_KEYS } from './start-chips.js';
@@ -251,7 +252,15 @@ const disPages = createDisruptionPages({ get stack() { return stack; }, disrupti
 const about = createAbout({ map, panel, trains, lateness, mode: modeName, debugAsked: hash.get('debug'), keepAsked: !PUBLIC });
 
 // ---- ☰'s menu, The day, the way back ----
-const day = createDay({ map, panel, panelEl, stack: () => stack, frame, feeds: () => feeds, net: () => net, fromFiles, now, drawDelay: DRAW_DELAY_MS,
+// Rewind opened while the work goes on starts at the last moment with trains, not at the empty live end (Max,
+// 2026-12-09): a minute before the slot the newest report is in began (a fetcher stopped mid-slot writes that slot only
+// once it runs again, fetcher/history.mjs; the report's own time, so a page opened during the work finds it too).
+const rewindFrom = () => {
+  if (!noticeWorking()) return null;
+  const newest = trains.reports().reduce((m, r) => Math.max(m, r?.time ?? 0), 0);
+  return newest ? Math.floor(newest / HISTORY_MS) * HISTORY_MS - 60000 : null;
+};
+const day = createDay({ map, panel, panelEl, stack: () => stack, frame, feeds: () => feeds, net: () => net, fromFiles, now, drawDelay: DRAW_DELAY_MS, startAt: () => rewindFrom(),
   buzz, openTrain: id => trainPages.open(id), stationName: sig => stations.name(sig),
   openList: (list, pick) => picker.show(list, { fromMap: true, pick }),   // (Rewind's "+6": src/day.js tapBubble)
   stationAt: (sig) => { const st = stations.get(sig); return st ? stations.shownAt(st) : null; },
@@ -308,8 +317,12 @@ function noticeTick(tNow) {
   if (noticeWorking() !== was) frame.invalidate(true);
   const words = noticeWords(notice.current, st, tNow);
   if (!words) { line.clear('notice'); return; }
-  line.set('notice', { html: `${icon('wrench', 16)}<span>${words.line.replace(/^(\S+)/, '<b class="ln-notice">$1</b>')}</span>`, always: true, priority: 9,
+  // (the time left ticking in a span of its own, written in place: the pill drawn again each second would lose a tap,
+  // src/line.js; Max, 2026-12-09 "a dynamic count down timer ticking down to online")
+  line.set('notice', { html: `${icon('wrench', 16)}<span>${words.line.replace(/^(\S+)/, '<b class="ln-notice">$1</b>')}${words.left ? ' <span class="ln-count"></span>' : ''}</span>`, always: true, priority: 9,
     onTap: () => { if (stack.top() !== 'page:conn') stack.open('page:conn'); } });
+  const left = document.querySelector('#line [data-ln="notice"] .ln-count');
+  if (left && left.textContent !== words.left) left.textContent = words.left;
 }
 onTap(document.getElementById('status'), () => (stack.top() === 'page:conn' ? stack.back() : stack.open('page:conn')));
 const settingsPage = createSettingsPage({ get stack() { return stack; }, map, day, search, panel, status, pills, home: start, board: stationPages.board, filter, frame, markMotion });
@@ -336,7 +349,7 @@ const held = createHeldPages({ holder, pages: {
   // (a computer: full, as tall as it is; Max, 2026-11-26: "Settings should start expanded on pc")
   settings: { el: settingsPage.el, name: () => t('settings'), kind: 'settings', onShow: settingsPage.onShow, startLevel: 2 },
   help: { el: about.el, name: () => t('aboutApp'), kind: 'help', startLevel: 2 },   // (opens full, as tall as it is)
-  conn: { el: status.connPage, name: () => t('connTitle'), kind: 'conn', onShow: () => status.showConn() },
+  conn: { el: status.connPage, name: () => t('connTitle'), kind: 'conn', onShow: () => status.showConn(), half: () => status.conn.half() },
 } });
 const defineNow = createRouter({ home: start.home, own: key => start.define(key) ?? myTrains?.define(key) ?? ride?.define(key), train: id => trainPages.define(id),
   station: sig => stationPages.define(sig), picker: key => picker.define(key), dis: disPages, group: key => groupPage(key, pageData),

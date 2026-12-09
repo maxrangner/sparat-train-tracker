@@ -21,7 +21,7 @@
 //   notice  planned maintenance (Max, 2026-12-09; src/notice.js): the site's notice.json, read by the page and the app
 //           every 2 minutes: --at "22:00-23:00" (today), "tomorrow 22:00-23:00" or "2026-12-10 22:00-23:00", Swedish
 //           time; --at off clears it; without --at it says what is set. The page shows it from 24 h before the start;
-//           once the data stops after the start, no live trains and "live back around 23:00"; data back, it goes by
+//           once the data stops after the start, no live trains and "live back in 1:12:05" (ticking); data back, it goes by
 //           itself. --sub dev for /dev's own file; there --as ahead|down|late shows that look whatever the data does
 //           (refused on the site). Each page run puts an empty one where there is none (a missing file is never kept
 //           by Cloudflare: each viewer's ask would be an R2 read)

@@ -15,6 +15,7 @@ import { t } from './i18n.js';
 import { now, hhmmss } from './clock.js';   // (Swedish time on the page's clock, as every other time: 2026-11-22)
 import { roll, forgetRoll, reduceMotion as still } from './motion.js';
 import { icon } from './icons.js';
+import { isWide } from './layout.js';
 import OUTLINE from './sweden-outline.json';
 
 const BLINK_MS = 900;          // a train's blink when its new position comes
@@ -180,6 +181,17 @@ export function createConnection(el, { getTrains, reportTimeOf }) {
   build();
   return {
     update(next) { info = next; show(); if (!el.hidden && still()) start(); },
+    // Its half (src/stack.js half()): a computer, the first card and Sweden right now whole, the numbers' top under the
+    // fade at the edge (the usual half stopped under the first card, its last line under the fade: no clean edge there,
+    // Sweden's map is too tall; Max, 2026-12-09); a phone, the first card, room under it for "More" (as before);
+    // planned maintenance, its card alone. Measured from the page's top edge; null: not drawn yet.
+    half() {
+      const hero = body.querySelector('.conn-hero'), live = body.querySelector('.conn-live');
+      if (!hero?.offsetHeight) return null;
+      const only = body.classList.contains('conn-only');
+      const last = !only && isWide() && live?.offsetHeight ? live : hero;
+      return Math.round(last.getBoundingClientRect().bottom - el.getBoundingClientRect().top + body.scrollTop + (only ? 12 : isWide() ? 20 : 40));
+    },
     onBatch(count) { if (count > 0) batches.push({ at: performance.now(), n: count }); },
     relabel: build,
     get isOpen() { return !el.hidden; },

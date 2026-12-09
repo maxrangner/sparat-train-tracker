@@ -34,7 +34,9 @@ export function noticeWords(n, st, tNow) {
   }
   if (st === 'down') {
     const d = dayFrom(n.until, tNow), back = t('noticeBack', d === 0 ? '' : dayWord(n.until, tNow), clock(n.until));
-    return { line: t('noticeDown', back), title: t('connNotice'), text: t('connNoticeDown', back), count: t('noticeCount', countdown(n.until - tNow)) };
+    // (line: the pill's words before its ticking time, left: that time; src/main.js noticeTick)
+    const left = countdown(n.until - tNow);
+    return { line: t('noticeDown'), left, title: t('connNotice'), text: t('connNoticeDown', back), count: t('noticeCount', left) };
   }
   return { line: t('noticeLate'), title: t('connNotice'), text: t('connNoticeLate') };
 }
