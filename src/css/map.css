@@ -45,6 +45,9 @@
   }
   #line .line-main { min-width: 0; display: flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 6px 0 14px; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-align: left; }
   #line .line-main > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  /* planned maintenance's word, orange (the disruptions' orange; Max, 2026-12-09; src/main.js noticeTick) */
+  #line .ln-notice { color: var(--dis-2); font-weight: inherit; }
+  #line .ln-count { font-variant-numeric: tabular-nums; }   /* (the time left: its width steady as it ticks) */
   #line .line-x { flex: none; width: 30px; height: 30px; display: grid; place-items: center; border: 0; border-radius: 50%; background: var(--hover); color: var(--muted); cursor: pointer; }
   /* its own mark (a trip, a change, a train you seem to be on) */
   #line .ln-ic { flex: none; display: grid; color: var(--accent); }

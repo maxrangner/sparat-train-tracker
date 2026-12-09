@@ -25,6 +25,7 @@ const PATHS = {
   chevronDown: '<path d="m6 9 6 6 6-6"/>',
   chevronUp: '<path d="m6 15 6-6 6 6"/>',
   warning: '<path d="M12 4 21 19.5H3z"/><path d="M12 10v4.2M12 16.8v.3"/>',
+  wrench: '<path d="M15.2 3.6a4.6 4.6 0 0 0-4.6 6.2l-6.2 6.2a2 2 0 0 0 2.8 2.8l6.2-6.2a4.6 4.6 0 0 0 6.2-4.6l-2.9 2.9-2.6-.6-.6-2.6z"/>',   // planned maintenance (src/notice.js, 2026-12-09)
   cone: '<path d="M10.2 4h3.6l4.4 15H5.8z"/><path d="M8.5 9.5h7M7.4 14h9.2M3.5 19.5h17"/>',   // rail work (2026-11-18)
   eye: '<path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z"/><circle cx="12" cy="12" r="3"/>',   // a group's "Show only" (2026-11-22)
   day: '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.2 2"/>',   // ☰ → The day (2026-11-22)

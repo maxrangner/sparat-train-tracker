@@ -8,13 +8,14 @@
 //   update(info), once a second (src/main.js): { state: 'live' | 'slow' | 'bad' | 'replay', title, text,
 //     chain: [{ icon, name, sub, st: 'ok' | 'slow' | 'bad' | 'unknown' }] (empty in a replay), trains, fresh (trains with
 //     a new position in the last minute), behindS (how far behind real time the map is drawn), nextAt (Date.now() of
-//     the next file, or null when the data streams) }
+//     the next file, or null when the data streams), only (planned maintenance: the first card alone), count (its time left, words) }
 //   onBatch(count): a batch of new positions came (a file, or the stream's next message).
 // Animations run only while the page is open, and none when the phone asks for less motion.
 import { t } from './i18n.js';
 import { now, hhmmss } from './clock.js';   // (Swedish time on the page's clock, as every other time: 2026-11-22)
 import { roll, forgetRoll, reduceMotion as still } from './motion.js';
 import { icon } from './icons.js';
+import { isWide } from './layout.js';
 import OUTLINE from './sweden-outline.json';
 
 const BLINK_MS = 900;          // a train's blink when its new position comes
@@ -27,8 +28,10 @@ const css = name => getComputedStyle(document.documentElement).getPropertyValue(
 // The live pill's words (Max, 2026-11-19: some were "WAY too long", e.g. a feed's whole error text): two or three
 // words; the whole story is on this screen. tools/pill-check.mjs measures every one in both languages.
 // mode: the positions' mode (src/main.js status.positions); the times already as clock text.
-export function pillText({ mode, replayAt = null, outdated = false, pausedSince = null, noDataSince = null, error = false }) {
+// notice: planned maintenance going on (src/notice.js 'down' or 'late').
+export function pillText({ mode, replayAt = null, outdated = false, notice = false, pausedSince = null, noDataSince = null, error = false }) {
   const word = t('mode')[mode] ?? t('pillProblem');
+  if (notice) return t('pillNotice');   // (before a replay: there only the tools' own notice, tools/film.mjs)
   if (replayAt) return `${t('pillReplay')} ${replayAt}`;
   if (outdated) return t('pillUpdate');
   if (pausedSince) return t('pillPaused', pausedSince);
@@ -45,7 +48,7 @@ export function createConnection(el, { getTrains, reportTimeOf }) {
 
   function build() {
     body.innerHTML = `
-      <div class="conn-card conn-hero"><span class="conn-dot"><i></i></span><span><b class="conn-title"></b><p class="conn-text"></p></span></div>
+      <div class="conn-card conn-hero"><span class="conn-dot"><i></i></span><span><b class="conn-title"></b><p class="conn-text"></p><p class="conn-count" hidden></p></span></div>
       <div class="conn-card conn-live">
         <h4>${esc(t('connSweden'))}</h4>
         <div class="conn-map"><canvas></canvas><div class="conn-lab"><b class="conn-n"></b><small>${esc(t('connReporting'))}</small></div>
@@ -73,6 +76,9 @@ export function createConnection(el, { getTrains, reportTimeOf }) {
     const $ = s => body.querySelector(s);
     if (!$('.conn-hero')) return;
     $('.conn-hero').dataset.state = info.state;
+    body.classList.toggle('conn-only', Boolean(info.only));   // (planned maintenance: its card alone)
+    $('.conn-count').hidden = !info.count;   // (and the time left until live is back, ticking)
+    $('.conn-count').textContent = info.count ?? '';
     $('.conn-title').textContent = info.title;
     $('.conn-text').textContent = info.text;
     // (the numbers roll to new ones, src/motion.js; Max's pick 4, 2026-11-20; at once when the screen opens)
@@ -175,6 +181,17 @@ export function createConnection(el, { getTrains, reportTimeOf }) {
   build();
   return {
     update(next) { info = next; show(); if (!el.hidden && still()) start(); },
+    // Its half (src/stack.js half()): a computer, the first card and Sweden right now whole, the numbers' top under the
+    // fade at the edge (the usual half stopped under the first card, its last line under the fade: no clean edge there,
+    // Sweden's map is too tall; Max, 2026-12-09); a phone, the first card, room under it for "More" (as before);
+    // planned maintenance, its card alone. Measured from the page's top edge; null: not drawn yet.
+    half() {
+      const hero = body.querySelector('.conn-hero'), live = body.querySelector('.conn-live');
+      if (!hero?.offsetHeight) return null;
+      const only = body.classList.contains('conn-only');
+      const last = !only && isWide() && live?.offsetHeight ? live : hero;
+      return Math.round(last.getBoundingClientRect().bottom - el.getBoundingClientRect().top + body.scrollTop + (only ? 12 : isWide() ? 20 : 40));
+    },
     onBatch(count) { if (count > 0) batches.push({ at: performance.now(), n: count }); },
     relabel: build,
     get isOpen() { return !el.hidden; },

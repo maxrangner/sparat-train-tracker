@@ -33,7 +33,7 @@ export const settingsFiles = () => [...new Set([...projectSettingsFiles(), '../s
 // a new harmless setting whose value stands in the code stops the search, by name, until it is added here.
 // Not on it, on purpose: MONITOR_PING_URL (who knows that address can silence the outside warning), LINUX_HOST and
 // the mail addresses (private, not for the public code).
-export const NOT_SECRET = new Set(['VITE_DATA_URL', 'VITE_MAP_URL', 'VITE_COUNT_URL', 'VITE_TILES_URL', 'COUNT_URL', 'SITE_URL', 'SITE_DIR',
+export const NOT_SECRET = new Set(['VITE_DATA_URL', 'VITE_MAP_URL', 'VITE_COUNT_URL', 'VITE_NOTICE_URL', 'VITE_TILES_URL', 'COUNT_URL', 'SITE_URL', 'SITE_DIR',
   'SFTP_HOST', 'SFTP_PORT', 'SFTP_HOSTKEY', 'SFTP_DIR', 'MAIL_HOST', 'MAIL_PORT', 'MAIL_SECURE',
   'MONITOR_DATA_URL', 'MONITOR_DAY_DIR', 'MONITOR_PORT', 'MONITOR_FETCHER', 'MONITOR_SUMMARY_AT']);
 export const isSecretName = name => !NOT_SECRET.has(String(name).toUpperCase());

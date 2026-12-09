@@ -20,7 +20,7 @@ import { t } from './i18n.js';
 
 const SQUEEZE = { over: 74, slider: 190, room: 52 };   // the scale slider (74 px over the sheet, 190 tall) goes when it would reach the live mark
 
-export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromFiles, now, drawDelay, buzz = () => {}, openTrain = () => false, openList = () => {}, stationName = sig => sig, stationAt = () => null, liveOf = () => null, routeOf = async () => null }) {
+export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromFiles, now, drawDelay, startAt = () => null, buzz = () => {}, openTrain = () => false, openList = () => {}, stationName = sig => sig, stationAt = () => null, liveOf = () => null, routeOf = async () => null }) {
   let view = null, sheetPad = 0;
   // Its taps: at an earlier moment, and on a phone also at live while the bar is open (Max's phone, 2026-11-29:
   // "Rewind mode is total, even if not rewinded yet"; src/day-view.js setMode). A computer at live: the live map's own.
@@ -194,6 +194,9 @@ export function createDay({ map, panel, panelEl, stack, frame, feeds, net, fromF
       root.classList.add('day-snap');
       requestAnimationFrame(() => requestAnimationFrame(() => root.classList.remove('day-snap')));
       view.open();
+      // (a moment to start at instead of live: planned maintenance, src/main.js rewindFrom)
+      const at = startAt();
+      if (at) view.seek(at);
       pad();
       stack().guard();   // (the browser's back closes it: src/back.js)
     },

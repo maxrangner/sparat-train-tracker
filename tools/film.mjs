@@ -307,6 +307,11 @@ const slowTrip = async (p, ms) => (await until(p, () => window.__trains?.reports
 // "Failed to fetch") or as a server's bad answer ("card-17.json: 503")
 const failing = (p, what, cut) => p.evaluate((what, cut) => window.__tv[what](async () => { throw cut ? new TypeError('Failed to fetch') : new Error('card-17.json: 503'); }), what, cut);
 const openKey = (p, key) => p.evaluate(key => window.__stack.open(key, { fromMap: true }), key);
+// Planned maintenance (src/notice.js): the tools' own notice, starting inH hours from the page's clock, an hour long; as:
+// the look whatever the data does ('down' stands for the data paused after the start, as /dev's --as does)
+const noticeSet = (p, as = null, inH = 3) => p.evaluate((as, inH) => { const t = window.__now(); window.__notice.set({ v: 1, from: t + inH * 3600e3, until: t + (inH + 1) * 3600e3, ...(as ? { as } : {}) }); }, as, inH);
+const noticeOff = p => p.evaluate(() => window.__notice.set(null));
+const noticeDown = async (p) => { await toRest(p); await noticeSet(p, 'down', -0.5); await sleep(1500); };
 
 // name, setup (to the moment before), act (the move filmed), ms (how long after it), live (only with --live), files
 // (only with --files), handover (only on the number change's replay), frames (most kept, 40 if not given), spread (a
@@ -648,11 +653,25 @@ const SCENES = [
   // the page opened: a note that says so. Each part loads the page again: locationSetup)
   ...[['Helsinki', [24.94, 60.17]], ['New York', [-74.0, 40.71]], ['in Sweden', [11.97, 57.71]], ['refused', 'refused'], ['refused before', 'refused before']].map(([word, where]) => (
     { name: `my location abroad ${word}`, spread: true, whole: true, frames: 12, setup: p => locationSetup(p, where), act: locationTap, ms: 0 })),
+  // (planned maintenance, src/notice.js; Max, 2026-12-09: its pill above the bar comes (from 24 h before); the work on:
+  // the live trains go and the top pill says "maintenance"; past its end, "taking longer"; a tap on it opens Connection,
+  // which says the whole of it; the data back: the trains back, the pill gone)
+  { name: 'maintenance ahead', whole: true, spread: true, frames: 10, setup: async (p) => { await noticeOff(p); await toRest(p); await sleep(1200); }, act: p => noticeSet(p), ms: 1800, after: noticeOff },
+  { name: 'maintenance down', whole: true, spread: true, frames: 10, setup: async (p) => { await toRest(p); await noticeSet(p); await sleep(1500); }, act: p => noticeSet(p, 'down', -0.5), ms: 1800, after: noticeOff },
+  { name: 'maintenance late', whole: true, spread: true, frames: 8, setup: noticeDown, act: p => noticeSet(p, 'late', -2), ms: 1500, after: noticeOff },
+  { name: 'maintenance tap', setup: noticeDown, act: p => fingerTap(p, '#line [data-ln="notice"] .line-main'), ms: 1500, after: async (p) => { await noticeOff(p); await toRest(p); } },
+  { name: 'maintenance over', whole: true, spread: true, frames: 10, setup: noticeDown, act: noticeOff, ms: 2500 },
+  // (Connection from the live pill: its first card whole, a computer's Sweden too; Max, 2026-12-09, the card was cut)
+  { name: 'connection open', whole: true, setup: async (p) => { await noticeOff(p); await toRest(p); }, act: p => fingerTap(p, '#status'), ms: 1200, after: toRest },
+  // (Rewind opened while the server is down: at the last moment with trains, not the empty live end (Max, 2026-12-09);
+  // the live ones stay hidden; the promise in Connection's words)
+  { name: 'maintenance rewind', files: true, whole: true, spread: true, frames: 8, setup: async (p) => { await noticeDown(p); await toRest(p); await openMenu(p); }, act: p => p.click('#open-day'), ms: 6000, after: async (p) => { await p.evaluate(() => window.__day.live()); await noticeOff(p); } },
   // ---- last, in Swedish (inSwedish loads the page again): the ride page, then the scenes that take the page's saved
   // answers away, so nothing may come after them. ----
   // (the ride page: the next stop, its minutes by the card's rule, "≈" for a late train with no expected time)
   // (About's end in Swedish: the credits are written out once per language in index.html)
   { name: 'about end in Swedish', tall: true, spread: true, frames: 12, setup: async (p) => { await inSwedish(p); await aboutOpen(p); }, act: aboutEnd, ms: 1200 },
+  { name: 'maintenance down in Swedish', whole: true, spread: true, frames: 8, setup: async (p) => { await inSwedish(p); await toRest(p); await noticeSet(p); await sleep(1500); }, act: p => noticeSet(p, 'down', -0.5), ms: 1500, after: noticeOff },
   { name: 'ride page', setup: async (p) => { await inSwedish(p); p.__id = await guessedTrain(p); }, act: p => p.evaluate(id => window.__stack.open(`ride:${id}`), p.__id), ms: 1800 },
   // (a trip with every stop cancelled: "Inställt", never "Framme")
   { name: 'ride page cancelled trip', setup: async (p) => { await inSwedish(p); await ownTimetable(p); p.__id = await cancelledTrip(p); }, act: p => p.evaluate(id => window.__stack.open(`ride:${id}`), p.__id), ms: 1800 },
