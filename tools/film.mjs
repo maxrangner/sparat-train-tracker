@@ -661,6 +661,8 @@ const SCENES = [
   { name: 'maintenance late', whole: true, spread: true, frames: 8, setup: noticeDown, act: p => noticeSet(p, 'late', -2), ms: 1500, after: noticeOff },
   { name: 'maintenance tap', setup: noticeDown, act: p => fingerTap(p, '#line [data-ln="notice"] .line-main'), ms: 1500, after: async (p) => { await noticeOff(p); await toRest(p); } },
   { name: 'maintenance over', whole: true, spread: true, frames: 10, setup: noticeDown, act: noticeOff, ms: 2500 },
+  // (Rewind while the server is down: its trains shown, the live ones not; the promise in Connection's words)
+  { name: 'maintenance rewind', files: true, whole: true, spread: true, frames: 8, setup: async (p) => { await noticeDown(p); await dayOpen(p); }, act: p => p.evaluate(() => window.__day.seek(window.__now() - 30 * 60000)), ms: 6000, after: async (p) => { await p.evaluate(() => window.__day.live()); await noticeOff(p); } },
   // ---- last, in Swedish (inSwedish loads the page again): the ride page, then the scenes that take the page's saved
   // answers away, so nothing may come after them. ----
   // (the ride page: the next stop, its minutes by the card's rule, "≈" for a late train with no expected time)
