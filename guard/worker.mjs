@@ -5,8 +5,8 @@
 //     the block rule (ref "sparat-guard") in the zone's custom rules and the rule that shows the page address's
 //     paused page (ref "sparat-guard-page" in the URL rules): every other request to the page and data addresses is
 //     blocked by Cloudflare before it reaches R2; a person opening the page sees "paused" (cached, no R2 read each);
-//   - writes (Class A) over WRITES_HOUR in the last hour -> marks "writes high"; over WRITES_MONTH this month (set
-//     below R2's free million) -> marks "writes past the month's limit" (blocking the addresses doesn't stop writes:
+//   - writes (Class A) over WRITES_HOUR in the last hour -> marks "writes high"; over WRITES_MONTH this month (R2's
+//     free million), or heading past it at the month's pace (judge) -> marks "writes past the month's limit" (blocking the addresses doesn't stop writes:
 //     they come with a key; the monitor mails both).
 // The doors stay shut until `node tools/cloudflare.mjs guard open`. Since 2026-12-08 (the review of the move, Max: all
 // picked) opening lifts only that shutting: the month's read limit keeps counting (before, it was off for the rest of
@@ -55,17 +55,30 @@ export function extraFor(allow, monthKey) {
   return m && m[1] === monthKey ? Number(m[2] ?? 0) : 0;
 }
 
+// The month's writes on their pace (2026-12-09, the launch plan's Phase 2; Max: "Yes, build it"): a normal month is
+// about 0.97 million writes, so the mark it had, past 900,000, would have come at the end of every month. Now marked
+// when the month has passed WRITES_MONTH (R2's free million: a cost being made), or, once 7 days of it have passed (fewer
+// days tell too little; a burst is the hour's writesHigh), when its writes so far, at that pace, pass it by the month's
+// end. Once marked it stays until the pace is 2 % under (no mail and "OK again" each time it wobbles over the line).
+export const PACE_FROM_DAYS = 7, PACE_BACK = 0.98;
+// The month's writes at its end, at the pace so far.
+export const monthPace = (writes, now) => writes * (nextMonthStart(now) - monthStart(now)) / Math.max(now - monthStart(now), 1);
+
 // What to do, from the counts and the row (pure, for the check): hour and month may each be null (not read this run:
-// not judged). -> { shut, why, writesHigh (null: not known), writesMonth (null: not known), writesWhy }
-export function judge({ hour, month }, limits, row, monthKey) {
+// not judged); now: for the month's pace (left out: the pace not judged). -> { shut, why, writesHigh (null: not known),
+// writesMonth (null: not known), writesWhy }
+export function judge({ hour, month }, limits, row, monthKey, now = null) {
   const why = [];
   const readsMonth = limits.readsMonth + extraFor(row?.allow, monthKey);
   if (hour && hour.reads > limits.readsHour) why.push(`${hour.reads} reads in the last hour (limit ${limits.readsHour})`);
   if (month && month.reads > readsMonth) why.push(`${month.reads} reads this month (limit ${readsMonth})`);
   const writesHigh = hour ? hour.writes > limits.writesHour : null;
-  const writesMonth = month ? month.writes > limits.writesMonth : null;
+  const past = month ? month.writes > limits.writesMonth : null;
+  const pace = month && now !== null && now - monthStart(now) >= PACE_FROM_DAYS * 86400000 ? Math.round(monthPace(month.writes, now)) : null;
+  const writesMonth = month ? past || (pace !== null && pace > limits.writesMonth * (row?.writes_month === 1 ? PACE_BACK : 1)) : null;
   const writesWhy = [writesHigh ? `${hour.writes} writes in the last hour (limit ${limits.writesHour})` : '',
-    writesMonth ? `${month.writes} writes this month (limit ${limits.writesMonth}; R2's free million a month)` : ''].filter(Boolean).join('; ');
+    !writesMonth ? '' : past ? `${month.writes} writes this month, past R2's free ${limits.writesMonth}`
+      : `${month.writes} writes this month, on pace for ${pace} by its end (R2's free ${limits.writesMonth})`].filter(Boolean).join('; ');
   return { shut: why.length > 0, why: why.join('; '), writesHigh, writesMonth, writesWhy };
 }
 
@@ -88,6 +101,7 @@ async function counts(env, from, now) {
   return classify(acc.r2OperationsAdaptiveGroups);
 }
 const monthStart = now => { const s = new Date(now); s.setUTCDate(1); s.setUTCHours(0, 0, 0, 0); return s.getTime(); };
+const nextMonthStart = now => { const s = new Date(monthStart(now)); s.setUTCMonth(s.getUTCMonth() + 1); return s.getTime(); };
 
 // One of the guard's rules on or off: the phase's rules read, the guard's rule switched, the whole set put back (only
 // when it is not already so). -> true when it was switched. A phase without its rule: an error (run apply).
@@ -124,7 +138,7 @@ export async function run(env, now = Date.now()) {
   let hour = null, month = null;
   try { hour = await counts(env, now - HOUR, now); } catch (e) { fail('counts', e); }
   try { month = await counts(env, monthStart(now), now); } catch (e) { fail('counts', e); }
-  const j = judge({ hour, month }, limits, row, monthKey);
+  const j = judge({ hour, month }, limits, row, monthKey, now);
   let state = row?.state ?? 'open', why = row?.why ?? '';
   // Over a limit, or the row says shut: the doors shut (and kept shut: switched back on when found off).
   if (j.shut || state === 'shut') {

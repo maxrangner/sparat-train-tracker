@@ -4,13 +4,13 @@
 // "guard open" turned the month's limit off for the rest of the month, a failed run cleared "writes high".
 // Run: node tools/guard-check.mjs     exit code 0: all hold; 1: one failed
 import { DatabaseSync } from 'node:sqlite';
-import { run, judge, extraFor, MONTH_EXTRA } from '../guard/worker.mjs';
+import { run, judge, extraFor, MONTH_EXTRA, monthPace } from '../guard/worker.mjs';
 import { handle } from '../count/worker.mjs';
 
 let bad = 0;
 const check = (name, ok, more = '') => { if (!ok) bad++; console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${ok || !more ? '' : `\n     ${more}`}`); };
 const NOW = Date.parse('2026-12-08T12:00:00Z'), MONTH = '2026-12';
-const LIMITS = { READS_HOUR: '300000', READS_MONTH: '8000000', WRITES_HOUR: '10000', WRITES_MONTH: '900000' };
+const LIMITS = { READS_HOUR: '300000', READS_MONTH: '8000000', WRITES_HOUR: '10000', WRITES_MONTH: '1000000' };
 
 // The guard's table as tools/cloudflare.mjs makes it (and D1's calls as the Workers use them).
 function d1({ row = {}, failRead = false } = {}) {
@@ -34,7 +34,7 @@ function d1({ row = {}, failRead = false } = {}) {
 
 // A pretend Cloudflare: R2's counts for the hour and the month, and the zone's two rule phases. fail: 'hour' | 'month'
 // | 'both' (its counts refused); pageRefused: the URL rules can't be changed (the guard's key without that right).
-function cloudflare({ hour = { reads: 1000, writes: 1500 }, month = { reads: 200000, writes: 500000 }, fail = null, pageRefused = false,
+function cloudflare({ hour = { reads: 1000, writes: 1500 }, month = { reads: 200000, writes: 234000 }, fail = null, pageRefused = false,
   blockOn = false, pageOn = false } = {}) {
   const rules = {
     http_request_firewall_custom: [{ id: 'a', ref: 'sparat-guard', expression: 'x', action: 'block', enabled: blockOn },
@@ -122,19 +122,39 @@ const B = 'http_request_firewall_custom', P = 'http_request_transform';
 // 8. The month: an old "open" (allow "YYYY-MM", before 2026-12-08: the limit off for the month) no longer lifts it;
 // "guard open --month" (allow "YYYY-MM+extra") lifts it by that many.
 {
-  const month = { reads: 8500000, writes: 0 }, L = { readsHour: 300000, readsMonth: 8000000, writesHour: 10000, writesMonth: 900000 };
+  const month = { reads: 8500000, writes: 0 }, L = { readsHour: 300000, readsMonth: 8000000, writesHour: 10000, writesMonth: 1000000 };
   const old = judge({ hour: { reads: 0, writes: 0 }, month }, L, { allow: MONTH }, MONTH);
   const more = judge({ hour: { reads: 0, writes: 0 }, month }, L, { allow: `${MONTH}+${MONTH_EXTRA}` }, MONTH);
   const lastMonth = judge({ hour: { reads: 0, writes: 0 }, month }, L, { allow: `2026-11+${MONTH_EXTRA}` }, MONTH);
   check('the month: an old "open" no longer lifts its limit; --month gives 2 million more; last month\'s extra not this month\'s',
     old.shut && !more.shut && lastMonth.shut && extraFor(`${MONTH}+${MONTH_EXTRA}`, MONTH) === MONTH_EXTRA && extraFor('junk', MONTH) === 0);
 }
-// 9. Writes: the month past 900,000 (below R2's free million) marks writesMonth, not the hour's writesHigh.
+// 9. Writes: the month heading past R2's free million at its pace marks writesMonth, not the hour's writesHigh
+// (2026-12-08 12:00 is 7.5 days into a 31-day month: 260,000 so far is ~1.07 million by its end).
 {
-  const g = d1(); cloudflare({ hour: { reads: 0, writes: 1500 }, month: { reads: 0, writes: 950000 } });
+  const g = d1(); cloudflare({ hour: { reads: 0, writes: 1500 }, month: { reads: 0, writes: 260000 } });
   await run(envOf(g.DB), NOW);
   const a = await guardAnswer(g.DB);
-  check(`writes this month past 900,000: writesMonth, not writesHigh; open (${a.writesWhy})`, a.writesMonth === true && a.writesHigh === false && a.state === 'open' && /this month/.test(a.writesWhy));
+  check(`writes this month on pace past the free million: writesMonth, not writesHigh; open (${a.writesWhy})`, a.writesMonth === true && a.writesHigh === false && a.state === 'open' && /on pace for 1074667/.test(a.writesWhy));
+}
+// 9b. The pace (2026-12-09): a normal month (~31,200 writes a day, ~0.97 million) is never marked, on any day; nor
+// in the first 7 days, however fast; past the free million it is, on any day; once marked it stays until 2 % under.
+{
+  const L = { readsHour: 300000, readsMonth: 8000000, writesHour: 10000, writesMonth: 1000000 }, H = { reads: 0, writes: 1300 };
+  const at = (d, h = 0) => Date.parse(`2027-01-${String(d).padStart(2, '0')}T${String(h).padStart(2, '0')}:00:00Z`);
+  const days = t => (t - at(1)) / 86400000;
+  const on = (writes, t, row = {}) => judge({ hour: H, month: { reads: 0, writes } }, L, row, '2027-01', t).writesMonth;
+  let normal = 0;
+  for (let d = 1; d <= 31; d++) for (const h of [0, 7, 12, 23]) if (on(Math.round(31200 * days(at(d, h))), at(d, h))) normal++;
+  check('a normal month (31,200 writes a day) is never marked, any day of the month', normal === 0, `marked ${normal} times`);
+  check('before 7 days of the month have passed, not judged on pace (just under 7 days at 3 times normal: not marked)', on(7 * 93600, at(8, 0) - 1) === false);
+  check('after 7 days, on pace (7 days at 1.1 times normal: marked)', on(Math.round(7 * 34320), at(8, 0)) === true);
+  check('past the free million: marked on any day (a map upload of 1.2 million on the 2nd)', on(1200000, at(2, 12)) === true);
+  const near = Math.round(0.99 * 1000000 * days(at(15)) / 31);
+  check('marked, it stays while the pace is under 2 % below; clears under it',
+    on(near, at(15), { writes_month: 1 }) === true && on(near, at(15)) === false && on(Math.round(near * 0.985), at(15), { writes_month: 1 }) === false);
+  check('the pace: half the month, half the writes = the whole', Math.round(monthPace(500000, Date.parse('2027-01-16T12:00:00Z'))) === 1000000);
+  check('without the time, the pace is not judged', judge({ hour: H, month: { reads: 0, writes: 990000 } }, L, {}, '2027-01').writesMonth === false);
 }
 // 10. Open and under the limits after being shut by the hour, opened by hand: stays open, no rule touched.
 {

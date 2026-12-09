@@ -149,13 +149,13 @@ const PROBLEMS = {
     off: r => r.guard?.writesHigh === false,
     subject: 'many writes to R2 (the cost guard marks it)', ok: 'writes to R2 are normal again',
     look: 'Nothing is shut (writes come with a key: blocking the addresses would not stop them). Tell Claude, with this mail. ' + LOOK.fetcher },
-  // This month's writes past the guard's month limit, 900,000, below R2's free million (2026-12-08, the review of the move:
-  // the limit was 1.5 million, and nothing told that the free part was passed).
+  // This month's writes past R2's free million, or heading past it at the month's pace (the guard judges it: since
+  // 2026-12-09; from 2026-12-08 a mark past 900,000, which a normal month of ~0.97 million reached every month).
   'writes-month': { net: true,
     on: r => r.guard?.writesMonth === true,
     off: r => r.guard?.writesMonth === false,
-    subject: 'writes to R2 this month are past 900,000', ok: 'writes to R2 this month are under the limit again',
-    look: 'Nothing is shut. R2 writes are free up to a million a month, then 4.50 USD a million (normal running is about a million a month; a map upload adds more). Tell Claude, with this mail.' },
+    subject: 'writes to R2 this month are heading past the free million', ok: 'writes to R2 this month are back under the free million\'s pace',
+    look: 'Nothing is shut. R2 writes are free up to a million a month, then 4.50 USD a million (normal running is about 0.97 million a month; a map upload adds more). Tell Claude, with this mail.' },
   // The cost guard blind (guardBlindNow above): it can't shut the site when it should.
   'guard-blind': { net: true,
     on: (r, h) => guardStale(r) || (h.slice(-LIMITS.guardRows).length === LIMITS.guardRows && h.slice(-LIMITS.guardRows).every(guardBlindNow)),
