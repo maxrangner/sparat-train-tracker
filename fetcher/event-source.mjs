@@ -2,12 +2,21 @@
 // It reads Trafikverket's live stream the way tools/collect.mjs does. Unlike a browser's, it does not reconnect by
 // itself: when the stream ends or breaks it says CLOSED, and follow() asks again from the last change (which it does
 // for the page too when a stream closes).
+// A question's kind, for the count of bytes by kind (fetcher/main.mjs load.bytesBy; 2026-12-13, TODO 126): its
+// object type and the name its first filter compares ("TrainAnnouncement ModifiedTime"), or the type alone.
+export const kindOf = body => {
+  const type = /objecttype="([^"]+)"/.exec(String(body ?? ''))?.[1] ?? 'unknown';
+  const field = /<FILTER>\s*<[A-Za-z]+ name="([^"]+)"/.exec(String(body ?? ''))?.[1];
+  return field ? `${type} ${field}` : type;
+};
+
 export class NodeEventSource {
   static CONNECTING = 0;
   static OPEN = 1;
   static CLOSED = 2;
   static open = new Set();   // the streams now open (the live test breaks them: main.mjs --test-breaks)
   static bytes = 0;          // received on all streams so far (as sent: the stream is not compressed)
+  static onBytes = null;     // (url, n): each chunk's size, for the count per stream (fetcher/main.mjs; 2026-12-13, TODO 126)
 
   // Break the stream as a lost connection would: it says CLOSED and follow() asks again.
   fail() { this.ctrl.abort(); }
@@ -41,6 +50,7 @@ export class NodeEventSource {
       let buf = '';
       for await (const chunk of res.body) {
         NodeEventSource.bytes += chunk.length;
+        NodeEventSource.onBytes?.(this.url, chunk.length);
         // Trafikverket sends \r\n. Replaced after joining: a \r\n split between two chunks, replaced per chunk, glued
         // two messages into one (tools/collect.mjs, 2026-11-12).
         buf = (buf + decoder.decode(chunk, { stream: true })).replace(/\r\n/g, '\n');

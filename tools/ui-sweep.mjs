@@ -143,12 +143,15 @@ function analyse(rec, kind, { glide = false, scrollWithGlide = false } = {}) {
   if (scrollWithGlide) {
     // (a jump: one step over 80 px and over 2.5 times the larger of the steps beside it; a long smooth scroll's fastest
     // frames are as big as their neighbours: 116 px mid-glide on a scroll of a long card)
-    const st = []; for (let i = 1; i < frames.length; i++) st.push(frames[i].scroll != null && frames[i - 1].scroll != null ? Math.abs(frames[i].scroll - frames[i - 1].scroll) : 0);
+    const st = [], dt = []; for (let i = 1; i < frames.length; i++) { st.push(frames[i].scroll != null && frames[i - 1].scroll != null ? Math.abs(frames[i].scroll - frames[i - 1].scroll) : 0); dt.push(Math.max(1, frames[i].t - frames[i - 1].t)); }
     let worst = 0, at = -1;
-    // (a step across a missed frame, over 40 ms, is not judged, as the places' rules below: the README branch's check,
-    // 2026-12-08, saw 88 px beside 29 and 35 on a busy PC, the same code that had passed an hour before)
-    st.forEach((d, k) => { const near = Math.max(st[k - 1] ?? 0, st[k + 1] ?? 0); if (frames[k + 1].t - frames[k].t <= 40 && d > 80 && d > 2.5 * near && d > worst) { worst = d; at = k + 1; } });
-    if (at >= 0) finds.push({ kind: 'jump', id: -1, what: 'the page scroll', info: `moved ${Math.round(worst)} px in one frame (frame ${at} of ${frames.length}; its neighbours ${Math.round(st[at - 2] ?? 0)} and ${Math.round(st[at] ?? 0)} px)` });
+    // (a step across a missed frame, over 40 ms, is not judged, as the places' rules below; and the step is compared by
+    // its speed, px per ms, with the steps beside it: a late frame, 33 ms instead of 17, carries twice the glide. The
+    // README branch's check, 2026-12-08, and the bytes-by-kind one, 2026-12-13, both saw 88 px beside 29 and 35 on a busy
+    // PC, the same code passing alone; a real jump, a cut-short scroll's 327 px in one frame, is as fast by either rule)
+    const sp = k => st[k] / dt[k];
+    st.forEach((d, k) => { const near = Math.max(k > 0 ? sp(k - 1) : 0, k + 1 < st.length ? sp(k + 1) : 0); if (dt[k] <= 40 && d > 80 && sp(k) > 2.5 * near && d > worst) { worst = d; at = k + 1; } });
+    if (at >= 0) finds.push({ kind: 'jump', id: -1, what: 'the page scroll', info: `moved ${Math.round(worst)} px in one frame of ${Math.round(dt[at - 1])} ms (frame ${at} of ${frames.length}; its neighbours ${Math.round(st[at - 2] ?? 0)} px in ${Math.round(dt[at - 2] ?? 0)} ms and ${Math.round(st[at] ?? 0)} px in ${Math.round(dt[at] ?? 0)} ms)` });
   }
   const say = id => `${meta[id].pg} ${meta[id].el}${meta[id].text ? ` "${meta[id].text}"` : ''}`;
   // stray

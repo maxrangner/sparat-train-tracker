@@ -397,6 +397,18 @@ else console.log('ok   the summary after a restart lists the problem mailed befo
       && s.html.includes('; website down 3 min; data unreadable 12 min') && dayNumbers(rows.slice(0, 90)).siteUnreadableMin === 0 && !/could not be read/.test(quiet.text) && !quiet.html.includes('unreadable'),
     `siteUnreadableMin ${d.siteUnreadableMin}, siteDownMin ${d.siteDownMin}; ${line}`);
 }
+// The daily mail names the two biggest kinds of data from Trafikverket (2026-12-13, TODO 126: 10 Dec took 5 times the
+// normal data and the total alone couldn't say from where); the three streams by plain name; none from an older fetcher.
+{
+  const t0 = at('2026-11-23T07:01');
+  const rows = Array.from({ length: 600 }, (_, i) => normal(t0 + i * MIN, { ver: '0.8.0',
+    bytesBy: i < 300 ? { 'stream TrainPosition TimeStamp': 2e6, 'ask TrainAnnouncement ScheduledDepartureDateTime': 1e6 } : { 'stream TrainAnnouncement ModifiedTime': 3e6 } }));
+  const d = dayNumbers(rows), s = summary(rows, [], [], {}), old = summary(rows.map(({ bytesBy, ...r }) => r), [], [], {});
+  check(`the daily mail names the biggest kinds of data in (${JSON.stringify(d.bytesBy)})`,
+    d.bytesBy['stream TrainAnnouncement ModifiedTime'] === 9e8 && d.bytesBy['stream TrainPosition TimeStamp'] === 6e8
+      && s.html.includes(' · most: the timetable changes stream 900 MB, the positions stream 600 MB') && !old.html.includes('most:'),
+    s.html.match(/most:[^<]*/)?.[0] ?? 'no "most:"');
+}
 // The daily mail says how many quarters of the day Rewind has no history for (2026-12-05, v1 review r7-10; the
 // fetcher's status counts them, fetcher/history.mjs, and the rows carry its newest word: historyMissing). A fetcher
 // stopped for longer than a quarter left a hole in the day and nothing said so.
@@ -482,7 +494,8 @@ async function live() {
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ now, up: 600, pid: 1, startedAt: now - 600000, memoryMB: 90,
       feeds: { positions: { mode: 'stream' }, passings: { mode: 'stream' }, newestReport: now - 3000 }, state: { trains: 100 },
-      load: { asks: 1, askBytes: 1, streamBytes: 1 }, sizes: {}, cpu: { user: 0, system: 0 },
+      // (bytes by kind, 2026-12-13, TODO 126: one growing, one standing still, one with an odd name that is dropped)
+      load: { asks: 1, askBytes: 1, streamBytes: 1, bytesBy: { 'stream TrainPosition TimeStamp': now, 'ask TrainStation': 7, '<b>x': 5 } }, sizes: {}, cpu: { user: 0, system: 0 },
       history: { quarters: 96, missing: 2, since: now - 3 * 86400000, more: '<b>' },   // (Rewind's holes, fetcher/history.mjs status; 2026-12-05)
       taps: { rows: 9, changes: 2, lastChangeAgo: 4, goodAgo: 42, messagesAgo: 60, days: ['<b>'] },   // (the timetable, fetcher/timetable.mjs stats; 2026-12-05)
       // (the kinds the fetcher calls late, fetcher/files.mjs lateKinds: until 2026-11-28 the monitor dropped them on the
@@ -546,6 +559,8 @@ async function live() {
         && !/part of the map's data stopped updating/.test(a.out), a.out);
     check(`the monitor live: the fetcher's count of quarters without history reaches the rows (${r1.at(-1)?.historyMissing} of ${r1.at(-1)?.historyQuarters}) and the day file`,
       r1.at(-1)?.historyMissing === 2 && r1.at(-1).historyQuarters === 96 && dayLine.historyMissing === 2, JSON.stringify(r1.at(-1)));
+    check(`the monitor live: the fetcher's bytes by kind reach the rows, only what grew, an odd name dropped (${JSON.stringify(r1.at(-1)?.bytesBy)})`,
+      r1.slice(1).some(r => r.bytesBy?.['stream TrainPosition TimeStamp'] > 0) && r1.slice(1).every(r => !('<b>x' in (r.bytesBy ?? {})) && !('ask TrainStation' in (r.bytesBy ?? {}))), JSON.stringify(r1.map(r => r.bytesBy)));
     check(`the monitor live: how long ago the fetcher's timetable was last known good reaches the rows (${r1.at(-1)?.tapsAgo} s)`, r1.at(-1)?.tapsAgo === 42, JSON.stringify(r1.at(-1)));
     // The website's file is read, not only asked for: an error page sent as "found" is told in the rows and mailed.
     check(`the monitor live: the website answers 200 with an error page: the rows say the file can't be read ("${r1.at(-1)?.one?.bad}") and it is mailed`,

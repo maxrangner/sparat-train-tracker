@@ -104,13 +104,16 @@ const word = v => (typeof v === 'string' && /^[a-z-]{1,20}$/.test(v) ? v : '?');
 const text = v => (typeof v === 'string' ? v.slice(0, 300).replace(/[<>&"'`]/g, '?') : null);   // never page code, wherever it is shown
 const obj = v => (v && typeof v === 'object' && !Array.isArray(v) ? v : {});
 const pick = (o, keys) => Object.fromEntries(keys.map(k => [k, num(o[k])]));
+// The fetcher's bytes in by kind (fetcher/main.mjs load.bytesBy; 2026-12-13, TODO 126): only "ask|stream <words>" names
+// and numbers, at most 40.
+const bytesByOf = v => Object.fromEntries(Object.entries(obj(v)).filter(([k, n]) => /^(ask|stream) [A-Za-z0-9 ._-]{1,60}$/.test(k) && num(n) !== null).slice(0, 40));
 function cleanStatus(s) {
   const F = obj(s.feeds), U = s.upload && typeof s.upload === 'object' ? s.upload : null, feed = f => ({ mode: word(obj(f).mode), since: num(obj(f).since) });
   return {
     ...pick(obj(s), ['now', 'up', 'pid', 'startedAt', 'memoryMB']),
     feeds: { positions: feed(F.positions), passings: feed(F.passings), lastRecordAt: num(F.lastRecordAt), newestReport: num(F.newestReport) },
     state: Object.fromEntries(Object.entries(obj(s.state)).filter(([k]) => /^[a-zA-Z]{1,20}$/.test(k)).map(([k, v]) => [k, num(v)])),
-    load: pick(obj(s.load), ['asks', 'streams', 'since', 'askBytes', 'refused', 'failed', 'streamBytes']),
+    load: { ...pick(obj(s.load), ['asks', 'streams', 'since', 'askBytes', 'refused', 'failed', 'streamBytes']), bytesBy: bytesByOf(obj(s.load).bytesBy) },
     upload: U && { ...pick(U, ['ok', 'failed', 'removed', 'reconnects', 'lastOkAt', 'lastMs', 'swept', 'bytes', 'lastErrorAt', 'waiting', 'writesRefusedSince', 'writeCap', 'writesToday']),
       connected: U.connected === true, lastError: text(U.lastError), refused: text(U.refused),
       writesRefused: text(U.writesRefused) },   // R2 refusing every write: its answer (fetcher/upload.mjs; 2026-12-05, v1 review r7-9)
@@ -212,6 +215,8 @@ async function minuteRow() {
     up, upFor: fresh ? fresh.up : 0, restarts: minuteRestarts,
     asks: diff(L.asks, B.asks), refused: diff(L.refused, B.refused), trvFailed: diff(L.failed, B.failed),
     bytesIn: diff(L.askBytes, B.askBytes) + diff(L.streamBytes, B.streamBytes), streamsOpened: diff(L.streams, B.streams),
+    // (by kind, only those that grew; an older fetcher tells none: {})
+    bytesBy: Object.fromEntries(Object.entries(L.bytesBy ?? {}).map(([k, n]) => [k, diff(n, B.bytesBy?.[k])]).filter(([, n]) => n > 0)),
     feeds: fresh ? `${fresh.feeds.positions.mode}/${fresh.feeds.passings.mode}` : '-',
     uploads: Boolean(U), upOk: diff(U?.ok, BU.ok), upFailed: diff(U?.failed, BU.failed), reconnects: diff(U?.reconnects, BU.reconnects),
     bytesOut: diff(U?.bytes, BU.bytes), upAgo: U?.lastOkAt ? Math.round((fresh.now - U.lastOkAt) / 1000) : null,
