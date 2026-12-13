@@ -14,7 +14,7 @@
 // fetcher/sparat-fetcher.service. Logs go to the console (the service's journal): errors, changes, a status line
 // every 10 minutes.
 import { readFileSync, existsSync } from 'node:fs';
-import { NodeEventSource } from './event-source.mjs';
+import { NodeEventSource, kindOf } from './event-source.mjs';
 import { setKey, followPassings, fetchPlannedRoutes, fetchDisruptions, fetchCancelledToday, fetchDayArrivals, fetchStations } from '../src/trafikverket.js';
 import { followPositions } from '../src/trains-source.js';
 import { swedishDay, swedishMidnight } from '../src/clock.js';
@@ -72,7 +72,13 @@ const log = (...a) => console.log(new Date(Date.now()).toLocaleString('sv-SE', {
 // ---------- load on Trafikverket, counted ----------
 // Counted from the start (the monitor, monitor/main.mjs, takes the differences): questions, streams opened, bytes
 // received (questions' answers unpacked + the streams), "too many requests" answers, failed questions.
-const load = { asks: 0, streams: 0, since: Date.now(), askBytes: 0, refused: 0, failed: 0 };
+// bytesBy (2026-12-13, TODO 126: on 10 Dec 7.5 GB came in a day, 5 times normal, and the total alone could not tell
+// from where): the same bytes by kind, "ask <what>" or "stream <what>", <what> = the question's object type and the
+// name its first filter compares (kindOf), a stream by the question that gave its address. Counted from the start.
+const load = { asks: 0, streams: 0, since: Date.now(), askBytes: 0, refused: 0, failed: 0, bytesBy: {} };
+const addBytes = (kind, n) => { load.bytesBy[kind] = (load.bytesBy[kind] ?? 0) + n; };
+const streamKinds = new Map();   // a stream's address -> the kind of the question that gave it (the newest 20 kept)
+NodeEventSource.onBytes = (url, n) => addBytes(`stream ${streamKinds.get(url) ?? 'unknown'}`, n);
 const realFetch = globalThis.fetch;
 let offlineUntil = 0;   // --test-breaks: a pretend lost internet
 globalThis.fetch = (url, opts) => {
@@ -80,11 +86,19 @@ globalThis.fetch = (url, opts) => {
   if (Date.now() < offlineUntil) { load.failed++; return Promise.reject(new Error('test break: no internet')); }
   const isAsk = opts?.method === 'POST';
   if (isAsk) load.asks++; else load.streams++;
+  const kind = isAsk ? kindOf(opts.body) : null, givesStream = isAsk && /sseurl="true"/.test(String(opts.body ?? ''));
   return realFetch(url, opts).then(res => {
     if (res.status === 429) load.refused++;
     else if (!res.ok) load.failed++;
     // A question's answer is counted from a copy (a stream is counted as it is read: NodeEventSource.bytes).
-    if (isAsk) res.clone().arrayBuffer().then(b => { load.askBytes += b.byteLength; }, () => {});
+    if (isAsk) res.clone().arrayBuffer().then(b => {
+      load.askBytes += b.byteLength;
+      addBytes(`ask ${kind}`, b.byteLength);
+      if (givesStream) {
+        const sse = /"SSEURL"\s*:\s*"([^"]+)"/.exec(new TextDecoder().decode(b))?.[1];
+        if (sse) { streamKinds.set(sse.replace(/\\\//g, '/'), kind); if (streamKinds.size > 20) streamKinds.delete(streamKinds.keys().next().value); }
+      }
+    }, () => {});
     return res;
   }, e => { load.failed++; throw e; });
 };
@@ -303,7 +317,11 @@ every('status', 10 * MIN, 10 * MIN, () => {
     `${s.upload ? `uploads ${s.upload.ok} ok, ${s.upload.failed} failed, ${s.upload.reconnects} reconnects, ${s.upload.waiting} waiting; ` : ''}` +
     `memory ${s.memoryMB} MB, CPU ${((cpu.user + cpu.system) / 10 / ms).toFixed(1)} %; feeds ${feeds.positions.mode}/${feeds.passings.mode}` +
     (s.taps ? `; timetable ${s.taps.rows} rows (${s.taps.days.join(', ')}), ${s.taps.changes} changes, last ${s.taps.lastChangeAgo} s ago, ${s.taps.messages} messages` : ''));
-  lastLoad = { asks: load.asks, streams: load.streams, at: Date.now(), cpu: process.cpuUsage() };
+  // The data in by kind, these 10 minutes, the three biggest (a line of its own, so a cut status line keeps it; TODO 126)
+  const by = Object.entries(load.bytesBy).map(([k, n]) => [k, n - (lastLoad.bytesBy?.[k] ?? 0)]).filter(([, n]) => n > 0).sort((a, b) => b[1] - a[1]);
+  const mb = n => `${(n / 1e6).toFixed(1)} MB`;
+  log(`data in: ${mb(by.reduce((a, [, n]) => a + n, 0))} in 10 min; most: ${by.slice(0, 3).map(([k, n]) => `${k} ${mb(n)}`).join(', ') || 'none'}`);
+  lastLoad = { asks: load.asks, streams: load.streams, at: Date.now(), cpu: process.cpuUsage(), bytesBy: { ...load.bytesBy } };
 });
 
 // ---------- stopping ----------

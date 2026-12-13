@@ -390,6 +390,8 @@ export function dayNumbers(rows) {
     restarts: sum(rows, x => x.restarts), offlineMin: rows.filter(x => x.offline).length,
     asks: sum(rows, x => x.asks), asksMax: max(rows.map(x => x.asks)), refused: sum(rows, x => x.refused), trvFailed: sum(rows, x => x.trvFailed),
     bytesIn: sum(rows, x => x.bytesIn), streamsOpened: sum(rows, x => x.streamsOpened),
+    // the same by kind (2026-12-13, TODO 126: 10 Dec took 5 times the normal data and the total couldn't say from where)
+    bytesBy: rows.reduce((o, x) => { for (const [k, v] of Object.entries(x.bytesBy ?? {})) o[k] = (o[k] ?? 0) + v; return o; }, {}),
     upOk: sum(rows, x => x.upOk), upFailed: sum(rows, x => x.upFailed), reconnects: sum(rows, x => x.reconnects), bytesOut: sum(rows, x => x.bytesOut),
     fileAgeMed: med(rows.map(x => x.one?.age)), fileAgeMax: max(rows.map(x => x.one?.age)), oneRefused: rows.filter(x => x.one?.status === 429).length,
     fileMissingMin: rows.filter(x => x.one?.status === 404).length,

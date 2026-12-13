@@ -16,6 +16,13 @@ const max = a => { const s = a.filter(x => x !== null && x !== undefined); retur
 const sum = a => a.reduce((n, x) => n + (x ?? 0), 0);
 const n0 = v => (v === null || v === undefined ? '–' : Math.round(v).toLocaleString('sv-SE'));
 const MB = b => (b === null || b === undefined ? '–' : `${(b / 1e6).toFixed(b < 1e7 ? 1 : 0)} MB`);
+// The fetcher's kinds of data in (monitor/rules.mjs dayNumbers bytesBy) in plain words, the three streams by name
+// (2026-12-13, TODO 126); any other as the fetcher names it, "question:" or "stream:" first.
+const KIND_NAMES = { 'stream TrainPosition TimeStamp': 'the positions stream', 'stream TrainAnnouncement TimeAtLocation': 'the passings stream',
+  'stream TrainAnnouncement ModifiedTime': 'the timetable changes stream' };
+export const kindName = k => KIND_NAMES[k] ?? k.replace(/^ask /, 'question: ').replace(/^stream /, 'stream: ');
+// The two biggest kinds of the day: " · most: the positions stream 812 MB, question: TrainAnnouncement … 301 MB" ('' when none).
+export const biggestIn = by => { const top = Object.entries(by ?? {}).sort((a, b) => b[1] - a[1]).slice(0, 2); return top.length ? ` · most: ${top.map(([k, n]) => `${kindName(k)} ${MB(n)}`).join(', ')}` : ''; };
 const kB = b => (b === null || b === undefined ? '–' : b < 1000 ? `${Math.round(b)} B` : `${(b / 1000).toFixed(1)} kB`);
 const secs = s => (s === null || s === undefined ? '–' : s < 120 ? `${s} s` : `${Math.round(s / 60)} min`);
 
@@ -139,7 +146,7 @@ export function summaryHtml({ rows, mails, openKeys, ctx = {}, d, day, fine, pro
     tile('Fetcher running', d.upPct === null ? '–' : `${d.upPct} %`, `${d.restarts} restart(s)${d.offlineMin ? ` · internet out ${d.offlineMin} min` : ''}${d.historyMissing ? ` · Rewind: no history for ${d.historyMissing} quarter(s) of an hour` : ''}`,
       d.upPct !== null && d.upPct < 99 ? 'bad' : d.historyMissing ? 'warn' : null),
     tile('Uploads to R2', n0(d.upOk), `${d.upFailed} failed · ${d.reconnects} reconnects · ${MB(d.bytesOut)}${d.oneRefused ? ` · "too many requests" ${d.oneRefused}` : ''}`, d.upFailed ? 'warn' : null),
-    tile('Trafikverket', `${(d.asks / Math.max(1, d.minutes)).toFixed(1)} /min`, `${n0(d.asks)} questions, most ${d.asksMax ?? '–'} in a minute · ${d.refused} refused · ${d.trvFailed} failed · ${d.streamsOpened} stream(s) opened · ${MB(d.bytesIn)}`, d.refused ? 'warn' : null),
+    tile('Trafikverket', `${(d.asks / Math.max(1, d.minutes)).toFixed(1)} /min`, `${n0(d.asks)} questions, most ${d.asksMax ?? '–'} in a minute · ${d.refused} refused · ${d.trvFailed} failed · ${d.streamsOpened} stream(s) opened · ${MB(d.bytesIn)}${biggestIn(d.bytesBy)}`, d.refused ? 'warn' : null),
     tile('Fetcher memory', d.memMax === null ? '–' : `${d.memMax} MB`, `most · CPU ${cpuAvg ?? '–'} % average, ${max(rows.map(r => r.cpuPct)) ?? '–'} % most`, d.memMax > 500 ? 'warn' : null),
   ];
   const tileRows = [];
