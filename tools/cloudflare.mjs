@@ -107,14 +107,19 @@ export const SAFE_HEADERS = {
   'X-Content-Type-Options': 'nosniff',
   'Referrer-Policy': 'strict-origin-when-cross-origin',
   'X-Frame-Options': 'SAMEORIGIN',
-  'X-Robots-Tag': 'noindex, nofollow',
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Expose-Headers': 'Date, ETag, Content-Length, Content-Range',
 };
+// Search engines (since 2026-12-14, Max: the page searchable, "Beta" kept): the site's own page may be listed; the test
+// pages (/dev, /dev-light), the map's tiles, the paused page and the whole data address answer "don't list" (sparat-noindex).
+export const NOINDEX = 'noindex, nofollow';
+export const HIDDEN = `(http.host eq "${DATA_HOST}" or (http.host eq "${PAGE_HOST}" and (starts_with(${PATH}, "/dev") or starts_with(${PATH}, "/tiles/") or ${PATH} eq "/paused.html")))`;
 const set = h => Object.fromEntries(Object.entries(h).map(([k, v]) => [k, { operation: 'set', value: v }]));
 const headerRules = withCode => [
-  { ref: 'sparat-headers', description: 'Spårat: safety, robots and CORS headers on every answer', action: 'rewrite',
+  { ref: 'sparat-headers', description: 'Spårat: safety and CORS headers on every answer', action: 'rewrite',
     expression: onBoth, action_parameters: { headers: set(SAFE_HEADERS) } },
+  { ref: 'sparat-noindex', description: 'Spårat: not for search engines (test pages, tiles, the paused page, the data address)', action: 'rewrite',
+    expression: HIDDEN, action_parameters: { headers: set({ 'X-Robots-Tag': NOINDEX }) } },
   ...(withCode ? [{ ref: 'sparat-4xx-no-store', description: 'Spårat: a 4xx answer is kept by no browser', action: 'rewrite',
     expression: `${onBoth} and http.response.code ge 400 and http.response.code lt 500`, action_parameters: { headers: set({ 'Cache-Control': 'no-store' }) } }] : []),
 ];
@@ -324,7 +329,7 @@ async function apply() {
   try { await putRules('http_request_cache_settings', [cacheRule(true), tilesCacheRule, pausedCacheRule]); say('cache rules: own Cache-Control decides, 4xx never kept; a missing map tile kept a day; the paused page a minute'); }
   catch (e) { await putRules('http_request_cache_settings', [cacheRule(false)]); say(`cache rule without the 4xx part (refused: ${e.message})`); }
   await putUrlRules(pausedIn(await rulesOf('http_request_transform')));
-  try { await putRules('http_response_headers_transform', headerRules(true)); say('header rules: safety/CORS on every answer, no-store on a 4xx'); }
+  try { await putRules('http_response_headers_transform', headerRules(true)); say('header rules: safety/CORS on every answer, noindex on the test pages, tiles and data, no-store on a 4xx'); }
   catch (e) { await putRules('http_response_headers_transform', headerRules(false)); say(`header rules without the 4xx one (refused: ${e.message})`); }
   await putWww();
   await api('PATCH', `/zones/${Z}/settings/always_use_https`, { value: 'on' }); say('Always Use HTTPS: on');
@@ -439,7 +444,7 @@ async function check() {
       ok(r.status === 200 && body.includes(tag), `${host}: the test file answers 200 with its contents`);
       ok(r.headers.get('content-encoding') === 'gzip', `${host}: Content-Encoding gzip (got ${r.headers.get('content-encoding')})`);
       ok(r.headers.get('cache-control') === 'public, max-age=300', `${host}: its own Cache-Control (got ${r.headers.get('cache-control')})`);
-      for (const [h, v] of Object.entries(SAFE_HEADERS)) ok(r.headers.get(h) === v, `${host}: ${h}: ${v}`);
+      for (const [h, v] of Object.entries({ ...SAFE_HEADERS, 'X-Robots-Tag': NOINDEX })) ok(r.headers.get(h) === v, `${host}: ${h}: ${v}`);
       ok(Boolean(r.headers.get('date')), `${host}: Date`);
     }
     let r = await get(`https://${DATA_HOST}/${names.file}`);

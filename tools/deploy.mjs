@@ -138,10 +138,11 @@ h1{font-size:28px;margin:0 0 12px}p{margin:4px 0}.en{color:#6b7090}
 @media (prefers-color-scheme:dark){body{background:#15172a;color:#e6e8f5}.en{color:#9a9fc0}}</style></head>
 <body><div><h1>Spårat</h1><p>Spårat är pausat just nu.</p><p class="en" lang="en">Spårat is paused for now.</p></div></body></html>
 `;
-// Search engines are kept off by noindex (Cloudflare's X-Robots-Tag, the page's meta), not here: a chat's link preview
-// reader that obeys robots.txt must reach the page and its picture (2026-12-03). The map's tiles stay shut to every
-// reader; the data address is shut whole (its own robots.txt, put by mark).
-export const ROBOTS = '# Spårat is not announced yet (public-plan step 9): not listed (noindex).\nUser-agent: *\nDisallow: /tiles/\n';
+// The site's page may be listed by search engines since 2026-12-14 (Max: searchable, "Beta" kept). /dev and /dev-light
+// are kept off by noindex (Cloudflare's X-Robots-Tag, the test pages' meta), not here: a chat's link preview reader
+// that obeys robots.txt must reach them (2026-12-03). The map's tiles stay shut to every reader; the data address is
+// shut whole (its own robots.txt, put by mark).
+export const ROBOTS = '# Spårat: the map\'s tiles are for the page, not for search engines.\nUser-agent: *\nDisallow: /tiles/\n';
 export const DATA_ROBOTS = '# Spårat\'s data files: for the page, not for search engines.\nUser-agent: *\nDisallow: /\n';
 
 // The run itself: only when this file is the script that was started (`node tools/deploy.mjs ...`: by hand, by
@@ -305,7 +306,7 @@ async function pageRun() {
   if (!files.has('index.html')) throw new Error(`no index.html in ${dist}`);
   for (const top of files.keys()) if (OURS.has(top.split('/')[0])) throw new Error(`the build has ${top}, which would clash with the site's own names`);
   for (const rel of files.keys()) if (!pageNameOk(rel)) throw new Error(`the build has ${rel}: Cloudflare's rule would refuse it (add it to PAGE_FILES or PAGE_DIRS in tools/deploy.mjs, then node tools/cloudflare.mjs apply)`);
-  if (!SUB) files.set('robots.txt', Buffer.from(ROBOTS));   // (the root's robots.txt keeps search engines off dev/ too)
+  if (!SUB) files.set('robots.txt', Buffer.from(ROBOTS));   // (the root's robots.txt, for dev/ too)
   // Every file checked before the first goes up: a refused name or an unknown ending stops the run with nothing changed.
   for (const rel of files.keys()) { const no = refused(rel) ?? (contentTypeFor(rel) ? null : `${rel}: no Content-Type for its ending`); if (no) throw new Error(no); }
 

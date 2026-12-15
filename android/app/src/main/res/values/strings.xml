@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
-    <string name="app_name">Spårat dev</string>
-    <string name="title_activity_main">Spårat dev</string>
+    <string name="app_name">Spårat beta</string>
+    <string name="title_activity_main">Spårat beta</string>
     <string name="package_name">se.sparat.app</string>
     <string name="custom_url_scheme">se.sparat.app</string>
 </resources>
