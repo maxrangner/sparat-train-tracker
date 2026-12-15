@@ -1,6 +1,6 @@
 {
   "appId": "se.sparat.app",
-  "appName": "Spårat dev",
+  "appName": "Spårat beta",
   "webDir": "dist",
   "android": {
     "allowMixedContent": false
