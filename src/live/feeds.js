@@ -8,6 +8,7 @@
 //   tick(t) }
 import { startTrainSource } from '../trains-source.js';
 import { startFilesSource, filesTapAsker } from '../files-source.js';
+import { GROUPS } from '../tap-files.js';
 import { startReplaySource } from '../replay-source.js';
 import { followPassings, fetchStations, fetchPlannedRoutes, fetchCancelledToday, setTapAsker, hasKey } from '../trafikverket.js';
 import { swedishDay } from '../clock.js';
@@ -35,7 +36,7 @@ export function createFeeds({ mode: { replay, fromFiles, filesBase }, trains, ro
   let lastDataAt = null;   // when position data last came (this computer's clock)
   let lastFileAt = null;   // when the last file came (this phone's clock; the public page)
   let positionsFeed = null, passingsFeed = null;   // (stop functions with .restart)
-  if (fromFiles) setTapAsker(filesTapAsker(kind => positionsFeed?.latestNow?.(kind) ?? Promise.resolve(null), now));
+  if (fromFiles) setTapAsker(filesTapAsker(kind => positionsFeed?.latestNow?.(kind) ?? Promise.resolve(null), now, () => positionsFeed?.groups?.() ?? GROUPS));
 
   // Trains before the track file: drawn standing at their latest report until it is in (or failed), their reports
   // waiting in `early`; then they go to the simulation in one batch.
