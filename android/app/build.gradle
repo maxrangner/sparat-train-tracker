@@ -20,8 +20,22 @@ android {
             ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    // The release key (format-lock prep, 2026-12-16; tools/apk.mjs --store): the file and its password come from the
+    // environment (SPARAT_KEYSTORE, SPARAT_KEYSTORE_PASS; the password is in D:/dev/sparat-site.env), never from git.
+    // Every update of a released app must be signed with this same key: it is backed up (docs/kit/backup.mjs).
+    signingConfigs {
+        release {
+            if (System.getenv('SPARAT_KEYSTORE')) {
+                storeFile file(System.getenv('SPARAT_KEYSTORE'))
+                storePassword System.getenv('SPARAT_KEYSTORE_PASS')
+                keyAlias 'sparat'
+                keyPassword System.getenv('SPARAT_KEYSTORE_PASS')
+            }
+        }
+    }
     buildTypes {
         release {
+            signingConfig System.getenv('SPARAT_KEYSTORE') ? signingConfigs.release : null
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
