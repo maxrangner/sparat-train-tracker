@@ -41,7 +41,10 @@ export function noticeWords(n, st, tNow) {
   return { line: t('noticeLate'), title: t('connNotice'), text: t('connNoticeLate') };
 }
 
-export function createStatus({ feeds, trains, stations, stats, panel, frame, mode: { replay, fromFiles }, drawDelay, now, notice = () => ({ n: null, st: null }) }) {
+// app() -> { mustUpdate, unreached, inApp, link }: what the site tells an installed app (src/app-notes.js, src/main.js appTick);
+// the website's always false.
+export function createStatus({ feeds, trains, stations, stats, panel, frame, mode: { replay, fromFiles }, drawDelay, now, notice = () => ({ n: null, st: null }),
+  app = () => ({ mustUpdate: false, unreached: false, link: null }) }) {
   const connPage = document.getElementById('conn-page');
   const conn = createConnection(connPage, { getTrains: () => frame.all, reportTimeOf: id => trains.get(id)?.time ?? null });
   const statusEl = document.getElementById('status'), statusCount = statusEl.querySelector('.count');
@@ -50,9 +53,10 @@ export function createStatus({ feeds, trains, stations, stats, panel, frame, mod
 
   // How things stand at t: worked out once, for the pill, the connection screen and the card.
   function situation(tNow = now()) {
-    const { n, st } = notice();
+    const { n, st } = notice(), a = app();
     return { tNow, noData: feeds.noData(tNow), paused: state.positions === 'paused' && state.pausedSince !== null,
-      outdated: state.positions === 'outdated', error: feeds.error(), blocked: state.errors.positions === DATA_BLOCKED,
+      outdated: state.positions === 'outdated' || a.mustUpdate, inApp: a.inApp, unreached: a.unreached, link: a.link,
+      error: feeds.error(), blocked: state.errors.positions === DATA_BLOCKED,
       // (the work going on: 'down' or 'late'; 'ahead' only adds a sentence)
       working: st === 'down' || st === 'late', words: noticeWords(n, st, tNow) };
   }
@@ -77,10 +81,13 @@ export function createStatus({ feeds, trains, stations, stats, panel, frame, mod
   }
   // The connection screen: the state in words, the chain from Trafikverket to this phone, three numbers.
   function showConn(s = situation()) {
-    const { tNow, noData, paused, outdated, error, blocked, working, words } = s;
+    const { tNow, noData, paused, outdated, error, blocked, working, words, inApp, unreached, link } = s;
     const m = state.positions;
     // (the work before a replay: a notice in a replay is only ever the tools' own, tools/film.mjs)
+    // (the app's own before a replay: an app is never one, but the tools film them on one, tools/film.mjs)
     const [st, title, said] = working ? ['bad', words.title, words.text]
+      : inApp && outdated ? ['bad', t('needsUpdate'), t('connOutdatedApp')]
+      : inApp && unreached ? ['bad', t('appUnreached'), t('appUnreachedText')]
       : replay ? ['replay', t('connReplay'), t('connReplayText', hhmm(tNow))]
       : outdated ? ['bad', t('needsUpdate'), t('connOutdatedText')]
       : paused ? ['bad', t('livePausedSince', clock(state.pausedSince)), t('connPausedText')]
@@ -104,7 +111,9 @@ export function createStatus({ feeds, trains, stations, stats, panel, frame, mod
       { icon: 'server', name: t('connServer'), sub: paused ? t('connUnknown') : t('connListening'), st: paused || !online ? 'unknown' : 'ok' },
       { icon: 'globe', name: t('connWeb'), sub: t('connEvery5'), st: !online ? 'unknown' : paused ? 'bad' : 'ok' }, you] : [trv, you];
     conn.update({ state: st, title, text, chain, trains: trains.count, fresh, behindS: drawDelay / 1000,
-      nextAt: fromFiles && !replay ? feeds.nextAt() : null, only: working, count: working ? words.count ?? null : null });
+      nextAt: fromFiles && !replay ? feeds.nextAt() : null, only: working, count: working ? words.count ?? null : null,
+      // (the app's button to its update: src/app-notes.js)
+      action: inApp && link && !working && (outdated || unreached) ? { text: t('appUpdateButton'), url: link } : null });
   }
   const lineOf = (id, s = situation()) => statusLine(trains.stateOf(id, s.tNow - drawDelay), s.noData);
 

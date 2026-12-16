@@ -181,6 +181,11 @@ const EN = {
   connNoticeDown: back => `Spårat's server is being worked on. Live trains are back ${back}. Meanwhile Rewind shows the day so far.`,
   connNoticeLate: "The maintenance is taking longer than planned. Live trains are back as soon as it's done. Meanwhile Rewind shows the day so far.",
   needsUpdate: 'Update Spårat',
+  // (the app only, src/app-notes.js)
+  appNewer: 'A newer Spårat is available', appUnreached: "Can't reach Spårat",
+  appUnreachedText: "Spårat hasn't answered for over an hour, though this phone is online. If it goes on, an update may help.",
+  appUpdateButton: 'Get the update',
+  connOutdatedApp: "This version of the app no longer works with Spårat's data. Update it to keep using Spårat.",
   pillNotice: 'maintenance', pillUpdate: 'update', pillReplay: 'replay', pillPaused: c => `paused ${c}`, pillNoData: c => `no data ${c}`, pillProblem: 'problem',
   mode: { starting: 'connecting', stream: 'live', reconnecting: 'reconnecting', polling: 'every 10 s', stopped: 'stopped', replay: 'replay', paused: 'paused' },
   // How a train's place is known (the panel's status line)
@@ -495,6 +500,10 @@ const SV = {
   connNoticeDown: back => `Spårats server underhålls. Tågen är live igen ${back}. Under tiden visar Rewind dagen hittills.`,
   connNoticeLate: 'Underhållet tar längre tid än planerat. Tågen är live igen så snart det är klart. Under tiden visar Rewind dagen hittills.',
   needsUpdate: 'Uppdatera Spårat',
+  appNewer: 'En nyare Spårat finns', appUnreached: 'Når inte Spårat',
+  appUnreachedText: 'Spårat har inte svarat på över en timme, fast telefonen är uppkopplad. Håller det i sig kan en uppdatering hjälpa.',
+  appUpdateButton: 'Hämta uppdateringen',
+  connOutdatedApp: 'Den här versionen av appen fungerar inte längre med Spårats data. Uppdatera den för att fortsätta använda Spårat.',
   pillNotice: 'underhåll', pillUpdate: 'uppdatera', pillReplay: 'repris', pillPaused: c => `pausad ${c}`, pillNoData: c => `ingen data ${c}`, pillProblem: 'problem',
   mode: { starting: 'ansluter', stream: 'live', reconnecting: 'återansluter', polling: 'var 10:e s', stopped: 'stoppad', replay: 'repris', paused: 'pausad' },
   notOnMap: 'Inte på kartan: ej avgått, framme eller tyst i 15 min.',
