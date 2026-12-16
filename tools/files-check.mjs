@@ -275,6 +275,19 @@ const handlers = (extra = {}) => ({ onRecords() {}, onStatus() {}, onPassings() 
   });
   ok(mode === 'outdated' && records === 0, `a live file in format ${FORMAT + 1} is not read (status ${mode})`);
 }
+// 5b. a newer format in another kind (every kind since 2026-12-16): the page says "update" and keeps saying it while
+// the live files (still the old format) go on being read.
+{
+  let files = 0, mode = null, stations = 0;
+  site({ other: n => (n === 'stations-1.json' ? { v: FORMAT + 1, stations: [] } : n === 'planned-1.json' ? { v: FORMAT, rows: [], brands: {} } : null) });
+  await fast(async (sleep) => {
+    const stop = startFilesSource('http://site/', handlers({ onFile: () => files++, onStations: () => stations++, onStatus: s => { mode = s.mode; } }));
+    await sleep(16000);
+    stop();
+  });
+  ok(mode === 'outdated' && files >= 2 && stations === 0,
+    `a stations file in format ${FORMAT + 1}: not read, "update" kept (status ${mode}, ${files} live files read, stations taken ${stations})`);
+}
 // 6. the fetcher's last report time reaches onFile.
 {
   let got = null;

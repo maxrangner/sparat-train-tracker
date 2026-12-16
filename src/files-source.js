@@ -12,7 +12,8 @@
 // so a missed stations file left the page without names until the next day); every request has a time limit and
 // the supporting files never hold up the next live file; when no live file is found (home down) the page asks less
 // and less often, not 24 names every 5 s (point 6); paused while the page is hidden (pause/resume); a live file in a
-// format newer than this page knows is not read (status 'outdated', TODO 26); the time of the fetcher's last position
+// format newer than this page knows is not read, a file of any kind since 2026-12-16 (status 'outdated' for good,
+// TODO 26); the time of the fetcher's last position
 // report goes to onFile, so "no data" means no reports, not no files (point 7).
 // Handlers as startTrainSource / startReplaySource: onRecords(records), onStatus({ mode, error }), onPassings(list),
 // onPlanned(rows), plus onStations(Map) and onFile(fileTime, lastRecordAt) (a file came, even with no new reports;
@@ -86,12 +87,23 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
   let topAsked = -Infinity;     // the newest live name asked by the clock (not ahead of it): a look while nothing is
                                 // found asks only newer ones (the names ahead don't count: a page opened just before
                                 // the fetcher's first file then asked nothing for 2.5 minutes; the check before main)
+  let tooNew = null;            // a file in a newer format was seen (why, for the status): the page says "update" from then on
   const off = () => stopped || paused;   // (checked between requests: a page hidden mid-look asks nothing more)
 
   const status = (m, error = null) => {
+    if (tooNew) { m = 'outdated'; error = tooNew; }   // (a live file read after it doesn't take that back)
     if (m === mode && error === lastError) return;
     mode = m; lastError = error;
     onStatus({ mode: m, error, since: lastFile?.t ?? null });
+  };
+  // A file of any kind in a format newer than this page knows (since 2026-12-16; until then only the live file was
+  // checked): not read (its rows could mean other things), and the page asks to be updated, for good. A break comes as
+  // a second set of files beside the old (src/live-file.js, FORMAT), so a released app meeting one is a mistake there.
+  const newer = (file) => {
+    if (!file || typeof file !== 'object' || !((file.v ?? 1) > FORMAT)) return false;
+    tooNew ??= `files in format ${file.v}, this page reads ${FORMAT}`;
+    status('outdated');
+    return true;
   };
   // (network: no answer at all, fetch's TypeError; a time limit is a TimeoutError)
   const ask = name => fetch(base + name, { signal: AbortSignal.timeout(ASK_MS) })
@@ -115,6 +127,7 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
       return r.json();
     }).then((v) => {
       if (v === null) { store.delete(name); fail(name); return null; }
+      if (newer(v)) throw new Error('a newer format');
       failed.delete(name);
       return v;
     }, (e) => { store.delete(name); fail(name); throw e; });
@@ -255,8 +268,8 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
   // frozen: the last live file of a fetcher that has stopped (findLast): its trains shown as the data stopped, the page's
   // clock not learnt from it, "paused since" its time at once; the looking goes on as when nothing is found.
   function take(file, frozen = false) {
-    // A format newer than this page knows: not read (its rows could mean other things); the page asks to be updated.
-    if ((file.v ?? 1) > FORMAT) { status('outdated', `files in format ${file.v}, this page reads ${FORMAT}`); return false; }
+    // A format newer than this page knows: not read (newer, above).
+    if (newer(file)) return false;
     const gap = lastFile ? file.t - lastFile.t : Infinity;
     lastFile = { t: file.t, at: frozen ? -Infinity : Date.now() };
     if (!frozen) { learnClock(file.t); learnt = true; }
@@ -431,7 +444,6 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
     const slots = await Promise.all(want.map(async (slot) => {
       try {
         const f = await get(historyName(slot), false, historyStore, 110);
-        if (f && (f.v ?? 1) > FORMAT) return { slot, t: slot * HISTORY_MS, rows: null, error: 'a newer format' };
         return { slot, t: slot * HISTORY_MS, rows: f?.trains ?? null, ...(f ? { every: f.every } : {}) };
       } catch (e) { return { slot, t: slot * HISTORY_MS, rows: null, error: e.message }; }
     }));
