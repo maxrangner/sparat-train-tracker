@@ -25,7 +25,11 @@ import { SITE_URL, DATA_URL, COUNT_URL } from './deploy.mjs';
 import { tilesTemplate } from '../src/map-tiles.js';
 
 const STORE = process.argv.includes('--store');
-const PUBLIC = STORE || process.argv.includes('--public');
+// --test-notice (2026-12-16): as --public, but it reads /dev's notice.json (tools/deploy.mjs notice|app --sub dev), for trying
+// the app's messages on a phone without touching the site's; dist/sparat-test.apk.
+const TEST_NOTICE = process.argv.includes('--test-notice');
+const PUBLIC = STORE || TEST_NOTICE || process.argv.includes('--public');
+if (STORE && TEST_NOTICE) { console.log('apk: refused: --store and --test-notice together (a test build is never one for others)'); process.exit(1); }
 const argOf = n => { const i = process.argv.indexOf(n); return i < 0 ? null : process.argv[i + 1]; };
 const refuse = why => { console.log(`apk: refused: ${why}`); process.exit(1); };
 
@@ -73,7 +77,7 @@ if (PUBLIC) {
 }
 const env = { ...process.env, JAVA_HOME, ANDROID_HOME: SDK, ...(STORE ? { SPARAT_KEYSTORE: KEYSTORE, SPARAT_KEYSTORE_PASS: keystorePass } : {}),
   // The public app counts its viewers (2026-11-23, src/count.js); a dev APK doesn't.
-  ...(PUBLIC ? { VITE_TRV_KEY: '', VITE_DATA_URL: DATA_URL, VITE_TILES_URL: tilesTemplate(SITE_URL, mapDate), VITE_MAP_URL: '', VITE_COUNT_URL: COUNT_URL, VITE_NOTICE_URL: `${SITE_URL}/notice.json` } : { VITE_COUNT_URL: '', VITE_NOTICE_URL: '' }) };
+  ...(PUBLIC ? { VITE_TRV_KEY: '', VITE_DATA_URL: DATA_URL, VITE_TILES_URL: tilesTemplate(SITE_URL, mapDate), VITE_MAP_URL: '', VITE_COUNT_URL: COUNT_URL, VITE_NOTICE_URL: `${SITE_URL}/${TEST_NOTICE ? 'dev/' : ''}notice.json` } : { VITE_COUNT_URL: '', VITE_NOTICE_URL: '' }) };
 const run = (cmd, cwd = '.') => execSync(cmd, { cwd, env, stdio: 'inherit' });
 run('npx vite build');
 if (PUBLIC) {
@@ -93,7 +97,7 @@ if (STORE) {
   if (v.status !== 0 || !/CN=Sparat/.test(v.stdout)) refuse(`apksigner does not find the release key's signature on ${apk}`);
   console.log('apk: signed with the release key (apksigner: CN=Sparat)');
 }
-const name = PUBLIC ? `sparat-${version}.apk` : 'sparat-dev.apk';
+const name = TEST_NOTICE ? 'sparat-test.apk' : PUBLIC ? `sparat-${version}.apk` : 'sparat-dev.apk';
 copyFileSync(apk, `dist/${name}`);
 console.log(`\ndist/${name}: ${(statSync(apk).size / 1e6).toFixed(1)} MB${PUBLIC ? ` (no key; data and map from ${SITE_URL}${STORE ? '; release-signed, for others' : ''})` : ''}`);
 // (what was built, for tools/release.mjs --public-app: the map's tiles this app asks for, for as long as it is installed)
