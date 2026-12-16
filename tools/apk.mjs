@@ -16,7 +16,7 @@
 // aren't all up (tiles/<date>/done.json), a version whose middle or last number is 100 or more (the version code,
 // major × 10000 + minor × 100 + patch, would collide), and an app whose internal address isn't pinned to
 // https://localhost in capacitor.config.json (another address is another storage: every favourite and setting gone).
-// Needs: Java 17 (JAVA_HOME, or the Temurin 17 in %LOCALAPPDATA%\Programs\Java), the Android SDK
+// Needs: Java 21 (Capacitor 7 and later; JAVA_HOME, or the Temurin 21 in %LOCALAPPDATA%\Programs\Java), the Android SDK
 // (ANDROID_HOME, or %LOCALAPPDATA%\Android\Sdk). The first build downloads Gradle and Android's build parts.
 import { execSync, spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
@@ -51,9 +51,9 @@ if (STORE) {
 const local = process.env.LOCALAPPDATA ?? '';
 const javaDir = join(local, 'Programs', 'Java');
 const JAVA_HOME = process.env.JAVA_HOME
-  ?? (existsSync(javaDir) ? readdirSync(javaDir).filter(d => d.startsWith('jdk-17')).map(d => join(javaDir, d))[0] : undefined);
+  ?? (existsSync(javaDir) ? readdirSync(javaDir).filter(d => d.startsWith('jdk-21')).map(d => join(javaDir, d))[0] : undefined);
 const SDK = process.env.ANDROID_HOME ?? join(local, 'Android', 'Sdk');
-if (!JAVA_HOME || !existsSync(JAVA_HOME)) throw new Error('No Java 17 found: set JAVA_HOME');
+if (!JAVA_HOME || !existsSync(JAVA_HOME)) throw new Error('No Java 21 found: set JAVA_HOME');
 if (!existsSync(SDK)) throw new Error('No Android SDK found: set ANDROID_HOME');
 writeFileSync('android/local.properties', `sdk.dir=${SDK.replaceAll('\\', '/')}\n`);   // git ignores it
 
