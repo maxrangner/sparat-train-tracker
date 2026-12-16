@@ -12,25 +12,31 @@
 //                      older than the live file's 30 s and newer than the last -add file until the next passings file
 //                      (10 min); a train new on the map gets its planned stops up to this much later.
 //   TUNE_WRITE_CAP     the day's write cap (fetcher/upload.mjs, cost guard 4).
+//   TUNE_LIVE_S        the live file's pace (format-lock prep, 2026-12-16): 5, 10, 15 or 20 s. Each file keeps its 5-s
+//                      slot's name; the file says `every` and pages and apps from 2026-12-16 on read at that pace
+//                      (src/files-source.js everyIn; older ones ask every 5 s and meet missing names). Half the writes
+//                      are live files: at 10 s about 8,640 a day fewer (about a quarter). Off (5) unless the
+//                      monthly pace mail warns; the map follows the trains a few seconds later at 10 s.
 // Measured 2026-12-07 (a local fetcher, 57 minutes): about 36,600 writes a day at the normal values, 1.13 million a
 // 31-day month (R2's free million: 32,250 a day); the round at 60 s saves about 5,400 a day.
 export const TUNING = {
   TUNE_TAP_ROUND_S: { key: 'tapRoundS', normal: 30, min: 30, max: 120 },
   TUNE_ADDS_S: { key: 'addsS', normal: 60, min: 60, max: 120 },
   TUNE_WRITE_CAP: { key: 'writeCap', normal: 60000, min: 20000, max: 200000 },
+  TUNE_LIVE_S: { key: 'liveS', normal: 5, min: 5, max: 20, step: 5 },
 };
 
 // cfg: the settings (KEY=value). -> { tapRoundS, addsS, writeCap, set: [names given and taken], refused: [names] }
 export function readTuning(cfg = {}, log = () => {}) {
   const out = { set: [], refused: [] };
-  for (const [name, { key, normal, min, max }] of Object.entries(TUNING)) {
+  for (const [name, { key, normal, min, max, step = 1 }] of Object.entries(TUNING)) {
     out[key] = normal;
     const raw = cfg[name];
     if (raw === undefined || String(raw).trim() === '') continue;
     const n = Number(String(raw).trim());
-    if (!Number.isInteger(n) || n < min || n > max) {
+    if (!Number.isInteger(n) || n < min || n > max || n % step) {
       out.refused.push(name);
-      log(`settings: ${name}=${String(raw).slice(0, 20)} refused (a whole number ${min}-${max}); the normal ${normal} is used`);
+      log(`settings: ${name}=${String(raw).slice(0, 20)} refused (a whole number ${min}-${max}${step > 1 ? `, a multiple of ${step}` : ''}); the normal ${normal} is used`);
       continue;
     }
     out[key] = n;

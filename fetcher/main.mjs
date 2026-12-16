@@ -211,15 +211,19 @@ function liveTick() {
     const names = uploader ? uploader.names() : shelf.names(); delete names.live;
     const live = buildLive(state, t, names);
     live.feeds = { positions: feeds.positions.mode, passings: feeds.passings.mode, lastRecordAt: feeds.lastRecordAt };
+    if (LIVE_EVERY !== LIVE_MS) live.every = LIVE_EVERY;   // (pages and apps read at this pace: src/files-source.js everyIn)
     shelf.put('live', t, live);
     shelf.sweep(t);
     liveError = null;
   } catch (e) {
     if (e.message !== liveError) log(`live file: ${e.stack ?? e.message}`);
     liveError = e.message;
-  } finally { later(LIVE_MS - (Date.now() % LIVE_MS) + 50, liveTick); }
+  } finally { later(LIVE_EVERY - (Date.now() % LIVE_EVERY) + 50, liveTick); }
 }
-later(LIVE_MS - (Date.now() % LIVE_MS) + 50, liveTick);
+// (every 5 s; TUNE_LIVE_S may make it 10, 15 or 20: fetcher/tuning.mjs. Each file keeps its 5-s slot's name, on a
+// whole number of slots from the minute, so a page reading at that pace finds it)
+const LIVE_EVERY = tuning.liveS * 1000;
+later(LIVE_EVERY - (Date.now() % LIVE_EVERY) + 50, liveTick);
 
 // Passings: the whole 90 minutes every 10 minutes, and every minute only what came since (fetcher/files.mjs KINDS).
 let passingsBaseAt = null;
@@ -356,4 +360,4 @@ if (breaks) for (const part of breaks.split(',')) {
   }, m * MIN);
 }
 log(`started (${envPath}; Node ${process.version}, ${process.platform}, process ${process.pid})`);
-log(`rhythms: tap files every ${tuning.tapRoundS} s, passings-add and planned-add every ${tuning.addsS} s, write cap ${tuning.writeCap} a day${tuning.set.length ? ` (set: ${tuning.set.join(', ')})` : ' (the normal ones)'}`);
+log(`rhythms: live file every ${tuning.liveS} s, tap files every ${tuning.tapRoundS} s, passings-add and planned-add every ${tuning.addsS} s, write cap ${tuning.writeCap} a day${tuning.set.length ? ` (set: ${tuning.set.join(', ')})` : ' (the normal ones)'}`);
