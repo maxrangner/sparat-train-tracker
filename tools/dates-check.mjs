@@ -285,6 +285,27 @@ for (const n of NIGHTS) {
   try { await night(n); } catch (e) { fails.push(`${n.name}: stopped: ${e.stack?.split('\n').slice(0, 3).join(' | ')}`); }
 }
 
+// The first clock-change nights with real data (format-lock prep, 2026-12-16): 28 Mar and 31 Oct 2027. swedishDay
+// works from the date's parts since then (not sv-SE's text); every 5 minutes across both nights it gives what the
+// text gave, the days start at the right moment, and a history slot's name and the day it counts for agree.
+{
+  const { historySlot, historyName, HISTORY_MS } = await import('../src/live-file.js');
+  const text = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Europe/Stockholm' });
+  let wrong = 0, moments = 0;
+  for (const [a, b] of [['2027-03-27T20:00:00Z', '2027-03-28T06:00:00Z'], ['2027-10-30T20:00:00Z', '2027-10-31T06:00:00Z']]) {
+    for (let t = Date.parse(a); t <= Date.parse(b); t += 5 * MIN) { moments++; if (swedishDay(t) !== text.format(new Date(t))) wrong++; }
+  }
+  ok(wrong === 0, `2027's clock-change nights: the day from its parts is the day sv-SE writes, at ${moments} moments (${wrong} differ)`);
+  const m = d => new Date(midnightOf(d)).toISOString();
+  ok(m('2027-03-28') === '2027-03-27T23:00:00.000Z' && m('2027-03-29') === '2027-03-28T22:00:00.000Z' && m('2027-10-31') === '2027-10-30T22:00:00.000Z'
+    && m('2027-11-01') === '2027-10-31T23:00:00.000Z', `2027's midnights around the clock changes (${m('2027-03-28')}, ${m('2027-03-29')}, ${m('2027-10-31')}, ${m('2027-11-01')})`);
+  const twice = Date.parse('2027-10-31T00:30:00Z'), again = twice + HOUR;   // 02:30 summer time, then 02:30 winter time
+  ok(swedishParts(twice).hour === 2 && swedishParts(again).hour === 2 && historyName(historySlot(twice)) !== historyName(historySlot(again))
+    && swedishDay(twice) === '2027-10-31' && historySlot(again) - historySlot(twice) === HOUR / HISTORY_MS,
+  '02:30 on 31 Oct 2027 comes twice: two history files of their own, both on the 31st');
+  ok(swedishDay(NaN) === 'Invalid Date', 'a time that isn\'t one: "Invalid Date", not an error');
+}
+
 for (const n of notes) console.log(`ok   [${zone}] ${n}`);
 for (const f of fails) console.log(`FAIL [${zone}] ${f}`);
 let bad = fails.length;

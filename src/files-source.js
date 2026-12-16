@@ -18,9 +18,9 @@
 // Handlers as startTrainSource / startReplaySource: onRecords(records), onStatus({ mode, error }), onPassings(list),
 // onPlanned(rows), plus onStations(Map) and onFile(fileTime, lastRecordAt) (a file came, even with no new reports;
 // lastRecordAt: when the fetcher last got a position report, on its clock, or null from fetchers before 0.6.0).
-import { trainOf, passingOf, plannedOf, LIVE_MS, FORMAT, HISTORY_MS, historySlot, historyName } from './live-file.js';
+import { trainOf, passingOf, plannedOf, rowsOf, LIVE_MS, FORMAT, HISTORY_MS, historySlot, historyName } from './live-file.js';
 import { setClock } from './clock.js';
-import { groupOf as tapGroup, groupsIn, GROUPS, withChanges, decodeRow, BOARD_BACK_MS } from './tap-files.js';
+import { groupOf as tapGroup, groupsIn, GROUPS, withChanges, decodeRow, rowAcross, BOARD_BACK_MS } from './tap-files.js';
 
 const READ_AT_MS = 2000;      // ask this long into each 5-s slot (the fetcher makes it at +0.05 s, uploads in ~0.5 s)
 const GAP_MS = 30 * 1000;     // files missed for longer: read the passings files again
@@ -39,6 +39,8 @@ const LONG_MISSES = 10, LONG_WAIT_MS = 120000;
 // a new app): the live file's `every`, ms between reads, a whole number of 5-s slots, at most 20 s (the live file holds
 // the last 30 s of passings and a page says "paused" after 30 s without a file: slower would lose both). FOREVER.
 const EVERY_MAX_MS = 20000;
+// The live file's feeds words this page knows (src/i18n.js mode); another is read as 'polling'.
+const FEED_WORDS = ['starting', 'stream', 'reconnecting', 'polling', 'stopped', 'paused'];
 export const everyIn = file => (Number.isInteger(file?.every) && file.every >= LIVE_MS && file.every <= EVERY_MAX_MS && file.every % LIVE_MS === 0 ? file.every : null);
 // Told to wait (Cloudflare's 429, too many asks; 403, blocked): no asking at all for this long, doubling to HOLD_MAX_MS.
 const HOLD_MS = 30000, HOLD_MAX_MS = 10 * 60000;
@@ -230,7 +232,7 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
     needPassings = false;
     read.forEach(done);
     const out = [];
-    for (const f of lists) for (const row of f.passings) addPassing(passingOf(row), out, f.t);
+    for (const f of lists) for (const p of rowsOf(f.passings, passingOf)) addPassing(p, out, f.t);
     if (out.length) onPassings?.(out);
   }
   // One row per train, station and activity, the newest, as the fetcher keeps them (fetcher/state.mjs addPassings).
@@ -258,9 +260,10 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
       try {
         const f = await get(name);
         if (!f) continue;   // not there now: asked again later (get's wait)
+        const rows = rowsOf(f.rows, plannedOf, f.brands);   // (read before it counts as taken in: 2026-12-16)
         loaded[kind] = name;
         done(name);
-        onPlanned?.(f.rows.map(row => plannedOf(row, f.brands)));
+        onPlanned?.(rows);
       } catch (e) { console.warn('planned file:', e.message); }
     }
   }
@@ -271,7 +274,7 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
       const f = await get(name);
       if (!f) return;
       loaded.stations = name;
-      onStations?.(new Map(f.stations.map(st => [st.sig, st])));
+      onStations?.(new Map((Array.isArray(f.stations) ? f.stations : []).filter(st => st && typeof st.sig === 'string').map(st => [st.sig, st])));
     } catch (e) { console.warn('stations file:', e.message); }
   }
   // Each kind at most once at a time, and never awaited by the live file's reading.
@@ -303,8 +306,7 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
     // stop where it is and greys it; at their own times they were too old to show, over 15 minutes)
     const shift = frozen ? Date.now() + skew - file.t : 0;
     const records = [];
-    for (const row of file.trains) {
-      const r = trainOf(row, file.t);
+    for (const r of rowsOf(file.trains, trainOf, file.t)) {   // (a row it can't read: left out, src/live-file.js)
       const had = trainSeen.get(r.id);
       // (a report that says gone is taken whatever its time, once: the fetcher takes it, fetcher/state.mjs addRecords,
       // and when it carries the very time of the train's last position (how often: not measured) the train stayed on
@@ -320,7 +322,7 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
     onFile?.(file.t, file.feeds?.lastRecordAt ?? null, frozen);
     if (frozen) {
       const fresh = [];
-      for (const row of file.passings) addPassing(passingOf(row), fresh, file.t);
+      for (const p of rowsOf(file.passings, passingOf)) addPassing(p, fresh, file.t);
       if (fresh.length) onPassings?.(fresh);
       status('paused');
       needPassings = true;
@@ -330,9 +332,11 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
       return true;
     }
     const fresh = [];
-    for (const row of file.passings) addPassing(passingOf(row), fresh, file.t);
+    for (const p of rowsOf(file.passings, passingOf)) addPassing(p, fresh, file.t);
     if (fresh.length) onPassings?.(fresh);
-    const m = file.feeds?.positions ?? 'stream';
+    // (a word this page doesn't know, from a later fetcher: 'polling', the yellow "not streaming" look, never the word itself
+    // on the pill; format-lock prep, 2026-12-16)
+    const said = file.feeds?.positions ?? 'stream', m = FEED_WORDS.includes(said) ? said : 'polling';
     status(m === 'starting' ? 'starting' : m);
     // The first file, or back after missing some: the passings of the last 90 minutes. Until the fetcher has made its
     // passings file (it was just started too), asked again with each live file.
@@ -495,9 +499,10 @@ const byPlanned = (a, b) => Date.parse(a.AdvertisedTimeAtLocation) - Date.parse(
 // withChanges for more than two files, the same row found by the same marks.
 function overlay(files, keep) {
   const out = new Map();
-  for (const f of files) for (const r of f?.r ?? []) {
-    if (!keep(r, f)) continue;
-    out.set(`${r[0]}|${f.d[r[2]] ?? ''}|${r[3]}|${r[4]}|${r[6] === null ? '' : f.b + r[6]}`, decodeRow(r, f.d, f.b));
+  for (const f of files) for (const r of Array.isArray(f?.r) ? f.r : []) {
+    if (!Array.isArray(r) || !keep(r, f)) continue;
+    const a = decodeRow(r, f.d ?? [], f.b);   // (null: a row it can't read, left out; src/tap-files.js)
+    if (a) out.set(rowAcross(r, f), a);
   }
   return [...out.values()];
 }

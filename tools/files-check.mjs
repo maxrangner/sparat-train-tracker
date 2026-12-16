@@ -220,6 +220,33 @@ const handlers = (extra = {}) => ({ onRecords() {}, onStatus() {}, onPassings() 
   ok(wrongEvery >= 10, `every 60 s (more than a reader can take: passings would be lost): ignored, read every 5 s (${wrongEvery} asks in a minute)`);
   ok(tooMany <= 8, `answered 429 for 3 minutes: ${tooMany} requests (the wait doubles from 30 s)`);
 }
+// 14. bad rows among good ones (format-lock prep, 2026-12-16): each left out, the rest read. A live file with a row
+// that isn't a list, one without a place and a passing with an activity no reader knows; a planned file with such a
+// row and no brands; a board with a broken row, a row with an unknown activity and a word list entry that isn't JSON.
+{
+  let trains = [], passings = [], planned = [];
+  const good = () => ({ trains: [['1/2026-12-16', '1', 18, 59, 80, 90, 1000, 0], 'junk', ['2/2026-12-16', '2', null, 59, 0, 0, 0, 0], null],
+    passings: [['k1', 2, 'Cst', 1765886400000, 'SJ', 'Avgang'], ['k2', 0, 'Cst', 1765886400000, 'SJ', 'Passage'], 7] });
+  site({ fill: good, other: n => (n === 'planned-1.json' ? { v: FORMAT, rows: [['k1', 'Cst', 'D', 5], ['k1', 'U', 'X', 6], 'junk'], brands: null } : n === 'stations-1.json' ? { v: FORMAT, stations: [{ sig: 'Cst' }, null, 4] } : null) });
+  await fast(async (sleep) => {
+    const stop = startFilesSource('http://site/', handlers({ onRecords: r => { trains = trains.concat(r); }, onPassings: p => { passings = passings.concat(p); }, onPlanned: p => { planned = planned.concat(p); } }));
+    await sleep(6000);
+    stop();
+  });
+  const ids = new Set(trains.map(r => r.id));
+  ok(ids.size === 1 && ids.has('1/2026-12-16') && passings.length === 1 && passings[0].key === 'k1',
+    `a live file with bad rows: the good train and passing read (${[...ids].join(', ')}; passings ${passings.map(p => p.key).join(', ')})`);
+  ok(planned.length === 1 && planned[0].activity === 'Avgang' && planned[0].brand === null, `a planned file with bad rows: the good one read (${planned.length})`);
+  const now = Date.parse('2026-12-16T12:00:00Z');
+  const rows = [0, 1, 2].map(i => ({ OperationalTrainNumber: String(500 + i), AdvertisedTrainIdent: String(500 + i), ScheduledDepartureDateTime: '2026-12-16T00:00:00.000+01:00',
+    LocationSignature: 'Mc', ActivityType: 'Avgang', Advertised: true, Canceled: false, Deleted: false, AdvertisedTimeAtLocation: new Date(now + (i + 1) * 600000).toISOString() }));
+  const file = encodeRows(rows, { v: FORMAT, t: now });
+  file.r.push('junk', [...file.r[0].slice(0, 4), 'X', ...file.r[0].slice(5)]);   // not a list; an activity no reader knows
+  const broken = [...file.r[1]]; broken[10] = file.d.push('{not json') - 1; file.r[1] = broken;   // a word that isn't JSON
+  setTapAsker(filesTapAsker(async kind => (kind === `board-${groupOf('Mc')}` ? file : null), () => now));
+  const board = await fetchBoard('Mc', 'Avgang', now, 12).catch(e => e);
+  ok(Array.isArray(board) && board.length === 2, `a board with a broken row, a row with activity X and a broken word: the 2 good trains (${Array.isArray(board) ? board.length : board.message})`);
+}
 // 3f. a right clock asks no name that can't be there yet (the review of the move: once a minute, a billed 404): in 15
 // minutes, the live requests against the files read; and the data's address blocked (an ad blocker): said so.
 {
