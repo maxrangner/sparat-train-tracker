@@ -13,6 +13,7 @@
 // "down" look while the real data flows (deploy.mjs writes it only with --sub).
 // Plain JavaScript with no page parts but startNotice, so tools/deploy.mjs and tools/notice-check.mjs use the rest.
 import { swedishDay, swedishParts, midnightOf, addDays } from './clock.js';
+import { appNotesOf } from './app-notes.js';
 
 export const NOTICE_FILE = 'notice.json';
 export const NOTICE_AHEAD_MS = 24 * 3600e3;
@@ -73,11 +74,11 @@ function swedishAt(day, hh, mm) {
 
 // The page: asks for the file on opening and every ASK_MS while shown (Cloudflare keeps it a minute, so the viewers
 // cost no reads of their own; deploy.mjs gives it max-age=60), after a failure every FAILED_MS. url: null (a page
-// with no site: the key page, a replay) asks nothing. -> { get current() (noticeOf's answer), set(json) (the
+// with no site: the key page, a replay) asks nothing. -> { get current() (noticeOf's answer), get app() (src/app-notes.js appNotesOf's), set(json) (the
 // tools, DEV only through window.__notice) }
 const ASK_MS = 2 * 60000, FAILED_MS = 10 * 60000, ASK_LIMIT_MS = 15000;
 export function startNotice(url) {
-  let current = null, timer = null;
+  let current = null, app = null, timer = null;   // (app: the file's app part, src/app-notes.js)
   async function ask() {
     clearTimeout(timer);
     if (document.hidden) { timer = null; return; }   // (asked again when shown)
@@ -85,7 +86,8 @@ export function startNotice(url) {
     try {
       const r = await fetch(url, { signal: AbortSignal.timeout(ASK_LIMIT_MS), cache: 'no-cache' });
       if (!r.ok) throw new Error(`${r.status}`);
-      current = noticeOf(await r.json());
+      const j = await r.json();
+      current = noticeOf(j); app = appNotesOf(j);
     } catch (e) { wait = FAILED_MS; console.warn('notice:', e.message); }
     timer = setTimeout(ask, wait);
   }
@@ -93,5 +95,5 @@ export function startNotice(url) {
     ask();
     document.addEventListener('visibilitychange', () => { if (!document.hidden && !timer) ask(); });
   }
-  return { get current() { return current; }, set(json) { current = noticeOf(json); } };
+  return { get current() { return current; }, get app() { return app; }, set(json) { current = noticeOf(json); app = appNotesOf(json); } };
 }

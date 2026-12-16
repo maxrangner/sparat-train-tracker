@@ -311,6 +311,13 @@ const openKey = (p, key) => p.evaluate(key => window.__stack.open(key, { fromMap
 // the look whatever the data does ('down' stands for the data paused after the start, as /dev's --as does)
 const noticeSet = (p, as = null, inH = 3) => p.evaluate((as, inH) => { const t = window.__now(); window.__notice.set({ v: 1, from: t + inH * 3600e3, until: t + (inH + 1) * 3600e3, ...(as ? { as } : {}) }); }, as, inH);
 const noticeOff = p => p.evaluate(() => window.__notice.set(null));
+// What the site tells an installed app (src/app-notes.js): the page as the app (window.__asApp), the notice file's app
+// part; appOff: the page as the website again, nothing closed remembered.
+const appSet = (p, app) => p.evaluate((app) => { window.__asApp = true; window.__notice.set(app ? { v: 1, app } : null); }, app);
+const appOff = p => p.evaluate(() => { window.__asApp = false; window.__unreached = false; window.__notice.set(null); localStorage.removeItem('appNotesClosed'); });
+// (near the longest a message may be, 100 characters: src/app-notes.js MSG_MAX)
+const appMsg = { sv: 'Nytt: tunnelbanan och spårvagnarna i Stockholm kommer i nästa version. Uppdatera då för att se dem.',
+  en: "New: Stockholm's metro and trams come in the next version. Update when it's out to see them move." };
 const noticeDown = async (p) => { await toRest(p); await noticeSet(p, 'down', -0.5); await sleep(1500); };
 
 // name, setup (to the moment before), act (the move filmed), ms (how long after it), live (only with --live), files
@@ -663,6 +670,16 @@ const SCENES = [
   { name: 'maintenance over', whole: true, spread: true, frames: 10, setup: noticeDown, act: noticeOff, ms: 2500 },
   // (Connection from the live pill: its first card whole, a computer's Sweden too; Max, 2026-12-09, the card was cut)
   { name: 'connection open', whole: true, setup: async (p) => { await noticeOff(p); await toRest(p); }, act: p => fingerTap(p, '#status'), ms: 1200, after: toRest },
+  // (the app told things later, src/app-notes.js; format-lock prep, 2026-12-16: an app older than `min` says "Update
+  // Spårat" in a pill that stays and in Connection, with a button; one older than `newest` a closable note; a message
+  // from Max, closable; not reaching the site for an hour: "Can't reach Spårat", a tap opens Connection)
+  { name: 'app must update', whole: true, spread: true, frames: 8, setup: async (p) => { await appOff(p); await toRest(p); }, act: p => appSet(p, { min: '99.0.0' }), ms: 1500 },
+  { name: 'app must update connection', whole: true, setup: async (p) => { await appSet(p, { min: '99.0.0', link: 'https://example.org/' }); await sleep(1200); }, act: p => fingerTap(p, '#status'), ms: 1200, after: async (p) => { await appOff(p); await toRest(p); } },
+  { name: 'app newer note', whole: true, spread: true, frames: 8, setup: async (p) => { await appOff(p); await toRest(p); }, act: p => appSet(p, { newest: '99.0.0', msg: appMsg }), ms: 1500 },
+  { name: 'app newer close', whole: true, spread: true, frames: 8, setup: async (p) => { await appSet(p, { newest: '99.0.0', msg: appMsg }); await sleep(1200); },
+    act: async (p) => { await fingerTap(p, '#line [data-ln="app-newer"] .line-x'); await sleep(600); await fingerTap(p, '#line [data-ln="app-msg"] .line-x'); }, ms: 1500, after: async (p) => { await appOff(p); await toRest(p); } },
+  { name: 'app unreachable', whole: true, setup: async (p) => { await appOff(p); await toRest(p); await appSet(p, { link: 'https://example.org/' }); await p.evaluate(() => { window.__unreached = true; }); await sleep(1200); },
+    act: p => fingerTap(p, '#line [data-ln="app"] .line-main'), ms: 1500, after: async (p) => { await appOff(p); await toRest(p); } },
   // (Rewind opened while the server is down: at the last moment with trains, not the empty live end (Max, 2026-12-09);
   // the live ones stay hidden; the promise in Connection's words)
   { name: 'maintenance rewind', files: true, whole: true, spread: true, frames: 8, setup: async (p) => { await noticeDown(p); await toRest(p); await openMenu(p); }, act: p => p.click('#open-day'), ms: 6000, after: async (p) => { await p.evaluate(() => window.__day.live()); await noticeOff(p); } },

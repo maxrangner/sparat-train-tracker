@@ -25,6 +25,11 @@
 //           itself. --sub dev for /dev's own file; there --as ahead|down|late shows that look whatever the data does
 //           (refused on the site). Each page run puts an empty one where there is none (a missing file is never kept
 //           by Cloudflare: each viewer's ask would be an R2 read)
+//   app     what the site tells installed apps (format-lock prep, 2026-12-16; src/app-notes.js), the app part of the
+//           same notice.json: --min 0.16.0 (older apps say "Update Spårat"), --newest 0.17.0 (older ones show "A newer
+//           Spårat is available", closable), --link https://… (where the update is; none: the site), --msg "text" or
+//           --msg-sv / --msg-en (a closable message to every app); each "off" takes it away; without options it says
+//           what is set. The maintenance part stays as it is, and `notice` keeps this part
 //   remove  undo: with --sub only that test page. Without --sub everything: the page's bucket (the map's tiles too)
 //           and the fetcher's data bucket, each marker last (a remove that stops halfway can be run again); stop the
 //           fetcher first. Only with --yes <the site's address> (https://xn--sprat-nra.app) typed out
@@ -49,6 +54,8 @@ import { spawnSync } from 'node:child_process';
 import { join, basename } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { NOTICE_FILE, parseWindow, NOTICE_AHEAD_MS } from '../src/notice.js';
+import { isVersion, versionLess, appNotesOf, MSG_MAX } from '../src/app-notes.js';
+const APP_OPTS = ['min', 'newest', 'link', 'msg', 'msg-sv', 'msg-en'];
 import { hhmm, swedishDay } from '../src/clock.js';
 
 // --- The pieces the run's safety rests on, kept apart from the run so that tools/deploy-rules-check.mjs can try them:
@@ -80,8 +87,32 @@ const HOUR = 'public, max-age=3600';
 // The maintenance notice (src/notice.js): a minute, at Cloudflare too (its cache rule follows the file's own), so the
 // pages asking every 2 minutes cost one R2 read a minute in all, and a change shows within about 3 minutes.
 export const NOTICE_CACHE = 'public, max-age=60';
-// The notice file's contents: { v, from, until, set, as } or { v } (none). as: only a test page's (--sub).
-export const noticeJson = (w, at, as = null) => JSON.stringify(w ? { v: 1, from: w.from, until: w.until, set: at, ...(as ? { as } : {}) } : { v: 1 });
+// The notice file's contents: { v, from, until, set, as, app } or { v, app } (no maintenance). as: only a test page's
+// (--sub). app: what the site tells installed apps (src/app-notes.js; `deploy.mjs app`), kept whatever the notice does.
+export const noticeJson = (w, at, as = null, app = null) => JSON.stringify({ v: 1, ...(w ? { from: w.from, until: w.until, set: at, ...(as ? { as } : {}) } : {}),
+  ...(app && Object.keys(app).length ? { app } : {}) });
+// The app part after `deploy.mjs app`'s options (each a value, or 'off' to take it away; missing: kept as it was).
+// -> { app } or { error }.
+export function appPartAfter(old, o) {
+  const app = { ...(old && typeof old === 'object' && !Array.isArray(old) ? old : {}) };
+  for (const [k, ok, say] of [['min', isVersion, 'a version like 0.16.0'], ['newest', isVersion, 'a version like 0.16.0'],
+    ['link', s => /^https:\/\/[^\s"'<>]+$/.test(s) && s.length <= 300, 'an https:// address'], ['msg', s => s.length <= MSG_MAX, `at most ${MSG_MAX} characters`]]) {
+    if (o[k] === undefined) continue;
+    if (o[k] === 'off') { delete app[k]; continue; }
+    if (!ok(o[k])) return { error: `--${k} ${o[k]}: not ${say}` };
+    app[k] = o[k];
+  }
+  for (const [k, l] of [['msg-sv', 'sv'], ['msg-en', 'en']]) {
+    if (o[k] === undefined) continue;
+    const m = app.msg && typeof app.msg === 'object' ? { ...app.msg } : {};
+    if (o[k] === 'off') delete m[l];
+    else if (o[k].length > MSG_MAX) return { error: `--${k}: at most ${MSG_MAX} characters` };
+    else m[l] = o[k];
+    if (Object.keys(m).length) app.msg = m; else delete app.msg;
+  }
+  if (app.min && app.newest && versionLess(app.newest, app.min)) return { error: `--newest ${app.newest} is older than --min ${app.min}` };
+  return { app };
+}
 export function cacheControlFor(rel) {
   const name = rel.split('/').pop(), top = rel.includes('/') ? rel.split('/')[0] : '';
   if (rel === PAUSED_PAGE) return 'no-store';
@@ -154,14 +185,14 @@ const { settingsIn } = await import('./key-search.mjs');
 const { createR2, withTries, SITE_BUCKET, DATA_BUCKET } = await import('../fetcher/r2.mjs');
 // The options, read before anything else (2026-12-04, v1 review r7-4: until then `--sub=dev`, `--sbu dev` or `--sub`
 // with its value forgotten acted on the whole real site). Only --env, --sub and --yes, each once and with its value.
-const USAGE = 'node tools/deploy.mjs page|builds|mark|list|pause|resume|notice|remove --env <settings file> [--sub dev|dev-light] [--build <kept copy>, with page] [--at "22:00-23:00"|off, with notice] [--as ahead|down|late, with notice --sub] [--yes <the site\'s address>, for remove without --sub]';
+const USAGE = 'node tools/deploy.mjs page|builds|mark|list|pause|resume|notice|app|remove --env <settings file> [--sub dev|dev-light] [--build <kept copy>, with page] [--at "22:00-23:00"|off, with notice] [--as ahead|down|late, with notice --sub] [--min|--newest <version>|off, --link <https address>|off, --msg|--msg-sv|--msg-en "text"|off, with app] [--yes <the site\'s address>, for remove without --sub]';
 const stop = s => { console.log(`deploy: ${s}\n${USAGE}`); process.exit(2); };
 const what = process.argv[2];
 const opts = {};
 for (let i = 3; i < process.argv.length; i++) {
   const a = process.argv[i], m = /^--([a-z-]+)(=(.*))?$/.exec(a);
   if (!m) stop(`"${a}" is not an option`);
-  if (!['env', 'sub', 'yes', 'build', 'at', 'as'].includes(m[1])) stop(`unknown option --${m[1]}`);
+  if (!['env', 'sub', 'yes', 'build', 'at', 'as', ...APP_OPTS].includes(m[1])) stop(`unknown option --${m[1]}`);
   if (m[1] in opts) stop(`--${m[1]} is given twice`);
   const v = m[2] !== undefined ? m[3] : process.argv[++i];
   if (v === undefined || v === '' || (v.startsWith('-') && m[1] !== 'at')) stop(`--${m[1]} has no value`);
@@ -171,10 +202,14 @@ const arg = n => opts[n];
 const SUB = arg('sub');
 // (tiles, all and rules went 2026-12-07: the map's tiles are put up by tools/map-file.mjs tiles, the rules by
 // tools/cloudflare.mjs apply)
-if (!['page', 'builds', 'mark', 'list', 'pause', 'resume', 'notice', 'remove'].includes(what)) stop(`"${what ?? ''}" is not something it does`);
-if (SUB !== undefined && (!SUBS.includes(SUB) || !['page', 'builds', 'list', 'remove', 'pause', 'resume', 'notice'].includes(what))) {
-  stop(`--sub takes ${SUBS.join(', ')}, with page, builds, list, remove, pause, resume or notice`);
+if (!['page', 'builds', 'mark', 'list', 'pause', 'resume', 'notice', 'app', 'remove'].includes(what)) stop(`"${what ?? ''}" is not something it does`);
+if (SUB !== undefined && (!SUBS.includes(SUB) || !['page', 'builds', 'list', 'remove', 'pause', 'resume', 'notice', 'app'].includes(what))) {
+  stop(`--sub takes ${SUBS.join(', ')}, with page, builds, list, remove, pause, resume, notice or app`);
 }
+if (APP_OPTS.some(k => arg(k) !== undefined) && what !== 'app') stop(`--${APP_OPTS.join(', --')} go only with app`);
+// (checked before anything is read or sent)
+const APP_CHECK = what === 'app' ? appPartAfter({}, Object.fromEntries(APP_OPTS.map(k => [k, arg(k)]))) : null;
+if (APP_CHECK?.error) stop(`app: ${APP_CHECK.error}`);
 if ((arg('at') !== undefined || arg('as') !== undefined) && what !== 'notice') stop('--at and --as go only with notice');
 if (arg('as') !== undefined && (SUB === undefined || !['ahead', 'down', 'late'].includes(arg('as')))) stop('--as takes ahead, down or late, and only with --sub (a test page): the site shows what the data does');
 if (arg('as') !== undefined && arg('at') === undefined) stop('--as needs --at (the times it shows)');
@@ -344,6 +379,25 @@ async function pageRun() {
   log(`page: ${PAGE_URL} (${back ? 'the kept copy ' : 'kept as '}${record.online}; the way back: node tools/deploy.mjs builds${SUB ? ` --sub ${SUB}` : ''})`);
 }
 
+const parsed = (raw) => { try { return raw ? JSON.parse(raw) : null; } catch { return null; } };
+// What the site tells installed apps (src/app-notes.js): set or shown; the maintenance part of the file kept as it is.
+async function appRun() {
+  const raw = await withTries(() => page.get(PRE + NOTICE_FILE)), old = parsed(raw) ?? { v: 1 };
+  const say = (a) => {
+    const n = appNotesOf({ app: a });
+    if (!n) return 'nothing';
+    const m = n.msg ? (typeof n.msg === 'string' ? `"${n.msg}"` : `sv "${n.msg.sv ?? ''}", en "${n.msg.en ?? ''}"`) : null;
+    return [n.min && `older than ${n.min} must update`, n.newest && `older than ${n.newest} told of it`, `link ${n.link ?? '(the site)'}`, m && `message ${m}`].filter(Boolean).join('; ');
+  };
+  if (!APP_OPTS.some(k => arg(k) !== undefined)) { log(`apps are told (${PAGE_URL}${NOTICE_FILE}): ${say(old.app)}`); return; }
+  const after = appPartAfter(old.app, Object.fromEntries(APP_OPTS.map(k => [k, arg(k)])));
+  if (after.error) stop(`app: ${after.error}`);
+  const body = { ...old, v: old.v ?? 1 };
+  if (Object.keys(after.app).length) body.app = after.app; else delete body.app;
+  await put(PRE + NOTICE_FILE, Buffer.from(JSON.stringify(body)), NOTICE_FILE);
+  log(`apps are told (${PAGE_URL}${NOTICE_FILE}): ${say(after.app)}; open apps see it within about 3 minutes`);
+}
+
 // The maintenance notice (src/notice.js): set, cleared or shown.
 async function noticeRun() {
   const when = t => `${swedishDay(t)} ${hhmm(t)}`;
@@ -354,8 +408,9 @@ async function noticeRun() {
     if (!Number.isFinite(j?.from)) return 'none';
     return `${when(j.from)} – ${when(j.until)} Swedish time, shown from ${when(j.from - NOTICE_AHEAD_MS)}${j.as ? `, shown as "${j.as}" whatever the data does` : ''}`;
   };
-  if (arg('at') === undefined) { log(`notice at ${PAGE_URL}${NOTICE_FILE}: ${say(await withTries(() => page.get(PRE + NOTICE_FILE)))}`); return; }
-  const body = noticeJson(WINDOW, Date.now(), arg('as') ?? null);
+  const raw = await withTries(() => page.get(PRE + NOTICE_FILE));
+  if (arg('at') === undefined) { log(`notice at ${PAGE_URL}${NOTICE_FILE}: ${say(raw)}`); return; }
+  const body = noticeJson(WINDOW, Date.now(), arg('as') ?? null, parsed(raw)?.app ?? null);   // (the app part kept)
   await put(PRE + NOTICE_FILE, Buffer.from(body), NOTICE_FILE);
   log(`notice at ${PAGE_URL}${NOTICE_FILE}: ${say(body)}; open pages see it within about 3 minutes`);
 }
@@ -398,6 +453,7 @@ try {
   else if (what === 'builds') builds();
   else if (what === 'list') { await ours(); await list(); }
   else if (what === 'notice') { await ours(); await noticeRun(); }
+  else if (what === 'app') { await ours(); await appRun(); }
   else if (what === 'pause' || what === 'resume') {
     await ours();
     if (what === 'pause') await put(PAUSED_PAGE, Buffer.from(PAUSED_HTML));

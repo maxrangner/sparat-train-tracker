@@ -8,7 +8,8 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import { noticeOf, noticeState, parseWindow, dayFrom, NOTICE_AHEAD_MS, NOTICE_LATE_MS, NOTICE_FILE } from '../src/notice.js';
-import { cacheControlFor, contentTypeFor, OURS, PAGE_FILES, pageNameOk, noticeJson, NOTICE_CACHE } from './deploy.mjs';
+import { cacheControlFor, contentTypeFor, OURS, PAGE_FILES, pageNameOk, noticeJson, NOTICE_CACHE, appPartAfter } from './deploy.mjs';
+import { appNotesOf, appNotesState, versionLess, msgIn, msgKey, unreachable } from '../src/app-notes.js';
 import { hhmm, swedishDay } from '../src/clock.js';
 
 const ROOT = fileURLToPath(new URL('..', import.meta.url));
@@ -88,6 +89,44 @@ const went = stops.filter(([a]) => { const r = run(...a); return r.status !== 2 
 ok(!went.length, `wrong options stop the run before the settings are read (${stops.length}: --as on the site, an unknown look, --as alone, --at elsewhere, a wrong time, one over)`, `went on: ${went.join(', ')}`);
 const right = run('notice', '--env', NOFILE, '--sub', 'dev', '--at', 'tomorrow 22:00-23:00', '--as', 'down');
 ok(right.status === 2 && /can't read the settings file/.test(right.stdout), 'right options get as far as the settings file (none here)', right.stdout.trim().slice(-200));
+
+// --- What the site tells installed apps (src/app-notes.js, deploy.mjs app; format-lock prep 2026-12-16) ---
+{
+  ok(versionLess('0.15.0', '0.16.0') && versionLess('0.9.9', '0.10.0') && versionLess('0.15.9', '1.0.0') && !versionLess('0.16.0', '0.16.0')
+    && !versionLess('1.0.0', '0.99.99') && !versionLess('x', '1.0.0') && !versionLess('0.15.0', null), 'versions compare as numbers (0.9.9 < 0.10.0), a non-version never older');
+  const a = appNotesOf({ v: 1, app: { min: '0.16.0', newest: '0.18.0', link: 'https://example.org/get', msg: { sv: 'Hej', en: 'Hi' }, later: 5 } });
+  ok(a?.min === '0.16.0' && a.newest === '0.18.0' && a.link === 'https://example.org/get' && msgIn(a.msg, 'sv') === 'Hej' && msgIn(a.msg, 'en') === 'Hi',
+    'the app part read, an unknown field ignored');
+  const bad = appNotesOf({ app: { min: '16', newest: 3, link: 'http://plain.example', msg: 'x'.repeat(101) } });
+  ok(bad && !bad.min && !bad.newest && !bad.link && !bad.msg, 'fields of the wrong shape are as if missing (a version "16", http, a 101-letter message)');
+  ok(appNotesOf({ v: 1 }) === null && appNotesOf({ app: [] }) === null && appNotesOf(null) === null, 'no app part: nothing');
+  ok(msgIn({ en: 'Only English' }, 'sv') === 'Only English' && msgIn('Same', 'en') === 'Same', 'a message in one language shows in the other too');
+  const s = (v, closed) => appNotesState(a, v, closed);
+  ok(s('0.15.0').mustUpdate && !s('0.15.0').newer, 'older than min: must update (no "newer" note beside it)');
+  ok(!s('0.16.0').mustUpdate && s('0.16.0').newer === '0.18.0' && s('0.17.5').newer === '0.18.0', 'min or later but older than newest: the "newer" note');
+  ok(s('0.18.0').newer === null && s('0.19.0').newer === null, 'the newest or later: no note');
+  ok(s('0.16.0', { newest: '0.18.0' }).newer === null && s('0.16.0', { newest: '0.17.0' }).newer === '0.18.0', 'closed for that version: gone; a newer one later: shown again');
+  ok(s('0.18.0').msg && s('0.18.0', { msg: msgKey(a.msg) }).msg === null && s('0.18.0', { msg: 'an older text' }).msg, 'the message shown until closed; a new text shown again');
+  ok(!appNotesState(null, '0.15.0').mustUpdate && !appNotesState(a, '?').mustUpdate, 'no app part, or a build without a version: nothing');
+  const base = { online: true, readSinceStart: false, startedAt: 0, t: 2 * M };
+  ok(unreachable({ ...base, reachedAt: -2 * H }) && unreachable({ ...base, reachedAt: null }), 'online, nothing read for a minute, last reached over an hour ago (or never): "Can\'t reach Spårat"');
+  ok(!unreachable({ ...base, reachedAt: 0 }) && !unreachable({ ...base, reachedAt: -2 * H, online: false }) && !unreachable({ ...base, reachedAt: -2 * H, readSinceStart: true })
+    && !unreachable({ ...base, reachedAt: -2 * H, t: 30000 }), '... not when reached within the hour, offline, read since starting, or trying under a minute');
+  // the command: the app part changed, the maintenance kept; notice keeps the app part
+  const old = { min: '0.16.0', msg: { sv: 'Hej' } };
+  const after = appPartAfter(old, { newest: '0.18.0', 'msg-en': 'Hi', min: 'off' }).app;
+  ok(after && !('min' in after) && after.newest === '0.18.0' && after.msg.sv === 'Hej' && after.msg.en === 'Hi', 'deploy.mjs app: a field set, one taken away (off), the rest kept');
+  ok(appPartAfter({}, { min: '16' }).error && appPartAfter({}, { link: 'http://x' }).error && appPartAfter({ min: '0.17.0' }, { newest: '0.16.0' }).error,
+    '... a wrong version, a plain http link, newest older than min: refused');
+  const kept = JSON.parse(noticeJson({ from, until }, 5, null, { min: '0.16.0' })), none2 = JSON.parse(noticeJson(null, 5, null, { min: '0.16.0' }));
+  ok(kept.app?.min === '0.16.0' && kept.from === from && none2.app?.min === '0.16.0' && !('from' in none2) && !('app' in JSON.parse(noticeJson(null, 5))),
+    'notice --at and --at off keep the app part');
+  ok(noticeOf(kept)?.from === from && noticeOf(none2) === null, 'the app part doesn\'t disturb the maintenance reading');
+  const wrong = run('app', '--env', NOFILE, '--min', '16');
+  ok(wrong.status === 2 && /not a version/.test(wrong.stdout), 'deploy.mjs app --min 16: stopped before the settings are read');
+  const elsewhere = run('notice', '--env', NOFILE, '--min', '0.16.0');
+  ok(elsewhere.status === 2 && /go only with app/.test(elsewhere.stdout), 'deploy.mjs notice --min: stopped (app\'s options only with app)');
+}
 
 console.log(failed ? `\n${failed} failed` : '\nall hold');
 process.exit(failed ? 1 : 0);
