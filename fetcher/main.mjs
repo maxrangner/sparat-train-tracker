@@ -248,17 +248,17 @@ every('planned-add file', tuning.addsS * 1000, 100000, () => {
 
 if (KEY) every('disruptions', 5 * MIN, 2000, async () => {
   const t = Date.now();
-  shelf.put('disruptions', t, { v: 1, t, kind: 'disruptions', disruptions: await fetchDisruptions(t) });
+  shelf.put('disruptions', t, { v: FORMAT, t, kind: 'disruptions', disruptions: await fetchDisruptions(t) });
 });
 if (KEY) every('stats', 5 * MIN, 4000, async () => {
   const t = Date.now(), day = swedishDay(t);
   const c = await fetchCancelledToday(day);
   // cancelledBy (added 2026-11-21): [[company, trains], ...] (a list, so the format's fields stay the same whatever the companies)
-  shelf.put('stats', t, { v: 1, t, kind: 'stats', day, cancelled: c.count, cancelledBy: Object.entries(c.byBrand) });
+  shelf.put('stats', t, { v: FORMAT, t, kind: 'stats', day, cancelled: c.count, cancelledBy: Object.entries(c.byBrand) });
 });
 if (KEY) every('stations', 24 * 60 * MIN, 1000, async () => {
   const t = Date.now();
-  shelf.put('stations', t, { v: 1, t, kind: 'stations', stations: [...(await fetchStations()).values()] });
+  shelf.put('stations', t, { v: FORMAT, t, kind: 'stations', stations: [...(await fetchStations()).values()] });
 });
 
 // Today's arrivals (the stats page's graph): the whole day once, then only what changed every 5 minutes (as

@@ -10,6 +10,11 @@
 // them, and Max is told first. tools/format-check.mjs holds the formats as released (tools/file-formats.json).
 import { lateClass } from './lateness.js';
 
+// Every file the page and apps read carries v: FORMAT (all kinds since 2026-12-16), and a reader meeting a higher one
+// reads nothing from it and asks to be updated (src/files-source.js newer). So FORMAT + 1 is never written into the
+// old names: the new set gets its own names (a folder of its own, e.g. v2/live-…), the old set made beside it. A new
+// kind of vehicle (SL's metro, docs/local-rail.md) is a new kind of file, never new rows in `trains`: a released app
+// would draw it as a train.
 export const FORMAT = 1;
 const r5 = x => Math.round(x * 1e5) / 1e5;
 
