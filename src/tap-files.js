@@ -55,9 +55,17 @@ export function encodeRow(a, w, b) {
     secs(a.AdvertisedTimeAtLocation, b), secs(a.EstimatedTimeAtLocation, b), secs(a.TimeAtLocation, b), a.TrackAtLocation ?? '',
     ...LISTS.map(k => w.id(listWord(a[k])))];
 }
-// A short row -> Trafikverket's row (only what it had), with times as ISO strings.
+// A short row -> Trafikverket's row (only what it had), with times as ISO strings; null for a row a reader can't use
+// (not a list, an activity other than A or D, a broken time or word): that row is left out and the rest of the file
+// read (format-lock prep, 2026-12-16: until then one bad row failed the whole board or card, and an unknown activity
+// was read as an arrival, while the planned routes read one as a departure). FOREVER: released apps skip such rows,
+// so a new activity needs its own position at the row's end, never a new letter here.
 export function decodeRow(r, d, b) {
-  const time = s => (s === null ? undefined : new Date((b + s) * 1000).toISOString());
+  try { return readRow(r, d, b); } catch { return null; }
+}
+function readRow(r, d, b) {
+  if (!Array.isArray(r) || (r[4] !== 'D' && r[4] !== 'A')) return null;
+  const time = s => (s === null || s === undefined ? undefined : new Date((b + s) * 1000).toISOString());
   const a = { LocationSignature: r[3], ActivityType: r[4] === 'D' ? 'Avgang' : 'Ankomst',
     Advertised: Boolean(r[5] & 1), Canceled: Boolean(r[5] & 2), Deleted: Boolean(r[5] & 4) };
   if (r[0]) a.OperationalTrainNumber = r[0];
@@ -74,16 +82,19 @@ export function encodeRows(rows, extra = {}) {
   const b = Math.floor(Math.min(...rows.map(a => Date.parse(a.AdvertisedTimeAtLocation)).filter(Number.isFinite), Date.now()) / 1000);
   return { ...extra, b, r: rows.map(a => encodeRow(a, w, b)), d: w.list };
 }
-export const decodeRows = f => (f?.r ?? []).map(r => decodeRow(r, f.d, f.b));
+export const decodeRows = f => (Array.isArray(f?.r) ? f.r : []).map(r => decodeRow(r, f.d ?? [], f.b)).filter(Boolean);
+// A row's key across files (withChanges, src/files-source.js overlay); null for a row decodeRow leaves out.
+export const rowAcross = (r, f) => (Array.isArray(r) ? `${r[0]}|${(f.d ?? [])[r[2]] ?? ''}|${r[3]}|${r[4]}|${r[6] === null ? '' : f.b + r[6]}` : null);
 
 // The rows of a group file with the newest changes put over them (both decoded): a row in `changes` replaces the
 // same row (rowKey) in `rows`; new ones are added. Changes are always the row's newest state.
 // The two files have their own word lists and bases, so rows are matched on the day's text and the absolute time.
 export function withChanges(group, changes, keep = () => true) {
   const out = new Map();
-  for (const f of [group, changes]) for (const r of f?.r ?? []) {
-    if (!keep(r, f)) continue;
-    out.set(`${r[0]}|${f.d[r[2]] ?? ''}|${r[3]}|${r[4]}|${r[6] === null ? '' : f.b + r[6]}`, decodeRow(r, f.d, f.b));
+  for (const f of [group, changes]) for (const r of Array.isArray(f?.r) ? f.r : []) {
+    if (!Array.isArray(r) || !keep(r, f)) continue;
+    const a = decodeRow(r, f.d ?? [], f.b);
+    if (a) out.set(rowAcross(r, f), a);
   }
   return [...out.values()];
 }

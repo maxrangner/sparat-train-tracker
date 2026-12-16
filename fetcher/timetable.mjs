@@ -267,7 +267,7 @@ export function createTimetable({ log, onChange = () => {}, onLoaded = () => {},
   const out = (list, extra) => {   // rows from memory (base 0, the memory's words) -> a file body
     const fw = words();
     const b = list.reduce((m, x) => (x.r[6] !== null && x.r[6] < m ? x.r[6] : m), Math.floor(Date.now() / 1000));   // seconds
-    const r = list.map(x => { const a = decodeRow(x.r, w.list, 0); return encodeRow(a, fw, b); });
+    const r = list.flatMap((x) => { const a = decodeRow(x.r, w.list, 0); return a ? [encodeRow(a, fw, b)] : []; });
     return { ...extra, b, d: fw.list, r };
   };
   const all = () => [...rows.values()];
