@@ -185,6 +185,41 @@ const handlers = (extra = {}) => ({ onRecords() {}, onStatus() {}, onPassings() 
   });
   ok(firstAt !== null && firstAt <= 35000, `a page opened 8 s before the first file: it read one after ${firstAt === null ? 'never' : `${Math.round(firstAt / 1000)} s`} (at most 35: the looks 10 then 20 s apart, ±15 %; before the fix 150)`);
 }
+// 13. room to change things later without a new app (format-lock prep, 2026-12-16): the live file's `groups` (a board
+// asks its station's group out of that many), its `every` (the page reads at that pace), and Cloudflare's 429 (the page
+// stops asking for a while, not every 5 s).
+{
+  let asked = null;
+  setTapAsker(filesTapAsker(async (kind) => { asked = kind; return null; }, () => Date.now(), () => 64));
+  await fetchBoard('Mc', 'Avgang', Date.now(), 4).catch(() => {});
+  ok(asked === `board-${groupOf('Mc', 64)}` && groupOf('Mc', 64) !== groupOf('Mc'), `64 groups: the board asks ${asked} (32 groups: board-${groupOf('Mc')})`);
+  let reads = 0, liveAsks = 0;
+  await fast(async (sleep) => {
+    const a = site({ fill: () => ({ every: 15000 }) });
+    const stop = startFilesSource('http://site/', handlers({ onFile: () => reads++ }));
+    await sleep(5 * 60000);
+    liveAsks = a.filter(x => x.name.startsWith('live-')).length;
+    stop();
+  });
+  ok(reads >= 17 && liveAsks <= 24, `every 15 s: in 5 minutes ${reads} files read with ${liveAsks} live requests (every 5 s: 60)`);
+  let tooMany = 0, wrongEvery = 0;
+  await fast(async (sleep) => {
+    const a = site({ fill: () => ({ every: 60000 }) });
+    const stop = startFilesSource('http://site/', handlers());
+    await sleep(60000);
+    wrongEvery = a.filter(x => x.name.startsWith('live-')).length;
+    stop();
+  });
+  await fast(async (sleep) => {
+    const headers = { get: () => null };
+    globalThis.fetch = (url) => { tooMany++; return Promise.resolve({ ok: false, status: 429, headers, json: async () => null }); };
+    const stop = startFilesSource('http://site/', handlers());
+    await sleep(3 * 60000);
+    stop();
+  });
+  ok(wrongEvery >= 10, `every 60 s (more than a reader can take: passings would be lost): ignored, read every 5 s (${wrongEvery} asks in a minute)`);
+  ok(tooMany <= 8, `answered 429 for 3 minutes: ${tooMany} requests (the wait doubles from 30 s)`);
+}
 // 3f. a right clock asks no name that can't be there yet (the review of the move: once a minute, a billed 404): in 15
 // minutes, the live requests against the files read; and the data's address blocked (an ad blocker): said so.
 {

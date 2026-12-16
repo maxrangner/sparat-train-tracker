@@ -92,7 +92,7 @@ export function createStatus({ feeds, trains, stations, stats, panel, frame, mod
       : outdated ? ['bad', t('needsUpdate'), t('connOutdatedText')]
       : paused ? ['bad', t('livePausedSince', clock(state.pausedSince)), t('connPausedText')]
       : noData ? ['bad', t('connNoData', clock(feeds.lastDataAt)), t('connNoDataText')]
-      : blocked ? ['bad', t('connBlocked'), t('connBlockedText')]
+      : blocked ? ['bad', t('connBlocked'), inApp ? t('connBlockedApp') : t('connBlockedText')]   // (no ad blockers in the app)
       : error ? ['bad', t('connProblem'), error]
       : m === 'starting' ? ['slow', modeText(m), t('connStartText')]
       : m !== 'stream' ? ['slow', modeText(m), t('connSlowText')]

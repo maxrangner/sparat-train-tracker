@@ -23,12 +23,17 @@ export const GROUPS = 32;   // cards by number, boards by station: 32 files each
 // that dropped off its board.
 export const BOARD_BACK_MS = 4 * 3600 * 1000;
 
-// The group of a number or a station (the same on both sides).
-export function groupOf(s) {
+// The group of a number or a station (the same on both sides). n: how many groups; the live file says (its `groups`,
+// since 2026-12-16), so the fetcher may make more later and released apps follow; GROUPS when it doesn't say.
+// FOREVER: this sum (31, unsigned 32 bits, two digits at least) is in every released app; tools/file-formats.json
+// holds three of its answers.
+export function groupOf(s, n = GROUPS) {
   let h = 0;
   for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  return String(h % GROUPS).padStart(2, '0');
+  return String(h % n).padStart(2, '0');
 }
+// The live file's `groups`, if it is one a reader can use.
+export const groupsIn = file => (Number.isInteger(file?.groups) && file.groups >= 1 && file.groups <= 1000 ? file.groups : null);
 // A row's identity: the same train and day, place, activity and planned time (within one word list and base; the
 // fetcher's memory uses one of each).
 export const rowKey = r => `${r[0]}|${r[2]}|${r[3]}|${r[4]}|${r[6]}`;

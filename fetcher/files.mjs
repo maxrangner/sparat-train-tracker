@@ -94,6 +94,7 @@ export function buildLive(state, t, names) {
     trains: state.trains(t).map(r => trainRow(r, t)),
     passings: state.passings(t, t - LIVE_PASSINGS_MS).map(passingRow),
     files: names,
+    groups: GROUPS,   // (how many tap groups of each kind: src/tap-files.js groupOf; since 2026-12-16)
   };
 }
 
