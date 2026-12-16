@@ -35,7 +35,7 @@ export async function readNewest(dataUrl, now = Date.now()) {
   // them (TODO 62, 2026-11-22: nothing checked it).
   const clockOf = (res) => { const d = Date.parse(res.headers.get('date') ?? ''); if (clockOff === null && Number.isFinite(d)) clockOff = Math.round((Date.now() - (d + 500)) / 1000); };
   const letGo = res => { try { res.body?.cancel().catch(() => {}); } catch { /* nothing to let go */ } };
-  for (let back = 1; back <= 4; back++) {
+  for (let back = 1; back <= 6; back++) {   // (30 s back: the fetcher may write one every 20 s, fetcher/tuning.mjs TUNE_LIVE_S)
     const slot = Math.floor(now / LIVE_MS) - back;
     try {
       const res = await fetch(`${dataUrl}live-${slot}.json`, { signal: AbortSignal.timeout(10000), headers: { 'Accept-Encoding': 'gzip' }, redirect: 'error' });
