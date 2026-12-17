@@ -10,7 +10,7 @@
 //   msg     a short text to every app: one text, or { sv, en }; closable, once per text
 // Only the app shows these (the website is always the newest). A field of the wrong shape is as if missing; unknown
 // fields are ignored. FOREVER: released apps read these names (docs/data.md, "What an installed app depends on").
-// Plain JavaScript with no page parts (tools/deploy.mjs and tools/app-notes-check.mjs use it).
+// Plain JavaScript with no page parts (tools/deploy.mjs and tools/notice-check.mjs use it).
 // Also: an app that hasn't reached its site for over an hour while the phone is online says so, with the same button
 // (unreachable below): the case where the site moved and nothing can be told.
 
@@ -51,7 +51,10 @@ export function appNotesState(notes, version, closed = {}) {
 }
 
 // Not reached for long (see the top): the phone online, nothing read since this app started, at least a minute of
-// trying, and the last time it did reach the site over an hour ago (or never).
+// trying, and the last time it did reach the site over an hour ago (or never). The hour counts time the app was closed
+// too (kept: a released app whose site has gone must say so within a minute of being opened, nobody keeps it open an
+// hour), so the cause may as well be the network (a hotel's Wi-Fi): the words say both (i18n appUnreachedText; the
+// code review of 2026-12-17, finding 4).
 export const UNREACHED_MS = 3600e3, TRYING_MS = 60e3;
 export function unreachable({ online, readSinceStart, startedAt, reachedAt, t }) {
   if (!online || readSinceStart || t - startedAt < TRYING_MS) return false;

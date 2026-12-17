@@ -981,6 +981,7 @@
   "historyMs": 900000,
   "historyName": "history-1997136.json",
   "groups": 32,
+  "groupsMax": 100,
   "groupOf": {
    "91": "24",
    "1154": "31",

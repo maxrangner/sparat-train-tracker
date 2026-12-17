@@ -143,7 +143,7 @@ const status = () => ({ now: Date.now(), up: Math.round(process.uptime()), pid: 
   load: { ...load, streamBytes: NodeEventSource.bytes }, files: shelf.names(), late: lateKinds(shelf.names(), Date.now(), { since: startedAt, expect: makes() }), sizes: sizes(), upload: uploader?.stats() ?? null,
   memoryMB: Math.round(process.memoryUsage().rss / 1e6), cpu: process.cpuUsage(), taps: timetable?.stats() ?? null, viewers: viewers?.status() ?? (viewersSetting ? { at: null, error: viewersSetting, days: [], hours: [] } : null),
   history: dayHistory.status(Date.now()),
-  tuning: { tapRoundS: tuning.tapRoundS, addsS: tuning.addsS, writeCap: tuning.writeCap, set: tuning.set, refused: tuning.refused } });   // (the last day's quarters without a history file: the monitor's daily mail)
+  tuning: { liveS: tuning.liveS, tapRoundS: tuning.tapRoundS, addsS: tuning.addsS, writeCap: tuning.writeCap, set: tuning.set, refused: tuning.refused } });   // (the last day's quarters without a history file: the monitor's daily mail)
 const server = servePort ? serve(shelf, servePort, status) : null;
 if (server) log(`files on http://localhost:${servePort}/ (status: /status)`);
 // --status 8091: only the status, only on this computer (127.0.0.1), for the monitor (monitor/main.mjs).

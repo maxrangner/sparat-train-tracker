@@ -35,6 +35,7 @@ export const swedishDay = (t) => {
 // Swedish midnight of moment t (ms). Swedish time is UTC+1 or +2, and the clock never changes at midnight.
 export function swedishMidnight(t) {
   const utc = Date.parse(`${swedishDay(t)}T00:00:00Z`);
+  if (!Number.isFinite(utc)) return NaN;   // (a bad time: NaN as before formatToParts, never a thrown error; the code review of 2026-12-17, finding 8)
   return utc - swedishParts(utc).hour * 3600000;   // (Swedish time is 1 or 2 h ahead at UTC midnight)
 }
 // Swedish midnight starting a day 'YYYY-MM-DD'.

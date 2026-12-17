@@ -21,7 +21,7 @@
 // Exit code 0: compatible; 1: not; 2: no files found.
 import { readFileSync, writeFileSync, existsSync } from 'node:fs';
 import { LIVE_MS, HISTORY_MS, FORMAT, liveName, historyName, historySlot } from '../src/live-file.js';
-import { GROUPS, groupOf } from '../src/tap-files.js';
+import { GROUPS, GROUPS_MAX, groupOf } from '../src/tap-files.js';
 import { keepOf } from '../fetcher/files.mjs';
 import { KINDS as UPLOADED } from '../fetcher/upload.mjs';
 import { sharedNumber } from '../src/share.js';
@@ -38,6 +38,7 @@ function contractNow() {
     liveMs: LIVE_MS, liveName: liveName(T),                   // the live file's name from the clock (src/files-source.js)
     historyMs: HISTORY_MS, historyName: historyName(historySlot(T)),   // the day's files' names (Rewind)
     groups: GROUPS, groupOf: Object.fromEntries(['Cst', '91', 'Mc', '1154', 'G'].map(s => [s, groupOf(s)])),   // tap groups when the live file doesn't say
+    groupsMax: GROUPS_MAX,                                    // the most a live file may say (two-digit names, Cloudflare's)
     keepMs: { live: keepOf('live'), history: keepOf('history') },   // a stopped fetcher's last files found (findLast)
     dataKinds: [...UPLOADED].sort(),                          // the names Cloudflare lets through (tools/cloudflare.mjs DATA_PREFIXES)
     nameMax: Number(/len\(\$\{PATH\}\) le (\d+)/.exec(cf)?.[1] ?? 0),   // ... and their longest
@@ -48,7 +49,7 @@ function contractNow() {
 function contractBreaks(was, now) {
   if (!was) return [];
   const out = [], eq = (k) => { if (JSON.stringify(was[k]) !== JSON.stringify(now[k])) out.push(`${k} was ${JSON.stringify(was[k])}, now ${JSON.stringify(now[k])}`); };
-  for (const k of ['format', 'liveMs', 'liveName', 'historyMs', 'historyName', 'groups', 'groupOf', 'countBytes', 'trainLink']) if (k in was) eq(k);
+  for (const k of ['format', 'liveMs', 'liveName', 'historyMs', 'historyName', 'groups', 'groupsMax', 'groupOf', 'countBytes', 'trainLink']) if (k in was) eq(k);
   for (const [k, ms] of Object.entries(was.keepMs ?? {})) if (!(now.keepMs[k] >= ms)) out.push(`keepMs.${k} was ${ms}, now ${now.keepMs[k]} (shorter: a stopped fetcher's last files not found)`);
   for (const k of was.dataKinds ?? []) if (!now.dataKinds.includes(k)) out.push(`dataKinds: ${k} no longer let through by Cloudflare`);
   if (was.nameMax && !(now.nameMax >= was.nameMax)) out.push(`nameMax was ${was.nameMax}, now ${now.nameMax}`);
@@ -212,7 +213,7 @@ if (WRITE) {
   list.enforced ??= false;
   list.fileKeys = [...new Set([...keysWere, ...Object.keys(named)])].sort();
   list.contract = contractNow();
-  list.about = 'The files\' formats as released (tools/format-check.mjs): a path may be added, never removed or given another type. Written with --write; never edited by hand to drop a path. optional: paths that may be missing (a list's later places; only ever added, by --write or by hand with the reason in git). contract: what every app works out without a file (names from the clock, groups, keep times, Cloudflare's names), compared with the code. fileKeys: every name the live file's files has given.';
+  list.about = `The files' formats as released (tools/format-check.mjs): a path may be added, never removed or given another type. Written with --write; never edited by hand to drop a path. optional: paths that may be missing (a list's later places; only ever added, by --write or by hand with the reason in git). contract: what every app works out without a file (names from the clock, groups, keep times, Cloudflare's names), compared with the code. fileKeys: every name the live file's files has given.`;
   writeFileSync(LIST, JSON.stringify(list, null, 1) + '\n');
 }
 if (notes.length) console.log(`note ${notes.slice(0, 6).join('; ')}${notes.length > 6 ? ` (+${notes.length - 6})` : ''}`);

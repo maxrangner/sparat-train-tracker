@@ -4,7 +4,7 @@
 //
 // createFeeds({ mode: { replay, fromFiles, filesBase }, trains, routes, lateness, stats, speedLog, stations, panel,
 //   netReady, now, onBatch, wake }) -> { state (each feed's mode and problem), error(), lastDataAt, lastFileAt,
-//   noData(t), placed(t), reportOf(id), fileOf(kind), askCancelled(), arrivals(midnight, since), history, nextAt(),
+//   noData(t), placed(t), reportOf(id), fileOf(kind), askCancelled(), arrivals(midnight, since), history, nextAt(), every(),
 //   tick(t) }
 import { startTrainSource } from '../trains-source.js';
 import { startFilesSource, filesTapAsker } from '../files-source.js';
@@ -196,6 +196,7 @@ export function createFeeds({ mode: { replay, fromFiles, filesBase }, trains, ro
     arrivals: arrivalsReader(fileOf, now),   // (today's arrivals from the files: src/live/arrivals.js)
     get history() { return positionsFeed?.history ? (a, b) => positionsFeed.history(a, b) : null; },
     nextAt: () => positionsFeed?.nextAt?.() ?? null,
+    every: () => positionsFeed?.every?.() ?? 5000,   // (ms between the live file's reads: src/files-source.js everyIn)
     // Each second: no data for a minute, every train brakes; trains gone are let go of.
     tick(t) {
       if (noData(t) && !trains.halted) trains.setHalted(true);

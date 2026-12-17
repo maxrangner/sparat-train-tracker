@@ -32,8 +32,12 @@ export function groupOf(s, n = GROUPS) {
   for (const c of String(s)) h = (h * 31 + c.charCodeAt(0)) >>> 0;
   return String(h % n).padStart(2, '0');
 }
-// The live file's `groups`, if it is one a reader can use.
-export const groupsIn = file => (Number.isInteger(file?.groups) && file.groups >= 1 && file.groups <= 1000 ? file.groups : null);
+// The live file's `groups`, if it is one a reader can use: at most 100, the names' two digits (board-00 to board-99),
+// which Cloudflare's allowed names hold (tools/cloudflare.mjs, the contract's dataKinds in tools/file-formats.json);
+// more would need wider names there first and is read as not said (until 2026-12-17 up to 1000, board-123: refused
+// by Cloudflare in every released app; the code review of 2026-12-17, finding 7). FOREVER.
+export const GROUPS_MAX = 100;
+export const groupsIn = file => (Number.isInteger(file?.groups) && file.groups >= 1 && file.groups <= GROUPS_MAX ? file.groups : null);
 // A row's identity: the same train and day, place, activity and planned time (within one word list and base; the
 // fetcher's memory uses one of each).
 export const rowKey = r => `${r[0]}|${r[2]}|${r[3]}|${r[4]}|${r[6]}`;

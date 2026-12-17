@@ -19,7 +19,7 @@ import { startFilesSource, filesTapAsker, DATA_BLOCKED } from '../src/files-sour
 import { setTapAsker, fetchBoard, fetchStationDay } from '../src/trafikverket.js';
 import { esc } from '../src/html.js';
 import { FORMAT, LIVE_MS, HISTORY_MS } from '../src/live-file.js';
-import { encodeRows, groupOf } from '../src/tap-files.js';
+import { encodeRows, groupOf, groupsIn } from '../src/tap-files.js';
 import { swedishDay } from '../src/clock.js';
 import { createTimetable } from '../fetcher/timetable.mjs';
 import { createTapRound } from '../fetcher/tap-round.mjs';
@@ -219,6 +219,79 @@ const handlers = (extra = {}) => ({ onRecords() {}, onStatus() {}, onPassings() 
   });
   ok(wrongEvery >= 10, `every 60 s (more than a reader can take: passings would be lost): ignored, read every 5 s (${wrongEvery} asks in a minute)`);
   ok(tooMany <= 8, `answered 429 for 3 minutes: ${tooMany} requests (the wait doubles from 30 s)`);
+  ok(groupsIn({ groups: 100 }) === 100 && groupsIn({ groups: 128 }) === null,
+    `groups: 100 taken, 128 not (board-105 would be refused by Cloudflare's two-digit names; the code review of 2026-12-17, finding 7)`);
+}
+// 13b. a slower pace (`every` 20 s): the site makes only every 4th name (from the whole minute, fetcher/main.mjs
+// liveTick). The code review of 2026-12-17: a read that missed its file (a slow upload, a phone clock 2.5 s ahead)
+// asked the names one and two slots back, never made, and waited a whole period more (40 s: "paused"; finding 1); a
+// stopped fetcher's last file was searched 11 names apart and not found (finding 2); Connection said "every 5 s"
+// (finding 6).
+{
+  const on4 = made => Math.floor(made / LIVE_MS) % 4 === 0;
+  let reads = 0, paused = 0, every = null;
+  await fast(async (sleep) => {
+    site({ liveOk: on4, ahead: -2500, fill: () => ({ every: 20000 }) });
+    const stop = startFilesSource('http://site/', handlers({ onFile: () => reads++, onStatus: (st) => { if (st.mode === 'paused') paused++; } }));
+    await sleep(5 * 60000);
+    every = stop.every?.() ?? null;
+    stop();
+  });
+  ok(reads >= 14 && paused === 0 && every === 20000,
+    `every 20 s, the phone 2.5 s ahead: ${reads} files in 5 minutes (want 14 or more), "paused" ${paused} times, the pace said ${every} ms`);
+  let took = null, want = 0;
+  await fast(async (sleep) => {
+    // (the fetcher's last file on a name that is not a whole minute's: the whole minute's is 8 names, 40 s, before it)
+    const stopAt = Date.now() - 3 * 3600000;
+    let last = Math.floor(stopAt / LIVE_MS); last -= ((last % 12) + 12) % 12; last += 8;
+    const hs = Math.floor(last * LIVE_MS / HISTORY_MS) - 1;
+    want = last * LIVE_MS + 50;
+    globalThis.fetch = (url) => {
+      const name = String(url).split('/').pop();
+      const answer = val => Promise.resolve({ ok: val !== null, status: val === null ? 404 : 200, headers: { get: () => null }, json: async () => val });
+      let m = /^live-(\d+)\.json$/.exec(name);
+      if (m) {
+        const n = Number(m[1]);
+        return answer(n > last || n < last - 11 || n % 4 ? null : { v: FORMAT, t: n * LIVE_MS + 50, kind: 'live', every: 20000, trains: [], passings: [], files: {},
+          feeds: { positions: 'stream', passings: 'stream', lastRecordAt: n * LIVE_MS } });
+      }
+      m = /^history-(\d+)\.json$/.exec(name);
+      if (m) { const n = Number(m[1]); return answer(n <= hs && n > hs - 40 ? { v: FORMAT, t: n * HISTORY_MS, trains: [] } : null); }
+      return answer(null);
+    };
+    const stop = startFilesSource('http://site/', handlers({ onFile: (t, r, frozen) => { took = { t, frozen }; } }));
+    await sleep(3000);
+    stop();
+  });
+  ok(took?.t === want && took.frozen === true,
+    `a stopped fetcher at 20 s, 3 h later: its last live file taken (${took ? (took.t === want ? 'the last' : `not the last (${(want - took.t) / 1000} s before)`) : 'none'})`);
+}
+// 13c. no answer at all after the site had answered (Cloudflare's 429 and blocks carry no CORS headers, so a page sees
+// a network error; the code review of 2026-12-17, finding 3): after three in a row nothing is asked for a while (30 s,
+// doubling to 2 minutes), the other files' reads too (a file not asked for before: no request; until the fix one); back:
+// found within the longest wait. (The live file's looks alone slowed down before too: 15 requests in these 10
+// minutes then, 12 now; not what this case tells apart.)
+{
+  let heldAsks = null, backAt = null, down = false, downAt = 0;
+  await fast(async (sleep) => {
+    const a = site({ files: { messages: 'messages-1.json' } });
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (url, o) => (down ? (a.push({ name: String(url).split('/').pop(), at: Date.now() }), Promise.reject(new TypeError('Failed to fetch'))) : realFetch(url, o));
+    const stop = startFilesSource('http://site/', handlers({ onFile: () => { if (downAt && !down && backAt === null) backAt = Date.now() - downAt; } }));
+    await sleep(30000);
+    down = true;
+    await sleep(16000);   // (three looks at the 5-s pace: three network errors)
+    const before = a.filter(x => x.name === 'messages-1.json').length;
+    await stop.latest('messages');
+    await sleep(100);
+    heldAsks = a.filter(x => x.name === 'messages-1.json').length - before;
+    await sleep(10 * 60000);
+    down = false; downAt = Date.now();
+    await sleep(3 * 60000);
+    stop();
+  });
+  ok(heldAsks === 0, `three network errors in a row after files had come: another file asked for then is not requested (${heldAsks} requests)`);
+  ok(backAt !== null && backAt <= 140000, `back after 10 minutes: a file read after ${backAt === null ? 'never' : `${Math.round(backAt / 1000)} s`} (at most 140: the longest wait, 2 minutes ±15 %)`);
 }
 // 14. bad rows among good ones (format-lock prep, 2026-12-16): each left out, the rest read. A live file with a row
 // that isn't a list, one without a place and a passing with an activity no reader knows; a planned file with such a
@@ -341,14 +414,16 @@ const handlers = (extra = {}) => ({ onRecords() {}, onStatus() {}, onPassings() 
 // the live files (still the old format) go on being read.
 {
   let files = 0, mode = null, stations = 0;
-  site({ other: n => (n === 'stations-1.json' ? { v: FORMAT + 1, stations: [] } : n === 'planned-1.json' ? { v: FORMAT, rows: [], brands: {} } : null) });
+  const a = site({ other: n => (n === 'stations-1.json' ? { v: FORMAT + 1, stations: [] } : n === 'planned-1.json' ? { v: FORMAT, rows: [], brands: {} } : null) });
   await fast(async (sleep) => {
     const stop = startFilesSource('http://site/', handlers({ onFile: () => files++, onStations: () => stations++, onStatus: s => { mode = s.mode; } }));
-    await sleep(16000);
+    await sleep(70000);
     stop();
   });
+  const asks = a.filter(x => x.name === 'stations-1.json').length;
   ok(mode === 'outdated' && files >= 2 && stations === 0,
     `a stations file in format ${FORMAT + 1}: not read, "update" kept (status ${mode}, ${files} live files read, stations taken ${stations})`);
+  ok(asks >= 2, `... and asked again after the wait (${asks} asks in 70 s; until the code review of 2026-12-17, finding 5, kept refused: 1)`);
 }
 // 6. the fetcher's last report time reaches onFile.
 {
