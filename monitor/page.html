@@ -124,7 +124,7 @@ function tiles() {
   // The rhythms (fetcher/tuning.mjs: TUNE_ lines in the fetcher's settings file; 2026-12-07).
   const T = f?.tuning;
   t.push(['Fetcher rhythms', ...(!f?.up ? down : !T ? ['–', 'off', 'not told (a fetcher from before 2026-12-07)'] : [`${T.tapRoundS} s / ${T.addsS} s`, T.refused.length ? 'warn' : 'ok',
-    `tap files every ${T.tapRoundS} s, passings and planned changes every ${T.addsS} s; write cap ${T.writeCap} a day${f.upload?.writesToday != null ? ` (${f.upload.writesToday} written today)` : ''}; ${T.set.length ? `set: ${T.set.join(', ')}` : 'the normal ones'}${T.refused.length ? `; refused (normal used): ${T.refused.join(', ')}` : ''}`])]);
+    `${T.liveS ? `live file every ${T.liveS} s, ` : ''}tap files every ${T.tapRoundS} s, passings and planned changes every ${T.addsS} s; write cap ${T.writeCap} a day${f.upload?.writesToday != null ? ` (${f.upload.writesToday} written today)` : ''}; ${T.set.length ? `set: ${T.set.join(', ')}` : 'the normal ones'}${T.refused.length ? `; refused (normal used): ${T.refused.join(', ')}` : ''}`])]);
   t.push(['Fetcher memory / CPU', ...(f?.up ? [`${r.memMB ?? '–'} MB`, (r.memMB ?? 0) > 400 ? 'warn' : 'ok', `CPU ${r.cpuPct ?? '–'} %`] : down)]);
   t.push(['Mail', D.mail ? `${D.mail.sent} sent` : 'off', !D.mail ? 'off' : D.mail.waiting ? 'warn' : 'ok',
     D.mail ? `to ${esc(D.mailTo)}; ${D.mail.waiting} waiting${D.mail.lastError && D.mail.waiting ? `; last error: ${esc(D.mail.lastError)}` : ''}` : 'no MAIL_ settings']);

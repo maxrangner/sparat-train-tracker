@@ -109,9 +109,9 @@ export function createStatus({ feeds, trains, stations, stats, panel, frame, mod
     // website: the website is marked, the server "not known")
     const chain = replay ? [] : fromFiles ? [trv,
       { icon: 'server', name: t('connServer'), sub: paused ? t('connUnknown') : t('connListening'), st: paused || !online ? 'unknown' : 'ok' },
-      { icon: 'globe', name: t('connWeb'), sub: t('connEvery5'), st: !online ? 'unknown' : paused ? 'bad' : 'ok' }, you] : [trv, you];
+      { icon: 'globe', name: t('connWeb'), sub: t('connEvery', Math.round(feeds.every() / 1000)), st: !online ? 'unknown' : paused ? 'bad' : 'ok' }, you] : [trv, you];
     conn.update({ state: st, title, text, chain, trains: trains.count, fresh, behindS: drawDelay / 1000,
-      nextAt: fromFiles && !replay ? feeds.nextAt() : null, only: working, count: working ? words.count ?? null : null,
+      nextAt: fromFiles && !replay ? feeds.nextAt() : null, periodMs: feeds.every(), only: working, count: working ? words.count ?? null : null,
       // (the app's button to its update: src/app-notes.js)
       action: inApp && link && !working && (outdated || unreached) ? { text: t('appUpdateButton'), url: link } : null });
   }

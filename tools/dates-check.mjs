@@ -42,6 +42,14 @@ const { swedishParts, midnightOf, addDays, swedishDay } = await import('../src/c
 // A Swedish wall time 'YYYY-MM-DDTHH:MM' as a moment (the first, in October's repeated hour).
 const at = wall => [2, 1].map(h => Date.parse(`${wall}:00+0${h}:00`)).find(t => { const p = swedishParts(t); return `${p.day}T${String(p.hour).padStart(2, '0')}:${String(p.minute).padStart(2, '0')}` === wall; });
 
+// A bad time: no time (NaN), never a thrown error (the code review of 2026-12-17, finding 8: swedishDay's formatToParts
+// made midnightOf throw a RangeError where toLocaleString had given NaN).
+{
+  let got;
+  try { got = [midnightOf('2026-02-30x'), (await import('../src/clock.js')).swedishMidnight(NaN)]; } catch (e) { got = e.name; }
+  ok(Array.isArray(got) && got.every(Number.isNaN), `a bad day or time: midnight is NaN, no error (${Array.isArray(got) ? got.join(', ') : got})`);
+}
+
 // Rewind's ribbon and the day graph's words at the clock changes (the review before version 1, Codex's point 20).
 {
   const { ticksFor, hourName, hourRange } = await import('../src/day-ticks.js');

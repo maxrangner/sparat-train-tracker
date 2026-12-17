@@ -43,7 +43,15 @@ const EVERY_MAX_MS = 20000;
 const FEED_WORDS = ['starting', 'stream', 'reconnecting', 'polling', 'stopped', 'paused'];
 export const everyIn = file => (Number.isInteger(file?.every) && file.every >= LIVE_MS && file.every <= EVERY_MAX_MS && file.every % LIVE_MS === 0 ? file.every : null);
 // Told to wait (Cloudflare's 429, too many asks; 403, blocked): no asking at all for this long, doubling to HOLD_MAX_MS.
+// Cloudflare's own answers carry no CORS headers (tools/cloudflare.mjs; the free plan can't add them), so a page mostly
+// sees a block as no answer at all (a network error): NET_ERRS of those in a row after the site had answered hold too,
+// shorter (a train's tunnel looks the same: NET_HOLD_MS doubling to NET_HOLD_MAX_MS). The code review of 2026-12-17,
+// finding 3.
 const HOLD_MS = 30000, HOLD_MAX_MS = 10 * 60000;
+const NET_ERRS = 3, NET_HOLD_MS = 30000, NET_HOLD_MAX_MS = 2 * 60000;
+// A file not there yet at a slower pace (`every` over 5 s: a slow upload, a clock a little ahead): asked again this
+// much later, once a period, not a whole period later (the code review of 2026-12-17, finding 1).
+const AGAIN_MS = 3000;
 // Never a file from this phone's clock yet (a clock far off): the far look, 24 names back and FAR_AHEAD ahead, then
 // the site's clock, at the first look and then every FAR_EVERY_MS (until 2026-12-08 every 4th look); the last file of a
 // stopped fetcher (findLast) as often.
@@ -99,6 +107,9 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
   let groups = GROUPS;          // how many tap groups (the newest live file's `groups`, src/tap-files.js groupOf)
   let every = LIVE_MS;          // ms between reads (the newest live file's `every`, everyIn above)
   let holdUntil = 0, holds = 0; // told to wait (429/403): nothing asked until then; holds in a row (the wait doubles)
+  let holdNet = false;          // the hold is for network errors (a tap, a person waiting, still asks then)
+  let netErrs = 0, answered = false;   // network errors in a row; the site has answered (anything) since the start
+  let again = false, againFor = null;  // ask once more AGAIN_MS later (the slot it was for: once a period)
   let tooNew = null;            // a file in a newer format was seen (why, for the status): the page says "update" from then on
   const off = () => stopped || paused;   // (checked between requests: a page hidden mid-look asks nothing more)
 
@@ -118,8 +129,20 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
     return true;
   };
   // (network: no answer at all, fetch's TypeError; a time limit is a TimeoutError)
-  const ask = name => fetch(base + name, { signal: AbortSignal.timeout(ASK_MS) })
-    .catch((e) => { if (e instanceof TypeError) e.network = true; throw e; });
+  // (every answer and every network error counts here, for the holds: HOLD_MS, NET_ERRS above)
+  const ask = name => fetch(base + name, { signal: AbortSignal.timeout(ASK_MS) }).then((r) => {
+    answered = true; netErrs = 0;
+    if (r.status === 429 || r.status === 403) hold();
+    else { holds = 0; if (holdNet) holdUntil = 0; }
+    return r;
+  }, (e) => {
+    if (e instanceof TypeError) {
+      e.network = true;
+      if (answered && ++netErrs >= NET_ERRS) { netErrs = 0; hold(true); }
+    }
+    throw e;
+  });
+  const held = (now = false) => Date.now() < holdUntil && !(now && holdNet);
   const fail = name => {
     const f = failed.get(name) ?? { tries: 0, at: 0 };
     failed.set(name, { tries: f.tries + 1, at: Date.now() });
@@ -133,14 +156,16 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
     if (store.has(name)) return store.get(name);
     const f = failed.get(name);
     if (!now && f && Date.now() - f.at < Math.min(RETRY_MAX_MS, RETRY_MS * 2 ** (f.tries - 1))) return Promise.resolve(null);
+    if (held(now)) return Promise.resolve(null);   // (told to wait: nothing asked, nothing kept)
     const p = ask(name).then((r) => {
       if (r.status === 404) return null;
-      if (r.status === 429 || r.status === 403) hold();
       if (!r.ok) throw new Error(`${name}: ${r.status}`);
       return r.json();
     }).then((v) => {
       if (v === null) { store.delete(name); fail(name); return null; }
-      if (newer(v)) throw new Error('a newer format');
+      // (let go of and marked failed like every other failure: thrown here, the handler beside this one never saw it,
+      // and the refused file stayed kept, never asked again; the code review of 2026-12-17, finding 5)
+      if (newer(v)) { store.delete(name); fail(name); throw new Error('a newer format'); }
       failed.delete(name);
       return v;
     }, (e) => { store.delete(name); fail(name); throw e; });
@@ -162,22 +187,27 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
     const d = Date.parse(r.headers?.get?.('date') ?? '');   // the site's clock (whole seconds), for a phone clock far off
     if (Number.isFinite(d)) siteClock = { d, at: Date.now() };
     if (r.status === 404) return null;
-    if (r.status === 429 || r.status === 403) hold();
     if (!r.ok) throw new Error(`live file: ${r.status}`);
-    holds = 0;
     return r.json();
   }
   // (Cloudflare's rate limit or a block: every page asking again at once, every 5 s, keeps it going; 2026-12-16)
-  const hold = () => { holdUntil = Date.now() + Math.min(HOLD_MAX_MS, HOLD_MS * 2 ** holds) * (0.85 + 0.3 * Math.random()); holds++; };
+  const hold = (net = false) => {
+    const [first, most] = net ? [NET_HOLD_MS, NET_HOLD_MAX_MS] : [HOLD_MS, HOLD_MAX_MS];
+    holdUntil = Math.max(holdUntil, Date.now() + Math.min(most, first * 2 ** holds) * (0.85 + 0.3 * Math.random()));
+    holds++; holdNet = net;
+  };
 
   // The fetcher's last live file when it has stopped (2026-12-02, the soft launch: a page opened then showed an empty map
   // and "something went wrong"). Nothing deletes a stopped fetcher's files, so its last minute of live files is still
   // on the site; where, the day's history files tell: one per 15 minutes while it ran, kept a day, every slot there
   // back from the newest. The newest of them: 9 names at once spread over the day (LAST_PROBES slots back), then
   // halving between the last missing and the first there. Then the live names from that slot's end to the end of the
-  // next: the last minute of live files lie together (12, 5 s apart), so names 11 apart all at once meet them, and
-  // halving finds the run's newest. At most ~36 names asked (HEAD, a missing name a 404 one.com never keeps; 9 when the
-  // site has nothing at all), one file read. -> the live file, or null (none found: as before).
+  // next: the last minute of live files is kept (fetcher/files.mjs KINDS), and at every pace (`every`: 5, 10, 15, 20 s,
+  // each a whole minute's share) a file is made on each whole minute, so the whole-minute names all at once meet one;
+  // it says the pace, and halving on that pace's names finds the run's newest. (Until 2026-12-17 names 11 apart,
+  // which met the last minute only at 5 s: the code review of 2026-12-17, finding 2.) At most ~36 names asked (HEAD,
+  // a missing name a 404 one.com never keeps; 9 when the site has nothing at all), two files read. -> the live file,
+  // or null (none found: as before).
   async function findLast() {
     const has = name => fetch(base + name, { method: 'HEAD', signal: AbortSignal.timeout(ASK_MS) }).then(r => r.ok, () => false);
     const nowT = Date.now() + skew, done = historySlot(nowT) - 1;
@@ -189,15 +219,22 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
     const hs = done - back;
     const lo = Math.floor(((hs + 1) * HISTORY_MS - 60000) / LIVE_MS);
     const hi = Math.min(Math.floor(nowT / LIVE_MS), Math.floor((hs + 2) * HISTORY_MS / LIVE_MS));
-    const probes = [];
-    for (let s = hi; s >= lo; s -= 11) probes.push(s);
+    const MINUTE = 60000 / LIVE_MS, probes = [];
+    for (let s = hi - (hi % MINUTE); s >= lo; s -= MINUTE) probes.push(s);
     if (off()) return null;
     const got = await Promise.all(probes.map(s => has(`live-${s}.json`)));
     const i = got.indexOf(true);
     if (i < 0) return null;
-    let at = probes[i], past = Math.min(at + 12, hi + 1);   // (at: there; past: taken as missing)
-    while (past - at > 1) { if (off()) return null; const mid = (at + past) >> 1; if (await has(`live-${mid}.json`)) at = mid; else past = mid; }
-    try { return await live(at); } catch { return null; }
+    const base0 = probes[i];
+    let file;
+    try { file = await live(base0); } catch { return null; }
+    if (!file) return null;
+    const step = (everyIn(file) ?? LIVE_MS) / LIVE_MS;
+    // (halving over the pace's names after it: at, past are counts of steps; at there, past taken as missing)
+    let at = 0, past = Math.ceil((Math.min(base0 + MINUTE, hi + 1) - base0) / step);
+    while (past - at > 1) { if (off()) return null; const mid = (at + past) >> 1; if (await has(`live-${base0 + mid * step}.json`)) at = mid; else past = mid; }
+    if (!at) return file;
+    try { return await live(base0 + at * step); } catch { return null; }
   }
 
   function learnClock(fileT) {
@@ -350,38 +387,45 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
   async function tick() {
     if (busy || stopped || paused) return;
     busy = true;
-    let found = false;
+    let found = false, lost = false, top = null;
+    again = false;
     try {
       const at = Date.now() + skew;
       const slot = Math.floor((at - 1500) / LIVE_MS) + lead;
       let file = null, took = null;   // took: the slot of the file found
-      // The newest finished file; on a 404 one and two slots back. With nothing for 20 s (lost): the newest two names,
+      // The newest finished file; on a 404 one and two names back. With nothing for 20 s (lost): the newest two names,
       // only those not asked before (MISS_WAITS above). The clock not known yet (a clock far off): up to two minutes
-      // back on the first look and every FAR_EVERY_MS after.
-      const lost = !lastFile || Date.now() - lastFile.at > 15000 + every;
+      // back on the first look and every FAR_EVERY_MS after. At a slower pace (`every`) only its names (step slots
+      // apart, from the whole minute: fetcher/main.mjs liveTick) are made, so only they are asked (until 2026-12-17
+      // the names one and two slots back, never made then: a page that missed one read waited a whole period more,
+      // 40 s at 20 s, and said "paused"; the code review of 2026-12-17, finding 1).
+      lost = !lastFile || Date.now() - lastFile.at > 15000 + every;
       const far = lost && !learnt && Date.now() - farAt >= FAR_EVERY_MS;
       if (far) farAt = Date.now();
       const back = far ? 24 : lost ? 2 : 3;
+      const step = far ? 1 : every / LIVE_MS;   // (the far look: every name, the pace not known yet)
+      top = slot - (((slot % step) + step) % step);
       // (never back to the last file's own name or past it: from 20 s after it, each look asked every name back to it, up
       // to 24 a look every 5 s, 290 requests in 100 s instead of 20, from every open page at once; the review before
       // version 1, 2026-12-04)
-      for (let k = 0; k < back && !file && slot - k > lastSlot && !off(); k++) {
-        if (lost && !far && slot - k <= topAsked) continue;
-        topAsked = Math.max(topAsked, slot - k);
-        file = await live(slot - k); if (file) took = slot - k;
+      for (let k = 0; k < back && !file && top - k * step > lastSlot && !off(); k++) {
+        const s = top - k * step;
+        if (lost && !far && s <= topAsked) continue;
+        topAsked = Math.max(topAsked, s);
+        file = await live(s); if (file) took = s;
       }
-      if (file && took < slot && lead) lead = Math.max(0, lead - (slot - took));   // the names ahead went too far
+      if (file && took < top && lead) lead = Math.max(0, lead - (top - took));   // the names ahead went too far
       // The names ahead (a slow clock, see AHEAD_STEPS).
       const behind = siteClock && Date.now() - siteClock.at < 10000 && siteClock.d + 500 - siteClock.at - skew > AHEAD_BEHIND_MS;
-      if (file && took === slot && Date.now() >= aheadAt && (behind || Date.now() >= aheadSlowAt)) {
+      if (file && took === top && Date.now() >= aheadAt && (behind || Date.now() >= aheadSlowAt)) {
         for (const j of AHEAD_STEPS) {
           if (off()) break;
-          const f = await live(slot + j);
+          const f = await live(top + j * step);
           if (!f) break;
-          file = f; took = slot + j;
+          file = f; took = top + j * step;
         }
-        aheadAt = took === slot ? Date.now() + AHEAD_EVERY_MS : 0;   // found newer: on with the next look
-        if (took === slot) aheadSlowAt = Date.now() + AHEAD_SLOW_MS;
+        aheadAt = took === top ? Date.now() + AHEAD_EVERY_MS : 0;   // found newer: on with the next look
+        if (took === top) aheadSlowAt = Date.now() + AHEAD_SLOW_MS;
       } else if (!file && far) {
         for (const j of FAR_AHEAD) {
           if (off()) break;
@@ -415,6 +459,8 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
     } finally {
       busy = false;
       misses = found || !(!lastFile || Date.now() - lastFile.at > 15000 + every) ? 0 : misses + 1;
+      // (the period's file not there yet at a slower pace: once more AGAIN_MS later, finding 1 above)
+      if (!found && !lost && !misses && every > LIVE_MS && top !== null && againFor !== top && !off()) { again = true; againFor = top; }
     }
     // Forget what is long past (the lists only grew; train ids carry their day, so an old one never comes back).
     const old = Date.now() + skew - KEEP_SEEN_MS;
@@ -426,6 +472,7 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
     clearTimeout(timer);
     let wait;
     if (misses) wait = (misses >= LONG_MISSES ? LONG_WAIT_MS : MISS_WAITS[Math.min(misses, MISS_WAITS.length) - 1]) * (0.85 + 0.3 * Math.random());
+    else if (again) wait = AGAIN_MS;
     else {
       // (on the site's pace: READ_AT_MS into each `every`, which starts on a whole minute as the 5-s slots do)
       const at = Date.now() + skew;
@@ -451,7 +498,7 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
     paused = false;
     misses = 0;
     aheadAt = 0;
-    tick().then(schedule);
+    (held() ? Promise.resolve() : tick()).then(schedule);   // (told to wait: not before then, HOLD_MS above)
   };
   stop.latest = latest;
   // The day (build plan part 4, 2026-11-22): the history files of the 15-minute slots from `from` to `to` (the page's
@@ -474,6 +521,7 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
   };
   // For taps (filesTapAsker): the newest file of a kind, asked at once even if it failed a moment ago.
   stop.groups = () => groups;
+  stop.every = () => every;   // (ms between reads: the connection screen says it, the code review of 2026-12-17, finding 6)
   stop.latestNow = kind => (names[kind] ? get(names[kind], true) : Promise.resolve(null));
   stop.nextAt = () => (paused || stopped || misses ? null : nextAt);
   stop.pausedSince = () => (mode === 'paused' ? lastFile?.t ?? null : null);
