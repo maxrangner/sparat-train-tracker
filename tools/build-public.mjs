@@ -99,7 +99,7 @@ html = html.replace('</title>', `</title>\n  ${head.join('\n  ')}`);
 // page only. Keep it true to what the page does.
 const ABOUT_TEXT = [
   '<div style="position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap">',
-  '  <h1>Spårat – Sveriges tåg i realtid på karta</h1>',
+  '  <h1>Spårat - Sveriges tåg i realtid på karta</h1>',
   '  <p>Se var alla tåg i Sverige är just nu, hur försenade de är och när de kommer fram. Avgångar och ankomster för varje station, tågens hållplatser, inställda tåg, störningar och dagens trafik i efterhand (Rewind). Gratis och utan reklam, byggt på Trafikverkets öppna data.</p>',
   '  <p lang="en">Spårat is a live map of Sweden\'s trains: where every train is right now, how late it is and when it arrives. Departures and arrivals for every station, each train\'s stops, cancelled trains, disruptions, and the day\'s traffic played back (Rewind). Free and ad-free, built on open data from Trafikverket, the Swedish Transport Administration.</p>',
   '</div>',
