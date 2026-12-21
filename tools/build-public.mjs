@@ -10,7 +10,7 @@
 // 2026-11-24); the page's own files (rail-net.json, map/, glyphs/, fonts/) are read beside it.
 // --site <the page's own address, e.g. https://xn--sprat-nra.app/>: the link preview (soft launch, 2026-12-03; Max:
 // "Keep. Go all"): what a chat shows under a shared link (og:*, the picture public/og.jpg from tools/og-image.mjs), the
-// iPhone's home-screen icon, and, for a --base build only (/dev, /dev-light), "don't list it" for search engines (noindex). The site's own page is
+// iPhone's home-screen icon, and, for a --base build only (/dev, /dev-light), "don't list it" for search engines (noindex); for the site's own page, its one address (canonical). The site's own page is
 // listed since 2026-12-14 (Max: searchable, "Beta" kept, "like google gmail"). Only the public build: the dev page and
 // the app don't.
 import { spawnSync } from 'node:child_process';
@@ -78,6 +78,9 @@ const DESCRIPTION = "Sveriges tåg i realtid · A live map of Sweden's trains";
 const head = [
   `<meta name="description" content="${esc(DESCRIPTION)}">`,
   ...(base ? ['<meta name="robots" content="noindex">'] : []),
+  // (the site's one address for search engines: spårat.app/index.html and ?train= links are the same page; Max,
+  // 2026-12-21, after Search Console listed the site's other addresses)
+  ...(site && !base ? [`<link rel="canonical" href="${site}">`] : []),
   '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f3ec">',
   '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1d2130">',
   '<link rel="apple-touch-icon" href="apple-touch-icon.png">',
