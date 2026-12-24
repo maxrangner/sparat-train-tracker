@@ -44,8 +44,10 @@ export function createDisruptions({ load, now, station, net, onData }) {
     const key = sigs.join('|');
     if (geoCache.has(key)) return geoCache.get(key);
     const places = sigs.map(station).filter(st => st && st.lon !== null && st.lon !== undefined).map(st => ({ lon: st.lon, lat: st.lat, stop: true }));
-    const coords = places.length >= 2 ? pathOf(places, net()).coords : null;
-    geoCache.set(key, coords);
+    const n = net(), coords = places.length >= 2 ? pathOf(places, n).coords : null;
+    // (without the tracks: straight lines, not kept, drawn again along them when they come (redraw); until 2026-12-24 a
+    // slow line kept the straight ones for the visit; the last code review, finding 9)
+    if (n) geoCache.set(key, coords);
     return coords;
   }
   // A disruption's drawn stretches (coordinate lists of 2 or more points).
@@ -96,6 +98,7 @@ export function createDisruptions({ load, now, station, net, onData }) {
       console.warn('disruptions:', e.message);
     } finally { asking = false; }
   }
+  const redraw = () => { if (last) onData({ list, geojson: geojson() }); };
   function start() {
     ask();
     clearInterval(timer);
@@ -105,7 +108,8 @@ export function createDisruptions({ load, now, station, net, onData }) {
   }
 
   // loaded: the first answer has come (until then the list says "Laddar…", not "no disruptions"; 2026-11-20).
-  return { start, get list() { return list; }, get loaded() { return last > 0; }, byId: id => list.find(d => d.id === id) ?? null, placeOf, boundsOf, stretchesOf };
+  // redraw(): the rail network has come after the first answer.
+  return { start, redraw, get list() { return list; }, get loaded() { return last > 0; }, byId: id => list.find(d => d.id === id) ?? null, placeOf, boundsOf, stretchesOf };
 }
 
 // The places of a disruption in words: "Göteborg C – Alingsås".

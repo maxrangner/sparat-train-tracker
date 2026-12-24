@@ -494,6 +494,12 @@ const SCENES = [
     act: p => p.evaluate(() => { window.__offMap = 'Not on the map · its trip is over'; }), ms: 2200 },
   { name: 'train off-map line shuts', frames: 110, setup: async (p) => { await trainMidTrip(p); await p.evaluate(() => { window.__offMap = 'Not on the map · its trip is over'; }); await sleep(2500 * SLOW); },
     act: p => p.evaluate(() => { window.__offMap = ''; }), ms: 2200 },
+  // (a train on the map with no passing reported yet, standing at its first platform: no "Not on the map" line, its
+  // lateness from its route; the last code review, 2026-12-24, finding 4. Its passing is hidden by hand here)
+  { name: 'train on map lateness unknown', setup: async (p) => { await trainMidTrip(p); p.__id = await p.evaluate(() => window.__stack.top().replace(/^train:/, '')); await toRest(p);
+    await p.evaluate((id) => { const l = window.__lateness, get = l.get; l.get = k => (k === id ? null : get(k)); }, p.__id); },
+  act: async (p) => { await p.evaluate(id => window.__stack.open(`train:${id}`), p.__id); await sleep(2000);
+    p.__said = await p.evaluate(id => `on the map: ${Boolean(window.__trains.get(id))}; its lateness known: ${Boolean(window.__lateness.get(id))}; the line over the tiles: "${document.querySelector('#panel .cd-off-wrap')?.innerText.trim() ?? ''}"`, p.__id); }, ms: 600 },
   { name: 'train i on', setup: p => trainWithStatus(p, false), act: p => p.evaluate(() => document.querySelector('#panel .panel-info')?.click()) },
   // (full to compact by "Mindre ⌃"; Max, 2026-11-26: "after the contration the small card jumps a few pixels up and down")
   { name: 'train less', setup: p => trainWithStatus(p, false), act: p => p.evaluate(() => document.querySelector('#panel .panel-more')?.click()), ms: 1600 },
@@ -717,6 +723,25 @@ const SCENES = [
   { name: 'train card load fails', setup: async (p) => { await inSwedish(p); await ownTimetable(p); await failing(p, 'useSavedRoutes', true); p.__id = (await publicTrains(p))[0]; }, act: p => openKey(p, `train:${p.__id}`), ms: 1800 },
   { name: 'train card load fails other', setup: async (p) => { await inSwedish(p); await ownTimetable(p); await failing(p, 'useSavedRoutes', false); p.__id = (await publicTrains(p))[0]; }, act: p => openKey(p, `train:${p.__id}`), ms: 1800 },
   { name: 'station board load fails', setup: async (p) => { await inSwedish(p); await ownTimetable(p); await failing(p, 'useSavedBoards', true); }, act: station, ms: 1800 },
+  // (the tracks coming after the disruptions, a slow line: straight stretches first, then along the tracks; the last code
+  // review, 2026-12-24, finding 9. The page opened anew with rail-net.json held back; the map on the longest stretch)
+  { name: 'disruptions before the tracks', live: true, whole: true, spread: true, frames: 9, setup: async (p) => {
+    p.__held = []; p.__hold = true;
+    await p.setRequestInterception(true);
+    p.on('request', (r) => { if (p.__hold && r.url().includes('rail-net.json')) p.__held.push(r); else r.continue().catch(() => {}); });
+    await p.reload({ waitUntil: 'domcontentloaded' });
+    await until(p, () => window.__map?.getSource('disruptions')?.serialize().data.features.some(f => f.geometry.type === 'LineString'), 60000);
+    p.__at = await p.evaluate(() => {
+      const f = window.__map.getSource('disruptions').serialize().data.features.filter(x => x.geometry.type === 'LineString')
+        .sort((a, b) => { const l = c => Math.hypot(c.at(-1)[0] - c[0][0], c.at(-1)[1] - c[0][1]); return l(b.geometry.coordinates) - l(a.geometry.coordinates); })[0];
+      const a = f.geometry.coordinates[0], b = f.geometry.coordinates.at(-1);
+      window.__map.fitBounds([[Math.min(a[0], b[0]), Math.min(a[1], b[1])], [Math.max(a[0], b[0]), Math.max(a[1], b[1])]], { padding: { top: 120, bottom: 260, left: 50, right: 50 }, duration: 0 });
+      return { id: f.properties.id, points: f.geometry.coordinates.length };
+    });
+    await sleep(3000); },
+  act: async (p) => { p.__hold = false; for (const r of p.__held) r.continue().catch(() => {}); await sleep(6000);
+    const n = await p.evaluate(id => Math.max(...window.__map.getSource('disruptions').serialize().data.features.filter(f => f.properties.id === id && f.geometry.type === 'LineString').map(f => f.geometry.coordinates.length)), p.__at.id);
+    p.__said = `the longest stretch: ${p.__at.points} points before the tracks came, ${n} after`; }, ms: 1500, after: async (p) => { await p.setRequestInterception(false).catch(() => {}); } },
   // (the trains themselves moving: 20 s around Stockholm C in the replay's rush hour, the whole screen. Each train glides,
   // no jumps, none backwards, none standing where it should drive; the elastic clock, 2026-12-08, src/trains.js)
   { name: 'trains moving', whole: true, spread: true, frames: 24,

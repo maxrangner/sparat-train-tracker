@@ -324,7 +324,8 @@ export function createPanel(el, { stationName, station = () => undefined, onSele
   }
 
   // The minutes late now: as on the map while the train is on it, else from its route.
-  const lateNow = stops => { const m = lateOf?.(openId); return m === undefined ? routeLate(stops) : m; };
+  // (on the map with no passing reported yet: from its route too)
+  const lateNow = stops => lateOf?.(openId) ?? routeLate(stops);
 
   // A train that isn't on the map (a shared or starred link, a search pick): one line over the tiles that says so and why
   // (Max, 2026-12-05: a shared train not on the map "just opens cold ... Should display a clear message"): not left yet

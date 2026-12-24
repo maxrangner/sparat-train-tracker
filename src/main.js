@@ -215,7 +215,7 @@ const panel = createPanel(panelEl, {
   onHead: () => stack?.refreshBar(),   // (its head line drawn again: share, star and Follow back in it)
   statusOf: id => status.lineOf(id),
   station: stations.get,
-  lateOf: id => (trains.get(id) ? minutesOf(id) : undefined),
+  lateOf: id => (trains.get(id) ? lateOf(id) : undefined),   // (null: on the map, its lateness not known yet)
   info: (box, c) => trainPages.info(box, c),
   places: (id, r, stops) => route.placesAhead(id, r, stops),
   wayOf: (id, r) => route.wayUnknown(id, r),   // (the way not known: the card's row and box)
@@ -244,6 +244,7 @@ frame.start();
 const disruptions = createDisruptions({ load: fromFiles ? () => feeds.fileOf('disruptions').then(f => f.disruptions) : fetchDisruptions, now, station: stations.get, net: () => net,
   onData({ geojson }) { map.setDisruptions(geojson); disPages.onData(); } });
 if (live) Promise.all([netReady, stations.ready]).then(() => disruptions.start());
+if (live) netAny.then(() => disruptions.redraw());   // (the tracks later than the disruptions: a slow line)
 
 // ---- The pages a key names ----
 // (each part gets the sheet as a getter: it is made last)
