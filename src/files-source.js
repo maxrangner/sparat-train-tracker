@@ -93,6 +93,7 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
   let skew = 0;                 // the fetcher's clock minus this computer's (learnt from the files)
   const skewSamples = [];
   let siteClock = null;         // the newest answer's Date header: { d (the site's clock), at (this computer's) }
+  let passFrom = 0, passTook = '';   // the live files' passings are whole from here on (the fetcher's clock); the files taken in last
   let needPassings = false, timer = null, stopped = false, paused = false, mode = 'starting', lastError = null, busy = false;
   let misses = 0;               // looks in a row that found no live file while none had come for 20 s
   let lead = 0;                 // slots past the clock's own where the newest live file was found (a slow clock), until
@@ -280,9 +281,13 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
   }
 
   // The passings of the last 90 minutes: the newest passings file and, when the live file names one, the newest -add.
-  // needPassings is cleared only when every file named was read (one that failed is tried again with the next file).
+  // needPassings is cleared only when every file named was read (one that failed is tried again with the next file) and
+  // they reach to where the live files' own passings begin (passFrom): the -add file can be a minute old or more, the
+  // live file holds 30 s, and what came between was in neither, so those trains kept an old lateness until their next
+  // station (the last code review, 2026-12-24, finding 6). Until then the next -add file is read too.
   async function takePassings() {
-    const lists = [], read = [];
+    const lists = [], read = [], both = `${names.passings}|${names['passings-add']}`;
+    if (both === passTook) return;   // (in already; waiting for a newer one)
     for (const kind of ['passings', 'passings-add']) {
       const name = names[kind];
       if (!name) continue;
@@ -292,8 +297,8 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
       lists.push(f);
       read.push(name);
     }
-    needPassings = false;
-    read.forEach(done);
+    passTook = both;
+    if (Math.max(...lists.map(f => f.t ?? Infinity)) >= passFrom) { needPassings = false; passTook = ''; read.forEach(done); }
     const out = [];
     for (const f of lists) for (const p of rowsOf(f.passings, passingOf)) addPassing(p, out, f.t);
     if (out.length) onPassings?.(out);
@@ -403,7 +408,7 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
     status(m === 'starting' ? 'starting' : m);
     // The first file, or back after missing some: the passings of the last 90 minutes. Until the fetcher has made its
     // passings file (it was just started too), asked again with each live file.
-    if (gap > GAP_MS) needPassings = true;
+    if (gap > GAP_MS) { needPassings = true; passFrom = file.t - GAP_MS; passTook = ''; }   // (GAP_MS: what a live file holds)
     if (needPassings && names.passings) once('passings', takePassings);
     once('planned', takePlanned);
     once('stations', takeStations);

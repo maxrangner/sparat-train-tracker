@@ -162,7 +162,9 @@ const onPositionRecords = rs => {
   state.addRecords(rs, Date.now()); feeds.lastRecordAt = Date.now();
   for (const r of rs) if (r.time > (feeds.newestReport ?? 0) && r.time <= Date.now() + MIN) feeds.newestReport = r.time;
 };
-const onPassingList = (list, how) => state.addPassings(list, Date.now(), how);
+let passingsIn;
+const passingsCame = new Promise((r) => { passingsIn = r; });   // (Trafikverket's first passings are in: the passings file waits for them)
+const onPassingList = (list, how) => { state.addPassings(list, Date.now(), how); passingsIn(); };
 let replayTimetable = null, replayDays = null;   // a replay's first timetable rows and its days, for its tap files (below)
 const replayLater = [];       // its later rows, until the timetable is made (then straight to it)
 let replayAdd = rows => replayLater.push(...rows);
@@ -226,8 +228,11 @@ const LIVE_EVERY = tuning.liveS * 1000;
 later(LIVE_EVERY - (Date.now() % LIVE_EVERY) + 50, liveTick);
 
 // Passings: the whole 90 minutes every 10 minutes, and every minute only what came since (fetcher/files.mjs KINDS).
+// The first one waits for Trafikverket's first answer: made before it, it was empty, and the 90 minutes that then came
+// were in no file for 10 minutes (state.mjs addPassings: first), so pages opened meanwhile knew no lateness (the last
+// code review, 2026-12-24, finding 5). A page without the file asks again with each live file.
 let passingsBaseAt = null;
-every('passings file', 10 * MIN, 15000, () => { const t = Date.now(); shelf.put('passings', t, buildPassings(state, t)); passingsBaseAt = t; });
+every('passings file', 10 * MIN, 15000, async () => { await passingsCame; const t = Date.now(); shelf.put('passings', t, buildPassings(state, t)); passingsBaseAt = t; });
 every('passings-add file', tuning.addsS * 1000, 75000, () => {
   const t = Date.now();
   if (passingsBaseAt !== null) shelf.put('passings-add', t, buildPassings(state, t, passingsBaseAt));

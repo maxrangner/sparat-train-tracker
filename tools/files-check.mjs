@@ -356,6 +356,32 @@ const handlers = (extra = {}) => ({ onRecords() {}, onStatus() {}, onPassings() 
   ok(hist && hist.rows === null && Boolean(hist.error), `a history file while the network is down: an error, asked again (${hist?.error ?? 'said to be missing'})`);
   ok(later && later.rows === null && !later.error, 'a history file the site does not have: missing, no error');
 }
+// 13e. a page opened 55 s after the newest passings-add file (the last code review, 2026-12-24, finding 6): the passing
+// received 40 s before it opened is in neither that file nor the live file (30 s), only in the next -add file.
+{
+  const took = new Set();
+  let reads = 0;
+  await fast(async (sleep) => {
+    const open = Date.now(), row = (k, at) => [k, 3, 'Cst', at, 'SJ', 'Avgang'], lostAt = open - 40000;
+    // (-add files made at open - 55 s, + 5 s, + 65 s ...)
+    const addAt = made => open - 55000 + Math.floor((made - (open - 55000)) / 60000) * 60000;
+    const a = site({ files: made => ({ passings: 'passings-1.json', 'passings-add': `passings-add-${addAt(made)}.json` }),
+      fill: made => ({ passings: lostAt > made - 30000 ? [row('lost', lostAt)] : [] }),
+      other: (n) => {
+        if (n === 'passings-1.json') return { v: FORMAT, t: open - 5 * 60000, passings: [row('base', open - 6 * 60000)] };
+        const m = /^passings-add-(\d+)\.json$/.exec(n);
+        return m ? { v: FORMAT, t: Number(m[1]), passings: Number(m[1]) >= lostAt ? [row('lost', lostAt)] : [] } : null;
+      } });
+    const stop = startFilesSource('http://site/', handlers({ onPassings: l => l.forEach(p => took.add(p.key)) }));
+    await sleep(5000);
+    const early = took.has('base') && !took.has('lost');
+    await sleep(5 * 60000);
+    reads = a.filter(x => x.name.startsWith('passings')).length;
+    stop();
+    ok(early && took.has('lost'), `a passing between the -add file and the live file's 30 s: ${took.has('lost') ? 'read from the next -add file' : 'never read'} (the older ones at once: ${early})`);
+  });
+  ok(reads === 3, `... with ${reads} passings files asked for in 5 minutes (want 3: the whole one and two -add files)`);
+}
 // 14. bad rows among good ones (format-lock prep, 2026-12-16): each left out, the rest read. A live file with a row
 // that isn't a list, one without a place and a passing with an activity no reader knows; a planned file with such a
 // row and no brands; a board with a broken row, a row with an unknown activity and a word list entry that isn't JSON.
