@@ -57,7 +57,8 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
     cache.set(k, { at: c?.at ?? 0, rows: c?.rows ?? null, p });
     return p;
   }
-  const stale = (sig, d = thisDay()) => ['Avgang', 'Ankomst'].some(a => { const c = cache.get(`${sig}|${a}|${d}`); return !c || (!c.p && Date.now() - c.at >= FRESH_MS); });
+  const staleList = (sig, act, d = thisDay()) => { const c = cache.get(`${sig}|${act}|${d}`); return !c || (!c.p && Date.now() - c.at >= FRESH_MS); };
+  const stale = (sig, d) => staleList(sig, 'Avgang', d) || staleList(sig, 'Ankomst', d);   // (a change's station: both ways)
 
   // ---------- a trip's trains ----------
   const parse = (key) => {
@@ -84,7 +85,10 @@ export function createMyTrains({ stack, line, stationName, findStations, openTra
     }
     return results.get(trip.key);
   }
-  const due = trip => [trip.from, trip.via, trip.to].filter(Boolean).some(stale) || !results.has(trip.key);
+  // (only the lists load() reads: until 2026-12-24 both ways at every station, two of them never read, and their day taken
+  // from some()'s place in the list, so a trip was always due: worked out again every second, and asked for every second
+  // while its stations could not be read; the last code review, finding 3)
+  const due = trip => staleList(trip.from, 'Avgang') || staleList(trip.to, 'Ankomst') || Boolean(trip.via && stale(trip.via)) || !results.has(trip.key);
   // The trip's next train: { number, dep, late, track, arr, pair? }, or null; and the one after it.
   function nextOf(trip) {
     const r = results.get(trip.key);

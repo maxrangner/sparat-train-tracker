@@ -10,25 +10,49 @@
 // them, and Max is told first. tools/format-check.mjs holds the formats as released (tools/file-formats.json).
 import { lateClass } from './lateness.js';
 
+// Every file the page and apps read carries v: FORMAT (all kinds since 2026-12-16), and a reader meeting a higher one
+// reads nothing from it and asks to be updated (src/files-source.js newer). So FORMAT + 1 is never written into the
+// old names: the new set gets its own names (a folder of its own, e.g. v2/live-…), the old set made beside it. A new
+// kind of vehicle (SL's metro, docs/local-rail.md) is a new kind of file, never new rows in `trains`: a released app
+// would draw it as a train.
 export const FORMAT = 1;
 const r5 = x => Math.round(x * 1e5) / 1e5;
 
 // A position record -> [id, number, lon, lat, speed, bearing, ms before t of the report, gone]; t: the file's time.
 export const trainRow = (r, t) => [r.id, r.number, r5(r.lon), r5(r.lat), r.speed, r.bearing, t - r.time, r.gone ? 1 : 0];
+// The readers below give null for a row they can't use (not a list, no id or place, an activity they don't know): the
+// row is left out, the rest of the file read (format-lock prep, 2026-12-16: until then one bad row lost the whole live
+// file, every 5 s, and an unknown activity was a departure here but an arrival in the tap files). FOREVER: released
+// apps skip such rows, so a new kind of row needs a new place, never a new value in an old position.
+const finite = Number.isFinite;
 export function trainOf(row, t) {
+  if (!Array.isArray(row)) return null;
   const [id, number, lon, lat, speed, bearing, ago, gone] = row;
-  const cut = id.lastIndexOf('/');
+  const cut = typeof id === 'string' ? id.lastIndexOf('/') : -1;
+  if (cut < 1 || !finite(lon) || !finite(lat) || !finite(ago)) return null;
   return { id, operational: id.slice(0, cut), date: id.slice(cut + 1), number, lon, lat, speed, bearing, time: t - ago, gone: gone === 1 };
 }
 
 // A passing -> [key, minutes late, station, time, company, activity].
+const ACTIVITIES = ['Ankomst', 'Avgang'];
 export const passingRow = p => [p.key, p.minutes, p.station, p.time, p.brand, p.activity];
-export const passingOf = ([key, minutes, station, time, brand, activity]) => ({ key, minutes, station, time, brand, activity });
+export function passingOf(row) {
+  if (!Array.isArray(row)) return null;
+  const [key, minutes, station, time, brand, activity] = row;
+  if (!ACTIVITIES.includes(activity) || !finite(time) || !key || !station) return null;
+  return { key, minutes, station, time, brand, activity };
+}
 
 // A planned row -> [key, station, 'A' arrival / 'D' departure, planned]; the company comes per train (brands).
 export const plannedRow = r => [r.key, r.sig, r.activity === 'Ankomst' ? 'A' : 'D', r.planned];
-export const plannedOf = ([key, sig, a, planned], brands = {}) =>
-  ({ key, sig, activity: a === 'A' ? 'Ankomst' : 'Avgang', planned, brand: brands[key] ?? null });
+export function plannedOf(row, brands = {}) {
+  if (!Array.isArray(row)) return null;
+  const [key, sig, a, planned] = row;
+  if ((a !== 'A' && a !== 'D') || !key || !sig) return null;
+  return { key, sig, activity: a === 'A' ? 'Ankomst' : 'Avgang', planned, brand: (brands && typeof brands === 'object' ? brands[key] : null) ?? null };
+}
+// A file's list, read row by row with one of the readers above (a missing list: none).
+export const rowsOf = (list, read, ...more) => (Array.isArray(list) ? list.map(row => read(row, ...more)).filter(Boolean) : []);
 
 // The live file's name for moment t (a new one every 5 s): a page asks for the newest finished one.
 export const LIVE_MS = 5000;

@@ -94,6 +94,7 @@ export function buildLive(state, t, names) {
     trains: state.trains(t).map(r => trainRow(r, t)),
     passings: state.passings(t, t - LIVE_PASSINGS_MS).map(passingRow),
     files: names,
+    groups: GROUPS,   // (how many tap groups of each kind: src/tap-files.js groupOf; since 2026-12-16)
   };
 }
 
@@ -112,7 +113,7 @@ export function buildPlanned(state, t, ids, from, since = null, inBase = null) {
 // Today's arrivals (the stats page's graph; fetcher/main.mjs): kind 'arrivals' (the whole day) or 'arrivals-add'
 // (changed since); rows: Map train id -> [planned, actual, company]. A row: [id, planned, actual, company] (the company
 // at the row's end since 2026-11-21: Statistik's company page). Read by src/main.js filesArrivals.
-export const buildArrivals = (kind, t, day, rows) => ({ v: 1, t, kind, day, rows: [...rows].map(([id, [p, a, b]]) => [id, p, a, b ?? null]) });
+export const buildArrivals = (kind, t, day, rows) => ({ v: FORMAT, t, kind, day, rows: [...rows].map(([id, [p, a, b]]) => [id, p, a, b ?? null]) });
 
 // The day: a finished 15-minute slot's trains (fetcher/state.mjs takeHistory) as its file; t: the slot's start.
 // Format: src/live-file.js historyRow.

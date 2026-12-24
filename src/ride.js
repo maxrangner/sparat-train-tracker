@@ -24,6 +24,7 @@ const FEED_MS = 5000;           // a fix fed this often
 const KEEP_MS = 3 * 60 * 1000;  // fixes kept this long
 const LINE_KEEP_MS = 2 * 60 * 1000;   // the offer stays this long after the last fix that matched (a station with two trains)
 const ROUTE_MS = 60 * 1000;
+const RETRY_MS = 15 * 1000;     // after a failure, and never a second question while one is on its way
 // The GPS watch stops this long after the last tap on My location, unless an offer is showing or the ride page is open
 // (then it goes on while that lasts, and this long after); a new tap starts it again (Max, 2026-12-05; v1 review r5-5:
 // one tap to see the nearest station kept the phone's GPS on, at high accuracy, for the rest of the visit: the button
@@ -57,6 +58,7 @@ export function createRide({ map, stack, line, drawDelay, frame, info, stationNa
   let keepUntil = 0, lineUp = false, riding = null;   // watched until (Date.now()); the offer's line shows; the ride page shown (its train)
   const held = () => lineUp || riding !== null;
   const routes = new Map();   // id -> { at, route }
+  const asking = new Map(), failedAt = new Map();   // id -> the question on its way; when the last one failed
 
   function add(fix) { fixes.push({ t: now(), lon: fix.lon, lat: fix.lat, accuracy: fix.accuracy ?? 0 }); while (fixes.length && fixes[0].t < now() - KEEP_MS) fixes.shift(); }
   // The place at moment T, between the fixes around it (null: none close enough).
@@ -89,10 +91,17 @@ export function createRide({ map, stack, line, drawDelay, frame, info, stationNa
   async function routeOf(id) {
     const c = routes.get(id);
     if (c && Date.now() - c.at < ROUTE_MS) return c.route;
+    if (asking.has(id)) return asking.get(id);
     const m = info(id);
     if (!m) return c?.route ?? null;
-    try { const route = await fetchRoute(m.operational, m.date, m.number); routes.set(id, { at: Date.now(), route }); return route; } catch { return c?.route ?? null; }
+    const p = fetchRoute(m.operational, m.date, m.number).then((route) => { routes.set(id, { at: Date.now(), route }); failedAt.delete(id); return route; },
+      () => { failedAt.set(id, Date.now()); return c?.route ?? null; }).finally(() => asking.delete(id));
+    asking.set(id, p);
+    return p;
   }
+  // The page's own asking, once a second: when the route is old, not sooner than RETRY_MS after a failure (until
+  // 2026-12-24 every second while it failed, on a train with poor coverage; the last code review, finding 10).
+  const routeDue = (id) => { const c = routes.get(id); return (!c || Date.now() - c.at > ROUTE_MS) && Date.now() - (failedAt.get(id) ?? -Infinity) >= RETRY_MS; };
   const toOf = id => { const r = routes.get(id)?.route; return r?.to ? stationName(r.to) : null; };
   function showOffer() {
     if (!offer) { line.clear('seemon'); lineUp = false; return; }
@@ -162,7 +171,7 @@ export function createRide({ map, stack, line, drawDelay, frame, info, stationNa
       show() { line.clear('seemon'); lineUp = false; riding = id; draw(); load(); follow(id); },
       hide() { if (riding === id) riding = null; unfollow(); },
       unmount() { if (riding === id) riding = null; unfollow(); },
-      every() { draw(); const c = routes.get(id); if (!c || Date.now() - c.at > ROUTE_MS) load(); },
+      every() { draw(); if (routeDue(id)) load(); },
       redraw: () => { if (el) el._h = ''; draw(); },
     };
   }

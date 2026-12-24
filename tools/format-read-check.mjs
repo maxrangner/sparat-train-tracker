@@ -8,7 +8,10 @@
 // readers are src/live/arrivals.js (until 0.7 src/main.js filesArrivals, taken out of the tag's main.js by its name and
 // run on its own: the page itself can't run here) and src/files-source.js filesTapAsker (the tag's module with what it imports). Kinds with
 // named fields (stations, disruptions, stats, taps-index) can't swap by position, and a renamed field fails
-// format-check as "gone".
+// format-check as "gone". Since 2026-12-16 (format-lock prep) also: a station's day file, the day's overview
+// (daySumOf), a card asked by internal number (taps-index), and the live file read whole by startFilesSource with the
+// stations and planned files it names (what reaches the page). A reader the release had that can't be taken from it
+// fails (it was skipped quietly).
 // Which releases: the newest version tag; from the first app release on, every tag from tools/file-formats.json
 // releasedFrom on (set at that release).
 // Offline, a second or two. Run: node tools/format-read-check.mjs     exit code 0: same meaning (or not enforced
@@ -21,9 +24,9 @@ import { pathToFileURL } from 'node:url';
 import { isDeepStrictEqual } from 'node:util';
 import * as now from '../src/live-file.js';
 import * as tapsNow from '../src/tap-files.js';
-import { buildLive, buildPassings, buildPlanned, buildArrivals, buildHistory } from '../fetcher/files.mjs';
+import { buildLive, buildPassings, buildPlanned, buildArrivals, buildHistory, buildDaySum } from '../fetcher/files.mjs';
 import { historySlot } from '../src/live-file.js';
-import { filesTapAsker } from '../src/files-source.js';
+import { filesTapAsker, startFilesSource as startNow } from '../src/files-source.js';
 import { arrivalsReader as arrivalsNow } from '../src/live/arrivals.js';
 import { createTimetable } from '../fetcher/timetable.mjs';
 
@@ -91,7 +94,37 @@ const files = [
     from: T + 60000, until: T + 240000, points: [{ time: T + 37000, lon: 18.12345, lat: 59.54321, speed: 87, bearing: 213, late: 3 },
       { time: T + 101000, lon: 18.13456, lat: 59.55432, speed: null, bearing: null, late: -1 }] }])), 'historyOf'],
 ];
-const tapFiles = [['card', tt.card(tapsNow.groupOf('91'), T)], ['board', tt.board(tapsNow.groupOf('Cst'), T)], ['taps-add', tt.changes(0, T)]];
+const tapFiles = [['card', tt.card(tapsNow.groupOf('91'), T)], ['board', tt.board(tapsNow.groupOf('Cst'), T)], ['taps-add', tt.changes(0, T)],
+  ['day', tt.day(tapsNow.groupOf('Cst'), T)]];   // (a station's whole day: since 2026-12-16 here)
+// The day's overview (2026-12-16): three quarters' counts.
+const daySum = buildDaySum(T, new Map([[historySlot(T) - 2, [9, 5, 2, 1, 1]], [historySlot(T) - 1, [7, 4, 0, 2, 1]], [historySlot(T), [0, 0, 0, 0, 0]]]));
+// A card asked by the train's internal number (the index gives its public one: taps-index) (2026-12-16).
+const tapIndex = { v: now.FORMAT, ...tt.index(T) };
+const routeReader = asker => asker(kind => Promise.resolve(kind === 'taps-index' ? tapIndex : kind === `card-${tapsNow.groupOf('91')}` ? tapFiles[0][1] : kind === 'taps-add' ? tapFiles[2][1] : null), () => T)
+  ('route', { by: 'op', value: '1234', date: '2026-11-19' }).then(a => a.TrainAnnouncement);
+// The live file read whole, as a page does (src/files-source.js startFilesSource: take), with the stations and planned
+// files it names: what reaches the page (records, passings, planned rows, stations) (2026-12-16).
+const stationsFile = { v: now.FORMAT, t: T, kind: 'stations', stations: [{ sig: 'Cst', name: 'Stockholm C', lon: 18.05, lat: 59.33 }, { sig: 'U', name: 'Uppsala C', lon: 17.64, lat: 59.86 }] };
+const liveWhole = { ...live, files: { stations: 'stations-1.json', planned: 'planned-1.json' } };
+async function readWhole(start) {
+  const got = { records: [], passings: [], planned: [], stations: [] };
+  const realFetch = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    const name = String(url).split('/').pop();
+    const body = name.startsWith('live-') ? liveWhole : name === 'stations-1.json' ? stationsFile : name === 'planned-1.json' ? buildPlanned(state, T, [], 0) : null;
+    return { ok: body !== null, status: body ? 200 : 404, headers: { get: () => null }, json: async () => body };
+  };
+  try {
+    const stop = start('http://site/', { onRecords: r => got.records.push(...r), onStatus() {}, onPassings: p => got.passings.push(...p),
+      onPlanned: p => got.planned.push(...p), onStations: m => got.stations.push(...[...m.values()]), onFile() {} });
+    for (let i = 0; i < 40 && !(got.records.length && got.planned.length && got.stations.length); i++) await new Promise(r => setTimeout(r, 50));
+    stop();
+  } finally { globalThis.fetch = realFetch; }
+  // (the records' times as the file gave them: the page's clock learnt from the file moves nothing here)
+  return got;
+}
+const wholeNow = await readWhole(startNow);
+if (!wholeNow.records.length || !wholeNow.planned.length || !wholeNow.stations.length) { console.log(`format-read-check: the live file read whole gave ${wholeNow.records.length} trains, ${wholeNow.planned.length} planned rows, ${wholeNow.stations.length} stations (the check itself is broken)`); process.exit(1); }
 for (const [k, f] of tapFiles) if (!f.r.length) { console.log(`format-read-check: the made-up ${k} file is empty (the check itself is broken)`); process.exit(1); }
 // Arrivals: the whole day an hour ago, what changed since (one train again, one new); the messages file.
 const DAY = '2026-11-19';
@@ -153,12 +186,16 @@ try {
       return (await import(pathToFileURL(join(at, 'live', 'arrivals.js')).href)).arrivalsReader(fileOf, () => T);
     };
     const oldArr = arrivalsReader(show('main.js') ?? '') ?? await takeArrivals();
-    if (old) for (const [what, rows, fn] of files) {
-      if (!old[fn]) continue;
+    // A reader the release had that can't be taken from it is a failure, not a quiet skip (2026-12-16: until then a
+    // reader moved to another file was simply no longer compared).
+    const there = (what, x) => { if (!x) { differ++; console.log(`FAIL ${tag}: ${what} can't be taken from the release (moved or renamed? this check must follow it)`); } return Boolean(x); };
+    if (there('src/live-file.js', old)) for (const [what, rows, fn] of files) {
+      if (!there(`live-file.js ${fn} (${what})`, old[fn])) continue;
       rows.forEach((args, i) => same(tag, what, i, old[fn](...args), now[fn](...args)));
     }
-    if (oldTaps?.decodeRows) for (const [what, f] of tapFiles) {
+    if (there('src/tap-files.js decodeRows', oldTaps?.decodeRows)) for (const [what, f] of tapFiles) {
       const a = oldTaps.decodeRows(f), b = tapsNow.decodeRows(f);
+      if (a.length !== b.length) say(tag, what, '(all)', 'rows', a.length, b.length);
       a.forEach((x, i) => same(tag, what, i, x, b[i]));
     }
     // These readers pick rows (the day, the time a message is in force), so as many rows must come out too.
@@ -166,8 +203,16 @@ try {
       if (a.length !== b.length) say(tag, what, '(all)', 'rows', a.length, b.length);
       a.forEach((x, i) => same(tag, what, i, x, b[i]));
     };
-    if (oldArr) sameList('arrivals', await oldArr(null, null), arrRowsNow);
-    if (oldSource?.filesTapAsker) sameList('messages', await msgReader(oldSource.filesTapAsker), msgRowsNow);
+    if (there('the arrivals reader', oldArr)) sameList('arrivals', await oldArr(null, null), arrRowsNow);
+    if (there('src/files-source.js filesTapAsker', oldSource?.filesTapAsker)) {
+      sameList('messages', await msgReader(oldSource.filesTapAsker), msgRowsNow);
+      sameList('a card by internal number (taps-index)', await routeReader(oldSource.filesTapAsker), await routeReader(filesTapAsker));
+    }
+    if (there('live-file.js daySumOf', old?.daySumOf)) sameList('daysum', [...old.daySumOf(daySum)], [...now.daySumOf(daySum)]);
+    if (there('src/files-source.js startFilesSource', oldSource?.startFilesSource)) {
+      const a = await readWhole(oldSource.startFilesSource);
+      for (const k of ['records', 'passings', 'planned', 'stations']) sameList(`the live file read whole: ${k}`, a[k], wholeNow[k]);
+    }
   }
 } finally { rmSync(dir, { recursive: true, force: true }); }
 

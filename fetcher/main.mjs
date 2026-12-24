@@ -143,7 +143,7 @@ const status = () => ({ now: Date.now(), up: Math.round(process.uptime()), pid: 
   load: { ...load, streamBytes: NodeEventSource.bytes }, files: shelf.names(), late: lateKinds(shelf.names(), Date.now(), { since: startedAt, expect: makes() }), sizes: sizes(), upload: uploader?.stats() ?? null,
   memoryMB: Math.round(process.memoryUsage().rss / 1e6), cpu: process.cpuUsage(), taps: timetable?.stats() ?? null, viewers: viewers?.status() ?? (viewersSetting ? { at: null, error: viewersSetting, days: [], hours: [] } : null),
   history: dayHistory.status(Date.now()),
-  tuning: { tapRoundS: tuning.tapRoundS, addsS: tuning.addsS, writeCap: tuning.writeCap, set: tuning.set, refused: tuning.refused } });   // (the last day's quarters without a history file: the monitor's daily mail)
+  tuning: { liveS: tuning.liveS, tapRoundS: tuning.tapRoundS, addsS: tuning.addsS, writeCap: tuning.writeCap, set: tuning.set, refused: tuning.refused } });   // (the last day's quarters without a history file: the monitor's daily mail)
 const server = servePort ? serve(shelf, servePort, status) : null;
 if (server) log(`files on http://localhost:${servePort}/ (status: /status)`);
 // --status 8091: only the status, only on this computer (127.0.0.1), for the monitor (monitor/main.mjs).
@@ -162,7 +162,9 @@ const onPositionRecords = rs => {
   state.addRecords(rs, Date.now()); feeds.lastRecordAt = Date.now();
   for (const r of rs) if (r.time > (feeds.newestReport ?? 0) && r.time <= Date.now() + MIN) feeds.newestReport = r.time;
 };
-const onPassingList = (list, how) => state.addPassings(list, Date.now(), how);
+let passingsIn;
+const passingsCame = new Promise((r) => { passingsIn = r; });   // (Trafikverket's first passings are in: the passings file waits for them)
+const onPassingList = (list, how) => { state.addPassings(list, Date.now(), how); passingsIn(); };
 let replayTimetable = null, replayDays = null;   // a replay's first timetable rows and its days, for its tap files (below)
 const replayLater = [];       // its later rows, until the timetable is made (then straight to it)
 let replayAdd = rows => replayLater.push(...rows);
@@ -211,19 +213,26 @@ function liveTick() {
     const names = uploader ? uploader.names() : shelf.names(); delete names.live;
     const live = buildLive(state, t, names);
     live.feeds = { positions: feeds.positions.mode, passings: feeds.passings.mode, lastRecordAt: feeds.lastRecordAt };
+    if (LIVE_EVERY !== LIVE_MS) live.every = LIVE_EVERY;   // (pages and apps read at this pace: src/files-source.js everyIn)
     shelf.put('live', t, live);
     shelf.sweep(t);
     liveError = null;
   } catch (e) {
     if (e.message !== liveError) log(`live file: ${e.stack ?? e.message}`);
     liveError = e.message;
-  } finally { later(LIVE_MS - (Date.now() % LIVE_MS) + 50, liveTick); }
+  } finally { later(LIVE_EVERY - (Date.now() % LIVE_EVERY) + 50, liveTick); }
 }
-later(LIVE_MS - (Date.now() % LIVE_MS) + 50, liveTick);
+// (every 5 s; TUNE_LIVE_S may make it 10, 15 or 20: fetcher/tuning.mjs. Each file keeps its 5-s slot's name, on a
+// whole number of slots from the minute, so a page reading at that pace finds it)
+const LIVE_EVERY = tuning.liveS * 1000;
+later(LIVE_EVERY - (Date.now() % LIVE_EVERY) + 50, liveTick);
 
 // Passings: the whole 90 minutes every 10 minutes, and every minute only what came since (fetcher/files.mjs KINDS).
+// The first one waits for Trafikverket's first answer: made before it, it was empty, and the 90 minutes that then came
+// were in no file for 10 minutes (state.mjs addPassings: first), so pages opened meanwhile knew no lateness (the last
+// code review, 2026-12-24, finding 5). A page without the file asks again with each live file.
 let passingsBaseAt = null;
-every('passings file', 10 * MIN, 15000, () => { const t = Date.now(); shelf.put('passings', t, buildPassings(state, t)); passingsBaseAt = t; });
+every('passings file', 10 * MIN, 15000, async () => { await passingsCame; const t = Date.now(); shelf.put('passings', t, buildPassings(state, t)); passingsBaseAt = t; });
 every('passings-add file', tuning.addsS * 1000, 75000, () => {
   const t = Date.now();
   if (passingsBaseAt !== null) shelf.put('passings-add', t, buildPassings(state, t, passingsBaseAt));
@@ -248,17 +257,17 @@ every('planned-add file', tuning.addsS * 1000, 100000, () => {
 
 if (KEY) every('disruptions', 5 * MIN, 2000, async () => {
   const t = Date.now();
-  shelf.put('disruptions', t, { v: 1, t, kind: 'disruptions', disruptions: await fetchDisruptions(t) });
+  shelf.put('disruptions', t, { v: FORMAT, t, kind: 'disruptions', disruptions: await fetchDisruptions(t) });
 });
 if (KEY) every('stats', 5 * MIN, 4000, async () => {
   const t = Date.now(), day = swedishDay(t);
   const c = await fetchCancelledToday(day);
   // cancelledBy (added 2026-11-21): [[company, trains], ...] (a list, so the format's fields stay the same whatever the companies)
-  shelf.put('stats', t, { v: 1, t, kind: 'stats', day, cancelled: c.count, cancelledBy: Object.entries(c.byBrand) });
+  shelf.put('stats', t, { v: FORMAT, t, kind: 'stats', day, cancelled: c.count, cancelledBy: Object.entries(c.byBrand) });
 });
 if (KEY) every('stations', 24 * 60 * MIN, 1000, async () => {
   const t = Date.now();
-  shelf.put('stations', t, { v: 1, t, kind: 'stations', stations: [...(await fetchStations()).values()] });
+  shelf.put('stations', t, { v: FORMAT, t, kind: 'stations', stations: [...(await fetchStations()).values()] });
 });
 
 // Today's arrivals (the stats page's graph): the whole day once, then only what changed every 5 minutes (as
@@ -356,4 +365,4 @@ if (breaks) for (const part of breaks.split(',')) {
   }, m * MIN);
 }
 log(`started (${envPath}; Node ${process.version}, ${process.platform}, process ${process.pid})`);
-log(`rhythms: tap files every ${tuning.tapRoundS} s, passings-add and planned-add every ${tuning.addsS} s, write cap ${tuning.writeCap} a day${tuning.set.length ? ` (set: ${tuning.set.join(', ')})` : ' (the normal ones)'}`);
+log(`rhythms: live file every ${tuning.liveS} s, tap files every ${tuning.tapRoundS} s, passings-add and planned-add every ${tuning.addsS} s, write cap ${tuning.writeCap} a day${tuning.set.length ? ` (set: ${tuning.set.join(', ')})` : ' (the normal ones)'}`);

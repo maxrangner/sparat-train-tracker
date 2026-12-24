@@ -10,11 +10,13 @@
 //      its own branch chore/version-X.Y.Z, merged --no-ff, tag vX.Y.Z;
 //   4. the page online (tools/deploy.mjs page), then the site is read to see it serves the new version;
 //   5. --app: the app without a key (tools/apk.mjs --public), dist/sparat-X.Y.Z.apk, for the session to send him;
+//      --public-app: the app for others, release-signed (tools/apk.mjs --store), recorded in tools/released-apps.json, and
+//      the first time the files' lock turned on (tools/file-formats.json enforced, releasedFrom);
 //   6. the push (docs/kit/push.mjs: the before-push searches, then main and the tags);
 //   7. the Linux PC: its package (tools/pack-linux.mjs) compared, file by file with fingerprints, with what runs there
 //      (data/site/linux.json); when anything differs his commands (copy, `sudo sparat update`), otherwise "nothing to
 //      do". After he has updated it: node tools/release.mjs --linux-done (records the package's manifest).
-// Run in the main folder: node tools/release.mjs --feature|--fix [--app] --env <site settings> [--trailer "<line>"]
+// Run in the main folder: node tools/release.mjs --feature|--fix [--app | --public-app] --env <site settings> [--trailer "<line>"]
 //   --dry: only says what it would do (no check, no version, nothing online).
 // The site settings (as tools/deploy.mjs: R2's keys; CF_API_TOKEN for pause and the paused look) may also hold LINUX_HOST (e.g. user@address of the Linux PC, for the copy
 // command it prints).
@@ -46,8 +48,13 @@ if (has('--linux-done')) {
 }
 
 const kind = has('--feature') ? 'feature' : has('--fix') ? 'fix' : null;
-const envPath = arg('--env'), app = has('--app'), dry = has('--dry'), trailer = arg('--trailer');
-if (!kind || !envPath) { console.log('node tools/release.mjs --feature|--fix [--app] --env <site settings> [--trailer "<line>"] [--dry]  |  --linux-done'); process.exit(2); }
+// --public-app (format-lock prep, 2026-12-16): the app for others, release-signed (tools/apk.mjs --store). Recorded in
+// tools/released-apps.json (its version, commit, the map tiles it asks for: never to be removed while it is in use).
+// The first time it also turns the files' lock on: tools/file-formats.json enforced: true, releasedFrom: this tag
+// (the HARD RULE, files backwards compatible), so from then on a break fails the check.
+const publicApp = has('--public-app');
+const envPath = arg('--env'), app = has('--app') || publicApp, dry = has('--dry'), trailer = arg('--trailer');
+if (!kind || !envPath) { console.log('node tools/release.mjs --feature|--fix [--app|--public-app] --env <site settings> [--trailer "<line>"] [--dry]  |  --linux-done'); process.exit(2); }
 const cfg = Object.fromEntries(settingsIn(readFileSync(envPath, 'utf8')));
 const SITE = SITE_URL;   // spårat.app (tools/deploy.mjs; the setting SITE_URL went 2026-12-07 with one.com)
 let n = 0;
@@ -64,8 +71,13 @@ console.log(`ok: main at ${git('log', '--oneline', '-1')}`);
 
 const [a, b, c] = pkgVersion().split('.').map(Number);
 const next = kind === 'feature' ? `${a}.${b + 1}.0` : `${a}.${b}.${c + 1}`;
+// (the app's version code is major × 10000 + minor × 100 + patch: 0.100.0 would be 1.0.0's; android/app/build.gradle)
+if (app && next.split('.').slice(1).some(x => Number(x) >= 100)) stop(`${next}: the app's version code would collide (the middle and last numbers must stay under 100: make it a new major version)`);
+const formats = JSON.parse(readFileSync('tools/file-formats.json', 'utf8'));
+const firstPublic = publicApp && !formats.enforced;
+if (publicApp && !cfg.ANDROID_KEYSTORE_PASS) stop(`no ANDROID_KEYSTORE_PASS in ${envPath} (the release key's password)`);
 if (dry) {
-  console.log(`\n(dry) would: run the check, make ${next} (${kind}), put the page on ${SITE}${app ? ', build the app' : ''}, push, and look at the Linux PC (its package made now, as it is in main today):`);
+  console.log(`\n(dry) would: run the check, make ${next} (${kind}), put the page on ${SITE}${publicApp ? `, build the app for others (release-signed), record it in tools/released-apps.json${firstPublic ? `, and turn the files' lock on (enforced, releasedFrom v${next})` : ''}` : app ? ', build the app' : ''}, push, and look at the Linux PC (its package made now, as it is in main today):`);
   linuxReport('dist-linux-dry');   // (made beside, not over, the package handed out)
   process.exit(0);
 }
@@ -150,10 +162,35 @@ if (node('tools/deploy.mjs', 'page', '--env', envPath) !== 0) stop('the upload f
   console.log(`ok: ${SITE} serves exactly the page just built (${next}; index.html and ${js})`);
 }
 
-if (app) {
+if (app && !publicApp) {
   step('the app without a key');
   if (node('tools/apk.mjs', '--public') !== 0) stop('the app build failed');
   console.log(`ok: dist/sparat-${next}.apk: the session sends it to Max as a file`);
+}
+if (publicApp) {
+  step('the app for others');
+  if (node('tools/apk.mjs', '--store', '--env', envPath) !== 0) stop('the app build failed');
+  const built = JSON.parse(readFileSync('dist/app-built.json', 'utf8'));
+  if (built.version !== next) stop(`dist/app-built.json is ${built.version}, not ${next}`);
+  // Recorded on a branch of its own, merged (never straight onto main): the app, and the first time the lock.
+  const rb = `chore/app-${next}`;
+  git('switch', '-q', '-c', rb);
+  const RA = 'tools/released-apps.json';
+  const ra = existsSync(RA) ? JSON.parse(readFileSync(RA, 'utf8')) : { about: 'Every app given to others (tools/release.mjs --public-app): its version, commit and the map tiles it asks for (tiles/<date>/ on the site: never removed while such an app may be installed).', apps: [] };
+  ra.apps.push({ version: next, commit: git('rev-parse', '--short', 'HEAD'), tiles: built.tiles, at: new Date().toISOString() });
+  writeFileSync(RA, JSON.stringify(ra, null, 1) + '\n');
+  git('add', RA);
+  if (firstPublic) {
+    formats.enforced = true;
+    formats.releasedFrom = `v${next}`;
+    writeFileSync('tools/file-formats.json', JSON.stringify(formats, null, 1) + '\n');
+    git('add', 'tools/file-formats.json');
+  }
+  git('commit', '-qm', message(`the app ${next} given to others: recorded (${RA})${firstPublic ? `; the files' lock on (enforced, releasedFrom v${next})` : ''}`));
+  git('switch', '-q', 'main');
+  git('merge', '--no-ff', '-q', rb, '-m', message(`Merge branch '${rb}'`));
+  git('branch', '-q', '-d', rb);
+  console.log(`ok: dist/sparat-${next}.apk, release-signed; recorded${firstPublic ? `; the files' lock is ON from v${next}: from now on a break in the files fails the check` : ''}`);
 }
 
 step('the push');

@@ -1,5 +1,5 @@
 {
- "about": "The files' formats as released (tools/format-check.mjs): a path may be added, never removed or given another type. Written with --write; never edited by hand to drop a path.",
+ "about": "The files' formats as released (tools/format-check.mjs): a path may be added, never removed or given another type. Written with --write; never edited by hand to drop a path. optional: paths that may be missing (a list's later places; only ever added, by --write or by hand with the reason in git). contract: what every app works out without a file (names from the clock, groups, keep times, Cloudflare's names), compared with the code. fileKeys: every name the live file's files has given.",
  "enforced": false,
  "kinds": {
   "live": {
@@ -968,5 +968,53 @@
     "number"
    ]
   }
+ },
+ "optional": {
+  "disruptions": [
+   "disruptions[].sections[][2]"
+  ]
+ },
+ "contract": {
+  "format": 1,
+  "liveMs": 5000,
+  "liveName": "live-359484480.json",
+  "historyMs": 900000,
+  "historyName": "history-1997136.json",
+  "groups": 32,
+  "groupsMax": 100,
+  "groupOf": {
+   "91": "24",
+   "1154": "31",
+   "Cst": "04",
+   "Mc": "22",
+   "G": "07"
+  },
+  "keepMs": {
+   "live": 60000,
+   "history": 86400000
+  },
+  "dataKinds": [
+   "arrivals",
+   "arrivals-add",
+   "board-\\d\\d",
+   "card-\\d\\d",
+   "day-\\d\\d",
+   "daysum",
+   "disruptions",
+   "history",
+   "live",
+   "messages",
+   "passings",
+   "passings-add",
+   "planned",
+   "planned-add",
+   "stations",
+   "stats",
+   "taps-add",
+   "taps-index"
+  ],
+  "nameMax": 48,
+  "countBytes": 14,
+  "trainLink": true
  }
 }

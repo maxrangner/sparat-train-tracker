@@ -15,6 +15,9 @@
   .conn-hero { grid-template-columns: auto 1fr; align-items: center; gap: 12px; }
   .conn-hero b { font-size: 17px; display: block; }
   .conn-hero p { margin: 2px 0 0; color: var(--muted); font-size: 13.5px; line-height: 1.35; }
+  /* (the app's update, src/app-notes.js: About's button in the accent colour; in --hover it vanished into the card) */
+  .conn-hero .conn-act { margin-top: 10px; width: 100%; background: var(--accent); color: var(--accent-ink); }
+  .conn-hero .conn-act[hidden] { display: none; }
   .conn-dot { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--t-ontime-bg); }
   .conn-dot i { width: 15px; height: 15px; border-radius: 50%; background: var(--c-ontime); animation: conn-beat 2s infinite; }
   .conn-hero[data-state="slow"] .conn-dot { background: var(--t-some-bg); }

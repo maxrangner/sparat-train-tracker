@@ -4,10 +4,11 @@
 //
 // createFeeds({ mode: { replay, fromFiles, filesBase }, trains, routes, lateness, stats, speedLog, stations, panel,
 //   netReady, now, onBatch, wake }) -> { state (each feed's mode and problem), error(), lastDataAt, lastFileAt,
-//   noData(t), placed(t), reportOf(id), fileOf(kind), askCancelled(), arrivals(midnight, since), history, nextAt(),
+//   noData(t), placed(t), reportOf(id), fileOf(kind), askCancelled(), arrivals(midnight, since), history, nextAt(), every(),
 //   tick(t) }
 import { startTrainSource } from '../trains-source.js';
 import { startFilesSource, filesTapAsker } from '../files-source.js';
+import { GROUPS } from '../tap-files.js';
 import { startReplaySource } from '../replay-source.js';
 import { followPassings, fetchStations, fetchPlannedRoutes, fetchCancelledToday, setTapAsker, hasKey } from '../trafikverket.js';
 import { swedishDay } from '../clock.js';
@@ -35,7 +36,7 @@ export function createFeeds({ mode: { replay, fromFiles, filesBase }, trains, ro
   let lastDataAt = null;   // when position data last came (this computer's clock)
   let lastFileAt = null;   // when the last file came (this phone's clock; the public page)
   let positionsFeed = null, passingsFeed = null;   // (stop functions with .restart)
-  if (fromFiles) setTapAsker(filesTapAsker(kind => positionsFeed?.latestNow?.(kind) ?? Promise.resolve(null), now));
+  if (fromFiles) setTapAsker(filesTapAsker(kind => positionsFeed?.latestNow?.(kind) ?? Promise.resolve(null), now, () => positionsFeed?.groups?.() ?? GROUPS));
 
   // Trains before the track file: drawn standing at their latest report until it is in (or failed), their reports
   // waiting in `early`; then they go to the simulation in one batch.
@@ -195,6 +196,7 @@ export function createFeeds({ mode: { replay, fromFiles, filesBase }, trains, ro
     arrivals: arrivalsReader(fileOf, now),   // (today's arrivals from the files: src/live/arrivals.js)
     get history() { return positionsFeed?.history ? (a, b) => positionsFeed.history(a, b) : null; },
     nextAt: () => positionsFeed?.nextAt?.() ?? null,
+    every: () => positionsFeed?.every?.() ?? 5000,   // (ms between the live file's reads: src/files-source.js everyIn)
     // Each second: no data for a minute, every train brakes; trains gone are let go of.
     tick(t) {
       if (noData(t) && !trains.halted) trains.setHalted(true);

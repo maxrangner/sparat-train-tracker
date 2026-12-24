@@ -10,7 +10,7 @@
 // 2026-11-24); the page's own files (rail-net.json, map/, glyphs/, fonts/) are read beside it.
 // --site <the page's own address, e.g. https://xn--sprat-nra.app/>: the link preview (soft launch, 2026-12-03; Max:
 // "Keep. Go all"): what a chat shows under a shared link (og:*, the picture public/og.jpg from tools/og-image.mjs), the
-// iPhone's home-screen icon, and, for a --base build only (/dev, /dev-light), "don't list it" for search engines (noindex). The site's own page is
+// iPhone's home-screen icon, and, for a --base build only (/dev, /dev-light), "don't list it" for search engines (noindex); for the site's own page, its one address (canonical). The site's own page is
 // listed since 2026-12-14 (Max: searchable, "Beta" kept, "like google gmail"). Only the public build: the dev page and
 // the app don't.
 import { spawnSync } from 'node:child_process';
@@ -78,6 +78,9 @@ const DESCRIPTION = "Sveriges tåg i realtid · A live map of Sweden's trains";
 const head = [
   `<meta name="description" content="${esc(DESCRIPTION)}">`,
   ...(base ? ['<meta name="robots" content="noindex">'] : []),
+  // (the site's one address for search engines: spårat.app/index.html and ?train= links are the same page; Max,
+  // 2026-12-21, after Search Console listed the site's other addresses)
+  ...(site && !base ? [`<link rel="canonical" href="${site}">`] : []),
   '<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f7f3ec">',
   '<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#1d2130">',
   '<link rel="apple-touch-icon" href="apple-touch-icon.png">',
@@ -91,6 +94,20 @@ const head = [
 ];
 if (!html.includes('</title>')) { console.log(`${PAGE} has no </title>`); process.exit(1); }
 html = html.replace('</title>', `</title>\n  ${head.join('\n  ')}`);
+// What the page is, in words a search engine can read (Max, 2026-12-21, "Do 2": the page's only text was its menus',
+// and Google showed it for no search): both languages, out of sight (a screen reader reads it too), the site's own
+// page only. Keep it true to what the page does.
+const ABOUT_TEXT = [
+  '<div style="position:absolute;width:1px;height:1px;margin:-1px;padding:0;border:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap">',
+  '  <h1>Spårat - Sveriges tåg i realtid på karta</h1>',
+  '  <p>Se var alla tåg i Sverige är just nu, hur försenade de är och när de kommer fram. Avgångar och ankomster för varje station, tågens hållplatser, inställda tåg, störningar och dagens trafik i efterhand (Rewind). Gratis och utan reklam, byggt på Trafikverkets öppna data.</p>',
+  '  <p lang="en">Spårat is a live map of Sweden\'s trains: where every train is right now, how late it is and when it arrives. Departures and arrivals for every station, each train\'s stops, cancelled trains, disruptions, and the day\'s traffic played back (Rewind). Free and ad-free, built on open data from Trafikverket, the Swedish Transport Administration.</p>',
+  '</div>',
+];
+if (site && !base) {
+  if (!html.includes('</body>')) { console.log(`${PAGE} has no </body>`); process.exit(1); }
+  html = html.replace('</body>', `  ${ABOUT_TEXT.join('\n  ')}\n</body>`);
+}
 // The project's notes in index.html's comments (names, dates, links to working pages) stay out of the public page
 // (2026-12-03); a comment inside a script or style would be cut short, so the build stops on one there.
 if (/<(script|style)\b[^>]*>(?:(?!<\/\1>)[\s\S])*<!--/i.test(html)) { console.log(`${PAGE}: a <!-- inside a script or style: not stripped`); process.exit(1); }

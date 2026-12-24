@@ -4,7 +4,7 @@
 // Run: node tools/trips-check.mjs
 import { readFileSync, readdirSync } from 'node:fs';
 import { direct, ahead, nextTwo, withChange, change, lineOf, MIN_CHANGE_MIN, titleSpaces, pinnedRows, changePast, changeLook, when, rowTime } from '../src/trips.js';
-import { trainKey, fetchStationDay, useSavedBoards } from '../src/trafikverket.js';
+import { trainKey, fetchStationDay, useSavedBoards, useSavedRoutes } from '../src/trafikverket.js';
 import { swedishDay, hhmm, setClock } from '../src/clock.js';
 
 let failed = 0;
@@ -230,6 +230,35 @@ ok(change(arr(T), arr(T + 10 * m)).minutes === 10 && !change(arr(T), arr(T + 10 
   const r531 = mineRows.find(x => x.includes('531')) ?? '', r77 = mineRows.find(x => x.includes('>77 ')) ?? '';
   ok(r531.includes('≈ 10:20') && r531.includes('>+20<') && count(r77, '≈') === 0, '"My trip": the first train\'s row says "10:00 ≈ 10:20" and +20, the second train\'s row is as planned');
   favourites.removeChange(item.key);
+
+  // How often an open page asks (the last code review, 2026-12-24, findings 3 and 10): its every() once a second for two
+  // minutes on a pretend clock, the answers failing, then coming.
+  const realNow = Date.now;
+  const twoMinutes = async (page) => {
+    page.mount({ innerHTML: '', addEventListener() {}, querySelector: () => null }); page.show();
+    for (let i = 0; i < 120; i++) { for (let k = 0; k < 5; k++) await new Promise(r => setImmediate(r)); const at = Date.now() + 1000; Date.now = () => at; page.every(); }
+    for (let k = 0; k < 5; k++) await new Promise(r => setImmediate(r));
+  };
+  const answers = fine => async () => { asks++; if (!fine) throw new Error('no answer'); return { TrainAnnouncement: made.filter(a => a.LocationSignature === 'X' && a.ActivityType === 'Avgang') }; };
+  let asks = 0;
+  const { createRide } = await import('../src/ride.js');
+  globalThis.setInterval = () => 0;
+  const ride = createRide({ map: { onLocation() {} }, stack: {}, line: { clear() {} }, drawDelay: 0, frame: () => [], info: () => ({ number: '531', operational: '531', date: DAY }),
+    stationName: sig => sig, lateOf: () => null, follow() {}, unfollow() {} });
+  globalThis.setInterval = realInterval;
+  for (const [what, page, use, bad, good] of [
+    ['a saved trip (two stations)', () => mt.define('trip:P>Q'), useSavedBoards, 20, 6],
+    ['the ride page', () => ride.define(`ride:531/${DAY}`), useSavedRoutes, 20, 3]]) {
+    for (const fine of [false, true]) {
+      asks = 0; use(answers(fine));
+      await twoMinutes(page());
+      const most = fine ? good : bad;
+      ok(asks > 0 && asks <= most, `${what} open for 2 minutes, the answers ${fine ? 'coming' : 'failing'}: ${asks} questions (at most ${most})`);
+      const at = Date.now() + 120000; Date.now = () => at;
+    }
+    use(null);
+  }
+  Date.now = realNow;
   useSavedBoards(null);
 }
 console.log(failed ? `${failed} failed` : 'trips-check: all good');

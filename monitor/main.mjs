@@ -125,7 +125,7 @@ function cleanStatus(s) {
     // 2026-12-05, v1 review r7-10: a restart longer than a quarter leaves a hole in the day; the daily mail says it)
     history: pick(obj(s.history), ['quarters', 'missing']),
     // The rhythms the fetcher runs with (fetcher/tuning.mjs, 2026-12-07): shown on the page; names only of the TUNE_ kind.
-    tuning: s.tuning && typeof s.tuning === 'object' ? { ...pick(s.tuning, ['tapRoundS', 'addsS', 'writeCap']),
+    tuning: s.tuning && typeof s.tuning === 'object' ? { ...pick(s.tuning, ['liveS', 'tapRoundS', 'addsS', 'writeCap']),
       set: (Array.isArray(s.tuning.set) ? s.tuning.set : []).filter(n => /^TUNE_[A-Z_]{1,30}$/.test(n)),
       refused: (Array.isArray(s.tuning.refused) ? s.tuning.refused : []).filter(n => /^TUNE_[A-Z_]{1,30}$/.test(n)) } : null,
     // The timetable (fetcher/timetable.mjs stats): goodAgo, s since it was last known good. Until 2026-12-05 this part

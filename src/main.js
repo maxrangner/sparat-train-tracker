@@ -29,7 +29,9 @@ import { favourites } from './favourites.js';
 import { settings, setSetting } from './settings.js';
 import { capFrames } from './frame-cap.js';
 capFrames(() => settings.cap60);   // (before the map: its frames too; src/frame-cap.js)
-import { t, translatePage } from './i18n.js';
+import { t, translatePage, lang } from './i18n.js';
+import { appNotesState, msgIn, msgKey, unreachable } from './app-notes.js';
+import { esc } from './html.js';
 import { onTap, keepPressed } from './tap.js';
 keepPressed();   // (a press stays with what the finger came down on, when that moved away under it: src/tap.js)
 import { createStack } from './stack.js';
@@ -89,7 +91,8 @@ const filesBase = replay ? null : (import.meta.env.DEV && hash.get('files')) || 
 const fromFiles = Boolean(filesBase);
 // Planned maintenance (src/notice.js; Max, 2026-12-09): the site's notice.json, read by the pages that read the server's
 // files (#notice=<address> on the dev page, for the tools); noticeSt: what it says now, worked out each second below.
-const notice = startNotice(fromFiles ? (import.meta.env.DEV && hash.get('notice')) || import.meta.env.VITE_NOTICE_URL || null : null);
+const noticeUrl = fromFiles ? (import.meta.env.DEV && hash.get('notice')) || import.meta.env.VITE_NOTICE_URL || null : null;
+const notice = startNotice(noticeUrl);
 if (import.meta.env.DEV) window.__notice = notice;   // (the tools: set({ from, until, as }); tools/film.mjs)
 let noticeSt = null;
 const noticeWorking = () => noticeSt === 'down' || noticeSt === 'late';
@@ -212,7 +215,7 @@ const panel = createPanel(panelEl, {
   onHead: () => stack?.refreshBar(),   // (its head line drawn again: share, star and Follow back in it)
   statusOf: id => status.lineOf(id),
   station: stations.get,
-  lateOf: id => (trains.get(id) ? minutesOf(id) : undefined),
+  lateOf: id => (trains.get(id) ? lateOf(id) : undefined),   // (null: on the map, its lateness not known yet)
   info: (box, c) => trainPages.info(box, c),
   places: (id, r, stops) => route.placesAhead(id, r, stops),
   wayOf: (id, r) => route.wayUnknown(id, r),   // (the way not known: the card's row and box)
@@ -241,6 +244,7 @@ frame.start();
 const disruptions = createDisruptions({ load: fromFiles ? () => feeds.fileOf('disruptions').then(f => f.disruptions) : fetchDisruptions, now, station: stations.get, net: () => net,
   onData({ geojson }) { map.setDisruptions(geojson); disPages.onData(); } });
 if (live) Promise.all([netReady, stations.ready]).then(() => disruptions.start());
+if (live) netAny.then(() => disruptions.redraw());   // (the tracks later than the disruptions: a slow line)
 
 // ---- The pages a key names ----
 // (each part gets the sheet as a getter: it is made last)
@@ -306,8 +310,43 @@ map.showRail('trv');
 // ---- The live data and how it is doing ----
 const feeds = createFeeds({ mode: { replay, fromFiles, filesBase }, trains, routes, lateness, stats, speedLog, stations, panel, netReady, now,
   onBatch: n => status.onBatch(n), wake: () => { stationPages.board.wake?.(); panel.wake?.(); } });
+// What the site tells an installed app (src/app-notes.js; format-lock prep, 2026-12-16): "Update Spårat" when this
+// version no longer works (a pill above the bar that stays; a tap opens the update), "A newer Spårat is available" and
+// a short message from Max (closable, each once), and "Can't reach Spårat" after an hour of not reaching the site while
+// online. Only in the app (the website is always the newest; window.__asApp on the dev page, for tools/film.mjs).
+const APP_VERSION = typeof __VERSION__ === 'string' ? __VERSION__ : null;
+const asApp = () => isNative() || (import.meta.env.DEV && window.__asApp === true);
+const SITE_LINK = (() => { try { return noticeUrl ? new URL('/', noticeUrl).href : null; } catch { return null; } })();
+const CLOSED_STORE = 'appNotesClosed', REACHED_STORE = 'reachedAt';
+const stored = (key, fallback) => { try { return JSON.parse(localStorage.getItem(key) ?? 'null') ?? fallback; } catch { return fallback; } };
+const store = (key, v) => { try { localStorage.setItem(key, JSON.stringify(v)); } catch { /* used now, not remembered */ } };
+let appClosed = stored(CLOSED_STORE, {}), reachedAt = stored(REACHED_STORE, null), appNow = { mustUpdate: false, newer: null, msg: null, unreached: false };
+const startedAt = Date.now();
+const appLink = () => notice.app?.link ?? SITE_LINK;
+const openAppLink = () => { const u = appLink(); if (u) window.open(u, '_blank', 'noopener'); };
+function appTick() {
+  const read = feeds.lastFileAt;
+  if (read !== null && (!Number.isFinite(reachedAt) || read - reachedAt > 60e3)) { reachedAt = read; store(REACHED_STORE, reachedAt); }
+  if (!asApp()) { appNow = { mustUpdate: false, newer: null, msg: null, unreached: false }; return; }
+  const s = appNotesState(notice.app, APP_VERSION, appClosed);
+  const unreached = (import.meta.env.DEV && window.__unreached === true) || fromFiles && unreachable({ online: navigator.onLine !== false,
+    readSinceStart: read !== null, startedAt, reachedAt, t: Date.now() });
+  appNow = { ...s, unreached: unreached && !s.mustUpdate };
+  const mustUpdate = s.mustUpdate || feeds.state.positions === 'outdated';
+  if (mustUpdate) line.set('app', { html: `${icon('warning', 16)}<span><b class="ln-notice">${esc(t('needsUpdate'))}</b></span>`, always: true, priority: 10, onTap: openAppLink });
+  else if (appNow.unreached) line.set('app', { html: `${icon('warning', 16)}<span><b class="ln-notice">${esc(t('appUnreached'))}</b></span>`, always: true, priority: 10,
+    onTap: () => { if (stack.top() !== 'page:conn') stack.open('page:conn'); } });
+  else line.clear('app');
+  if (s.newer && !mustUpdate) line.set('app-newer', { html: `${icon('info', 16)}<span>${esc(t('appNewer'))}</span>`, always: true, priority: 8, onTap: openAppLink, closeLabel: t('close'),
+    onClose: () => { appClosed = { ...appClosed, newest: notice.app?.newest }; store(CLOSED_STORE, appClosed); line.clear('app-newer'); } });
+  else line.clear('app-newer');
+  const words = msgIn(s.msg, lang());
+  if (words) line.set('app-msg', { html: `${icon('info', 16)}<span class="ln-wrap">${esc(words)}</span>`, always: true, priority: 7, closeLabel: t('close'),
+    onClose: () => { appClosed = { ...appClosed, msg: msgKey(notice.app?.msg) }; store(CLOSED_STORE, appClosed); line.clear('app-msg'); } });
+  else line.clear('app-msg');
+}
 const status = createStatus({ feeds, trains, stations, stats, panel, frame, mode: { replay, fromFiles }, drawDelay: DRAW_DELAY_MS, now,
-  notice: () => ({ n: notice.current, st: noticeSt }) });
+  notice: () => ({ n: notice.current, st: noticeSt }), app: () => ({ ...appNow, inApp: asApp(), link: appLink() }) });
 // The maintenance's pill above the bar (src/notice.js), its first word, "Maintenance", orange (Max, 2026-12-09): a tap opens Connection, which says the whole of it. While the work
 // goes on, no live trains: the last ones are old data, not live (Max, 2026-12-09); they come back with the data.
 function noticeTick(tNow) {
@@ -333,6 +372,7 @@ setInterval(() => {
   const tNow = now();
   feeds.tick(tNow);
   noticeTick(tNow);
+  appTick();
   trainPages.handover();
   if (!day.past) map.sunUpdate();   // (the sun's line moves on once a minute; The day's moment: its own frame)
   status.tick(tNow);

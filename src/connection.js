@@ -8,7 +8,8 @@
 //   update(info), once a second (src/main.js): { state: 'live' | 'slow' | 'bad' | 'replay', title, text,
 //     chain: [{ icon, name, sub, st: 'ok' | 'slow' | 'bad' | 'unknown' }] (empty in a replay), trains, fresh (trains with
 //     a new position in the last minute), behindS (how far behind real time the map is drawn), nextAt (Date.now() of
-//     the next file, or null when the data streams), only (planned maintenance: the first card alone), count (its time left, words) }
+//     the next file, or null when the data streams), periodMs (ms between reads), only (planned maintenance: the first card alone), count (its time left, words),
+//     action ({ text, url }: the app's update button under the words, or null) }
 //   onBatch(count): a batch of new positions came (a file, or the stream's next message).
 // Animations run only while the page is open, and none when the phone asks for less motion.
 import { t } from './i18n.js';
@@ -21,7 +22,7 @@ import OUTLINE from './sweden-outline.json';
 const BLINK_MS = 900;          // a train's blink when its new position comes
 const ECG_SPAN_MS = 60 * 1000; // the heartbeat shows the last minute
 const BEAT_MS = 500;           // one beat's width
-const PERIOD_MS = 5000;        // the public page's files: one every 5 s
+const PERIOD_MS = 5000;        // the public page's files: one every 5 s (unless info.periodMs says the site's slower pace)
 const esc = s => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 const css = name => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
 
@@ -48,7 +49,7 @@ export function createConnection(el, { getTrains, reportTimeOf }) {
 
   function build() {
     body.innerHTML = `
-      <div class="conn-card conn-hero"><span class="conn-dot"><i></i></span><span><b class="conn-title"></b><p class="conn-text"></p><p class="conn-count" hidden></p></span></div>
+      <div class="conn-card conn-hero"><span class="conn-dot"><i></i></span><span><b class="conn-title"></b><p class="conn-text"></p><p class="conn-count" hidden></p><button type="button" class="about-btn conn-act" hidden></button></span></div>
       <div class="conn-card conn-live">
         <h4>${esc(t('connSweden'))}</h4>
         <div class="conn-map"><canvas></canvas><div class="conn-lab"><b class="conn-n"></b><small>${esc(t('connReporting'))}</small></div>
@@ -81,6 +82,11 @@ export function createConnection(el, { getTrains, reportTimeOf }) {
     $('.conn-count').textContent = info.count ?? '';
     $('.conn-title').textContent = info.title;
     $('.conn-text').textContent = info.text;
+    // (the app's update: its button, src/app-notes.js)
+    const act = $('.conn-act');
+    act.hidden = !info.action;
+    if (info.action && act.textContent !== info.action.text) act.textContent = info.action.text;
+    act.onclick = info.action ? () => window.open(info.action.url, '_blank', 'noopener') : null;
     // (the numbers roll to new ones, src/motion.js; Max's pick 4, 2026-11-20; at once when the screen opens)
     roll($('.conn-n'), info.fresh);
     roll($('.n-trains'), info.trains);
@@ -144,10 +150,11 @@ export function createConnection(el, { getTrains, reportTimeOf }) {
     }
     // The countdown to the next file.
     if (info?.nextAt) {
-      const left = Math.max(0, Math.min(1, (info.nextAt - Date.now()) / PERIOD_MS));
+      const period = info.periodMs || PERIOD_MS;
+      const left = Math.max(0, Math.min(1, (info.nextAt - Date.now()) / period));
       const ring = body.querySelector('.conn-ring');
       ring.querySelector('.arc').style.strokeDashoffset = String(138.2 * (1 - left));
-      ring.querySelector('text').textContent = `${Math.max(0, Math.ceil(left * PERIOD_MS / 1000))} s`;
+      ring.querySelector('text').textContent = `${Math.max(0, Math.ceil(left * period / 1000))} s`;
     }
   }
   // The heartbeat: a beat for each batch of new positions, as tall as the batch is big, the newest at the right.
