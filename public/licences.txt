@@ -1051,7 +1051,7 @@ Capacitor packs the page as a phone app. The page loads its parts only
 inside the app.
 
 ==============================================================================
-Capacitor core 6.2.3
+Capacitor core 8.3.7
 npm package: @capacitor/core
 Licence: MIT
 Below: its own file LICENSE, unchanged.
@@ -1080,7 +1080,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
 ==============================================================================
-Capacitor App plugin 6.0.3
+Capacitor App plugin 8.1.2
 npm package: @capacitor/app
 Licence: MIT
 Below: its own file LICENSE, unchanged.
@@ -1111,7 +1111,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-Capacitor Haptics plugin 6.0.0
+Capacitor Haptics plugin 8.0.2
 npm package: @capacitor/haptics
 Licence: MIT
 Below: its own file LICENSE, unchanged.
@@ -1142,7 +1142,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-Capacitor Share plugin 6.0.4
+Capacitor Share plugin 8.0.3
 npm package: @capacitor/share
 Licence: MIT
 Below: its own file LICENSE, unchanged.
@@ -1173,7 +1173,7 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ==============================================================================
-Capacitor Android 6.2.3
+Capacitor Android 8.3.7
 npm package: @capacitor/android
 Licence: MIT
 In the Android app only.

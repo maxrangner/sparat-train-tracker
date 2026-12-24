@@ -127,7 +127,12 @@ try {
     for (const a0 of i0) for (const a1 of i1) for (const b0 of o0) for (const b1 of o1)
       apart = Math.min(apart, Math.max(...[0.2, 0.35, 0.5, 0.65, 0.8].map(s => Math.abs(at(fin, s, a0, a1) - at(fout, 1 - s, b0, b1)))));
     const ms = seg => Math.round(seg.at(-1)[0] - seg[0][0]);
-    check(apart <= 0.08 && Math.abs(ms(fin) - ms(fout)) <= 60, `the start chips fade back in as they faded out (${ms(fout)} ms out, ${ms(fin)} ms in; the curves apart by at most ${apart.toFixed(2)}, want 0.08)`);
+    // (how long each took is seen only to the frame too: at most the time seen, at least that less its first and last
+    // frame; the two must meet within 30 ms. The check of 2026-12-25 before main: out in 6 frames on a busy PC, 258 ms
+    // against 192, the same curve, failed at 60 ms between the times seen)
+    const least = seg => ms(seg) - (seg[1][0] - seg[0][0]) - (seg.at(-1)[0] - seg.at(-2)[0]);
+    const longer = Math.round(Math.max(0, least(fin) - ms(fout), least(fout) - ms(fin)));
+    check(apart <= 0.08 && longer <= 30, `the start chips fade back in as they faded out (${ms(fout)} ms out, ${ms(fin)} ms in; one surely longer by ${longer} ms, want at most 30; the curves apart by at most ${apart.toFixed(2)}, want 0.08)`);
     // (and the fade in starts as the menu starts sliding away, not after it: Max, 2026-11-29, "have the pills start
     // fading in at the same time as menu is sliding away"; it waited for the slide's 260 ms until then)
     check(fin[0][0] <= 150, `the start chips start fading in ${Math.round(fin[0][0])} ms after ☰ is tapped to shut the menu (want 150 at most: with the menu's slide)`);
