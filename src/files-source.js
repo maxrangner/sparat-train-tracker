@@ -108,7 +108,10 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
   let every = LIVE_MS;          // ms between reads (the newest live file's `every`, everyIn above)
   let holdUntil = 0, holds = 0; // told to wait (429/403): nothing asked until then; holds in a row (the wait doubles)
   let holdNet = false;          // the hold is for network errors (a tap, a person waiting, still asks then)
+  let heldAt = -Infinity;       // when the newest hold began: an answer to a request sent before it is the same burst
   let netErrs = 0, answered = false;   // network errors in a row; the site has answered (anything) since the start
+  let netErrAt = -Infinity;     // when the last counted network error came: a request sent before it is the same moment
+  let netDown = false;          // the newest news of the network was an error (the next answer starts the looks again)
   let again = false, againFor = null;  // ask once more AGAIN_MS later (the slot it was for: once a period)
   let tooNew = null;            // a file in a newer format was seen (why, for the status): the page says "update" from then on
   const off = () => stopped || paused;   // (checked between requests: a page hidden mid-look asks nothing more)
@@ -130,22 +133,41 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
   };
   // (network: no answer at all, fetch's TypeError; a time limit is a TimeoutError)
   // (every answer and every network error counts here, for the holds: HOLD_MS, NET_ERRS above)
-  const ask = name => fetch(base + name, { signal: AbortSignal.timeout(ASK_MS) }).then((r) => {
-    answered = true; netErrs = 0;
-    if (r.status === 429 || r.status === 403) hold();
-    else { holds = 0; if (holdNet) holdUntil = 0; }
-    return r;
-  }, (e) => {
-    if (e instanceof TypeError) {
-      e.network = true;
-      if (answered && ++netErrs >= NET_ERRS) { netErrs = 0; hold(true); }
-    }
-    throw e;
-  });
+  // (several files are asked at the same time: their errors, or their 429s, are one trouble and count once, by when each
+  // was asked. Until 2026-12-24 one blip with three files on their way made a hold, and a burst of 429s doubled the wait
+  // once per file, up to 10 minutes; the last code review, findings 2 and 7)
+  const ask = (name) => {
+    const asked = Date.now();
+    return fetch(base + name, { signal: AbortSignal.timeout(ASK_MS) }).then((r) => {
+      answered = true; netErrs = 0;
+      const back = netDown;
+      netDown = false;
+      if (r.status === 429 || r.status === 403) hold(false, asked);
+      else {
+        holds = 0;
+        if (holdNet) holdUntil = 0;
+        // The network is back, told by a tap's file: the live file at the next slot, not when the wait set earlier is
+        // over (up to 2 minutes: the trains stood still beside a fresh board; finding 8 of the same review).
+        if (back && !busy) { misses = 0; schedule(); }
+      }
+      return r;
+    }, (e) => {
+      if (e instanceof TypeError) {
+        e.network = true;
+        netDown = true;
+        if (answered && asked > netErrAt) {
+          netErrAt = Date.now();
+          if (++netErrs >= NET_ERRS) { netErrs = 0; hold(true, asked); }
+        }
+      }
+      throw e;
+    });
+  };
   const held = (now = false) => Date.now() < holdUntil && !(now && holdNet);
-  const fail = name => {
+  // (err: it could not be read, not just missing: stop.history tells them apart)
+  const fail = (name, err = false) => {
     const f = failed.get(name) ?? { tries: 0, at: 0 };
-    failed.set(name, { tries: f.tries + 1, at: Date.now() });
+    failed.set(name, { tries: f.tries + 1, at: Date.now(), err });
   };
   // One file by name (null: not there, or asked again too soon after failing). Only what came is kept. now: asked for
   // a tap (a person waiting), so the wait after failing doesn't apply (until 2026-11-22 it did: after a tunnel the
@@ -168,7 +190,7 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
       if (newer(v)) { store.delete(name); fail(name); throw new Error('a newer format'); }
       failed.delete(name);
       return v;
-    }, (e) => { store.delete(name); fail(name); throw e; });
+    }, (e) => { store.delete(name); fail(name, true); throw e; });
     store.set(name, p);
     if (store.size > most) store.delete(store.keys().next().value);
     return p;
@@ -191,7 +213,11 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
     return r.json();
   }
   // (Cloudflare's rate limit or a block: every page asking again at once, every 5 s, keeps it going; 2026-12-16)
-  const hold = (net = false) => {
+  // asked: when the request it answers was sent. Sent before the hold now running began: the same burst, nothing more
+  // (but a 429 after network errors is a hold of its own: a tap doesn't ask through it).
+  const hold = (net, asked) => {
+    if (asked <= heldAt && (net || !holdNet)) return;
+    heldAt = Date.now();
     const [first, most] = net ? [NET_HOLD_MS, NET_HOLD_MAX_MS] : [HOLD_MS, HOLD_MAX_MS];
     holdUntil = Math.max(holdUntil, Date.now() + Math.min(most, first * 2 ** holds) * (0.85 + 0.3 * Math.random()));
     holds++; holdNet = net;
@@ -513,7 +539,10 @@ export function startFilesSource(base, { onRecords, onStatus, onPassings, onPlan
     for (let slot = first; slot <= last; slot++) want.push(slot);
     const slots = await Promise.all(want.map(async (slot) => {
       try {
-        const f = await get(historyName(slot), false, historyStore, 110);
+        const name = historyName(slot), f = await get(name, false, historyStore, 110);
+        // (nothing because the reader was told to wait, or a read failed a moment ago: an error, asked again later, not
+        // "no file", which stayed a striped gap for the visit; the last code review, 2026-12-24, finding 1)
+        if (!f && (held() || failed.get(name)?.err)) return { slot, t: slot * HISTORY_MS, rows: null, error: 'not asked now' };
         return { slot, t: slot * HISTORY_MS, rows: f?.trains ?? null, ...(f ? { every: f.every } : {}) };
       } catch (e) { return { slot, t: slot * HISTORY_MS, rows: null, error: e.message }; }
     }));

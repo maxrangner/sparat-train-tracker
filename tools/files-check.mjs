@@ -293,6 +293,69 @@ const handlers = (extra = {}) => ({ onRecords() {}, onStatus() {}, onPassings() 
   ok(heldAsks === 0, `three network errors in a row after files had come: another file asked for then is not requested (${heldAsks} requests)`);
   ok(backAt !== null && backAt <= 140000, `back after 10 minutes: a file read after ${backAt === null ? 'never' : `${Math.round(backAt / 1000)} s`} (at most 140: the longest wait, 2 minutes ±15 %)`);
 }
+// 13d. several files asked at the same moment (the last code review, 2026-12-24, findings 1, 2, 7 and 8): a burst of 429s
+// waits once, one blip is one error, a tap's good answer starts the live looks again, and a history file not asked for
+// because of a hold is an error (asked again), not a missing file.
+{
+  const kinds = { a: 'a-1.json', b: 'b-1.json', c: 'c-1.json', d: 'd-1.json', e: 'e-1.json', f: 'f-1.json' };
+  // mode: 'ok' | 'net' (no answer) | '429'
+  const run = async (body) => {
+    await fast(async (sleep) => {
+      const a = site({ files: kinds, other: n => (/^[a-f]-1/.test(n) ? { v: FORMAT } : null) });
+      const good = globalThis.fetch, st = { mode: 'ok', reads: [] };
+      globalThis.fetch = (url, o) => {
+        if (st.mode === 'ok') return good(url, o);
+        a.push({ name: String(url).split('/').pop(), at: Date.now() });
+        return st.mode === 'net' ? Promise.reject(new TypeError('Failed to fetch')) : Promise.resolve({ ok: false, status: 429, headers: { get: () => null }, json: async () => null });
+      };
+      const stop = startFilesSource('http://site/', handlers({ onFile: () => st.reads.push(Date.now()) }));
+      await sleep(21000);
+      await body(stop, sleep, st, a);
+      stop();
+    });
+  };
+  // (until a live look has just gone out, and failed)
+  const aLook = async (a, sleep) => { const n = () => a.filter(x => x.name.startsWith('live-')).length, had = n(); for (let i = 0; i < 600 && n() === had; i++) await sleep(500); };
+  const next = (st, from) => { const r = st.reads.find(t => t > from); return r ? Math.round((r - from) / 1000) : null; };
+  let burst = null, blip = null, tapped = null, hist = null, later = null;
+  await run(async (stop, sleep, st) => {
+    st.mode = '429';
+    const at = Date.now();
+    await Promise.all(Object.keys(kinds).map(k => stop.latest(k).catch(() => null)));
+    st.mode = 'ok';
+    await sleep(11 * 60000);
+    // (the longest time without a live file: the look already set when the burst came still goes out)
+    const t = [at, ...st.reads.filter(x => x > at)];
+    burst = Math.round(Math.max(...t.slice(1).map((x, i) => x - t[i])) / 1000);
+  });
+  ok(burst !== null && burst <= 45, `six files answered 429 at once: at most ${burst} s without a live file (want at most 45: one wait of 30 s)`);
+  await run(async (stop, sleep, st, a) => {
+    st.mode = 'net';
+    await Promise.all(['a', 'b', 'c'].map(k => stop.latest(k).catch(() => null)));
+    await aLook(a, sleep);
+    const at = Date.now();
+    st.mode = 'ok';
+    await sleep(3 * 60000);
+    blip = next(st, at);
+  });
+  ok(blip !== null && blip <= 6, `one blip with three files on their way and one live look: the next live file after ${blip} s (at most 6: no hold)`);
+  await run(async (stop, sleep, st, a) => {
+    st.mode = 'net';
+    await sleep(16000);   // (three looks: a hold)
+    hist = (await stop.history(Date.now() - 2 * HISTORY_MS, Date.now() - 2 * HISTORY_MS)).slots[0];
+    await sleep(4 * 60000);
+    await aLook(a, sleep);
+    st.mode = 'ok';
+    const at = Date.now();
+    await stop.latestNow('a');
+    await sleep(3 * 60000);
+    tapped = next(st, at);
+    later = (await stop.history(Date.now() - 2 * HISTORY_MS, Date.now() - 2 * HISTORY_MS)).slots[0];
+  });
+  ok(tapped !== null && tapped <= 6, `the network back after 4 minutes and a tap's file read: the next live file after ${tapped} s (at most 6)`);
+  ok(hist && hist.rows === null && Boolean(hist.error), `a history file while the network is down: an error, asked again (${hist?.error ?? 'said to be missing'})`);
+  ok(later && later.rows === null && !later.error, 'a history file the site does not have: missing, no error');
+}
 // 14. bad rows among good ones (format-lock prep, 2026-12-16): each left out, the rest read. A live file with a row
 // that isn't a list, one without a place and a passing with an activity no reader knows; a planned file with such a
 // row and no brands; a board with a broken row, a row with an unknown activity and a word list entry that isn't JSON.
