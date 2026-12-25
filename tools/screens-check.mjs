@@ -156,7 +156,10 @@ try {
   const empty = await page.evaluate(() => { const m = window.__map;
     for (let y = 200; y < 600; y += 23) for (let x = 40; x < 300; x += 31) if (!m.queryRenderedFeatures([[x - 20, y - 20], [x + 20, y + 20]]).some(f => /train|station|disruption/.test(f.layer.id)) && !document.elementsFromPoint(x, y).some(e => e.closest('.near-label, .station-name, #nav'))) return { x, y };
     return { x: 120, y: 300 }; });
-  await page.mouse.click(empty.x, empty.y); await sleep(500);
+  await page.mouse.click(empty.x, empty.y);
+  // (waited for, as Esc's above: a fixed 0.5 s failed once in the check of 2026-12-25; measured: gone after 0.27 s, 0.33 s
+  // with the CPU ten times slower, 12 of 12; a tap that is missed still fails)
+  await until(page, () => document.getElementById('nav').hidden, 1500); await sleep(200);
   check(!(await navShown()), 'menu open: a tap on the map closes it');
   const after = await sheetState(page);
   check(after.key === 'home' && after.level === 0, `menu open: that tap did nothing else (${after.key} at ${after.level})`);
